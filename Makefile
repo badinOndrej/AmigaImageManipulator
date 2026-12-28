@@ -24,6 +24,7 @@ CORE_INT_SRCS := \
 	src/core/aim_transform.c \
 	src/core/aim_jpeg.c \
 	src/core/aim_png.c \
+	src/core/aim_ham.c \
 	src/core/aim_io.c \
 	src/core/aim_widgets.c \
 	src/core/aim_ui_state.c
@@ -40,7 +41,8 @@ AMIGA_UI_SRCS := \
 	src/amiga/amiga_menus.c \
 	src/amiga/amiga_dialogs.c \
 	src/amiga/amiga_datatypes.c \
-	src/amiga/amiga_text.c
+	src/amiga/amiga_text.c \
+	src/amiga/amiga_arexx.c
 
 BUILD_LINUX := build/linux
 BUILD_AMIGA := build/amiga
@@ -117,7 +119,7 @@ package: amiga
 	cp build/amiga/AIM build/amiga/AIM_Test dist/stage/AIM/
 	cp docs/AIM.guide docs/AIM.readme dist/stage/AIM/
 	cp docs/AIM.readme dist/AIM.readme
-	cp img/aimLogo.aim img/aimLogo.tga img/aimSampleImage.aim img/aimSampleImage.jpg dist/stage/AIM/Samples/
+	cp img/*.aim img/*.tga img/*.jpg dist/stage/AIM/Samples/
 	python3 scripts/make_amiga_icon.py img/aimLogo.tga dist/stage
 	python3 scripts/make_lha.py dist/stage dist/AIM.lha
 	@ls -lh dist/AIM.lha dist/AIM.readme dist/stage/AIM/AIM.info

@@ -19,6 +19,7 @@
 #include "aim_widgets.h"
 
 #define AIM_SCREEN_TAG(app) ((app)->own_screen ? WA_CustomScreen : WA_PubScreen)
+#define AIM_MAX_DOCS 8
 
 /* Unified Dark Studio RTG Theme Palette (0xAARRGGBB for CyberGraphX) */
 #define AIM_UI_BG         0xFF343844UL  /* Panel background */
@@ -39,7 +40,9 @@ typedef enum AmigaOptGroup {
     AOG_GRADIENT,    /* Gradient: Type dropdown, Mode dropdown, Reverse, Dither */
     AOG_TOLERANCE,   /* Fill, Magic Wand: Tolerance, Sample Merged */
     AOG_SHAPE,       /* Rect, Ellipse: Filled, Border Width */
-    AOG_TEXT         /* Text: String, Font, Size */
+    AOG_TEXT,        /* Text: String, Font, Size */
+    AOG_POLY_SEL,    /* Polygon Selection: Point count, Close, Clear */
+    AOG_CROP         /* Crop: Canvas/Layer toggle, Delete Cropped, Crop/Cancel */
 } AmigaOptGroup;
 
 /* Gadget IDs across our floating Photoshop-style panels */
@@ -83,9 +86,12 @@ enum {
 /* Menu item user-data action IDs */
 enum {
     MID_NEW_CUSTOM = 1,
+    MID_NEW_WIN,
     MID_NEW_640,
     MID_NEW_320,
     MID_OPEN,
+    MID_OPEN_WIN,
+    MID_CLOSE_DOC,
     MID_IMPORT_LAYER,
     MID_SAVE_AIM,
     MID_EXPORT_PNG,
@@ -93,6 +99,9 @@ enum {
     MID_EXPORT_TGA,
     MID_EXPORT_BMP,
     MID_EXPORT_ILBM,
+    MID_EXPORT_HAM8,
+    MID_EXPORT_HAM6,
+    MID_EXPORT_EHB,
     MID_SAVE_PREFS,
     MID_ABOUT,
     MID_QUIT,
@@ -124,6 +133,9 @@ enum {
     MID_MASK_INVERT,
     MID_MASK_APPLY,
     MID_MASK_DELETE,
+    MID_LAYER_CROP_IMG,
+    MID_LAYER_CROP_SEL,
+    MID_LAYER_SEND_DOC,
 
     MID_XFM_FLIP_H,
     MID_XFM_FLIP_V,
@@ -136,17 +148,27 @@ enum {
     MID_XFM_SCALE_LAYER_UP,
     MID_XFM_RESIZE_IMG_DLG,
     MID_XFM_CANVAS_EXPAND,
+    MID_XFM_CROP_SEL,
 
     MID_FLT_BLUR_DLG,
     MID_FLT_BC_DLG,
     MID_FLT_HSL_DLG,
     MID_FLT_LEVELS_DLG,
+    MID_FLT_COLOR_TO_ALPHA,
     MID_FLT_SHARPEN,
     MID_FLT_UNSHARP,
     MID_FLT_MOTION_BLUR,
     MID_FLT_RADIAL_BLUR,
     MID_FLT_TWIRL,
     MID_FLT_WAVE,
+    MID_FLT_PINCH,
+    MID_FLT_RIPPLE,
+    MID_FLT_SHEAR,
+    MID_FLT_PIXELATE,
+    MID_FLT_NOISE,
+    MID_FLT_LENS_FLARE,
+    MID_FLT_DROP_SHADOW,
+    MID_FLT_BEVEL,
     MID_FLT_EDGE,
     MID_FLT_EMBOSS,
     MID_FLT_GRAYSCALE,
@@ -160,20 +182,48 @@ enum {
     MID_ENG_AUTO,
     MID_ENG_INT,
     MID_ENG_FPU,
+    MID_ENG_TABLET,
     MID_ENG_BENCH,
     MID_ENG_INFO
 };
 
+typedef struct AmigaDocSlot {
+    BOOL used;
+    UWORD pad_align;
+    AimDocument *doc;
+    struct Window *win;
+    struct AppWindow *app_win;
+    struct Gadget gad_hscroll;
+    struct Gadget gad_vscroll;
+    struct PropInfo prop_hscroll;
+    struct PropInfo prop_vscroll;
+    struct Image img_hscroll;
+    struct Image img_vscroll;
+    int32_t zoom_pct;
+    int32_t pan_x;
+    int32_t pan_y;
+    char title[128];
+} AmigaDocSlot;
+
 typedef struct AmigaApp {
     struct Screen *screen;
     BOOL own_screen;
+    BOOL tablet_hw_enabled;
+    BOOL debug_trace;
     APTR visual_info;
     struct TextAttr font_attr;
-    struct MsgPort *shared_port;
+    struct MsgPort *shared_port;   /* GadTools panels (Tools, Layers, Color) */
+    struct MsgPort *canvas_port;   /* Raw Intuition MDI canvas windows (safe for ExtIntuiMessage) */
 
-    /* Workbench AppWindow drag-and-drop */
+    /* Workbench AppWindow drag-and-drop & ARexx port (AIM.1) */
     struct MsgPort *app_port;
     struct AppWindow *app_win;
+    struct MsgPort *rexx_port;
+    char rexx_port_name[16];
+
+    /* Multi-Document MDI slots (active slot mirrored into win_canvas & editor.doc) */
+    AmigaDocSlot docs[AIM_MAX_DOCS];
+    int32_t active_doc_slot;
 
     /* Workspace windows */
     struct Window *win_canvas;
@@ -181,13 +231,6 @@ typedef struct AmigaApp {
     struct Window *win_layers;
     struct Window *win_color;
 
-    /* Canvas border scrollbars */
-    struct Gadget gad_hscroll;
-    struct Gadget gad_vscroll;
-    struct PropInfo prop_hscroll;
-    struct PropInfo prop_vscroll;
-    struct Image img_hscroll;
-    struct Image img_vscroll;
     BOOL space_held;
     BOOL panning;
     int32_t pan_start_mx, pan_start_my;
@@ -232,7 +275,7 @@ typedef struct AmigaApp {
     char canvas_title[128];
     BOOL running;
 
-    /* XOR live overlay state (brush circle + rubber-band preview) */
+    /* XOR / true-color live overlay state (brush circle, rubber-band, text cursor preview) */
     BOOL overlay_drawn;
     int32_t ov_cx, ov_cy, ov_rad;
     BOOL ov_has_rb;
@@ -240,6 +283,18 @@ typedef struct AmigaApp {
     int32_t ov_x0, ov_y0, ov_x1, ov_y1;
     BOOL ov_has_clone;
     int32_t ov_clone_x, ov_clone_y;
+
+    /* Cached live Text brush cursor preview */
+    AimPixel *text_prev_pix;
+    int32_t text_prev_w, text_prev_h;
+    char text_prev_str[128];
+    char text_prev_font[48];
+    int32_t text_prev_size;
+    AimPixel text_prev_color;
+    AimPixel *text_prev_comp;
+    int32_t text_prev_comp_cap;
+    BOOL ov_has_text;
+    int32_t ov_text_wx0, ov_text_wy0, ov_text_wx1, ov_text_wy1;
 } AmigaApp;
 
 /* amiga_screen.c */
@@ -260,15 +315,28 @@ void amiga_colorwheel_close(AmigaApp *app);
 void amiga_colorwheel_redraw(AmigaApp *app);
 void amiga_colorwheel_handle_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual, WORD mx, WORD my);
 
-/* amiga_canvas.c */
+/* amiga_canvas.c (Multi-Document MDI + Live Text Preview) */
 BOOL amiga_canvas_open(AmigaApp *app);
 void amiga_canvas_close(AmigaApp *app);
+int32_t amiga_mdi_open_doc(AmigaApp *app, AimDocument *doc);
+void amiga_mdi_activate_slot(AmigaApp *app, int32_t slot);
+void amiga_mdi_close_slot(AmigaApp *app, int32_t slot);
+int32_t amiga_mdi_find_window(AmigaApp *app, struct Window *win);
+int32_t amiga_mdi_doc_count(AmigaApp *app);
+BOOL amiga_mdi_transfer_layer(AmigaApp *app, int32_t src_slot, int32_t dst_slot,
+                              int32_t drop_doc_x, int32_t drop_doc_y, BOOL use_drop_pos);
+void amiga_canvas_redraw_slot(AmigaApp *app, int32_t slot);
 void amiga_canvas_redraw_all(AmigaApp *app);
 void amiga_canvas_flush_dirty(AmigaApp *app);
 void amiga_canvas_update_title(AmigaApp *app);
 void amiga_canvas_update_overlay(AmigaApp *app);
 void amiga_canvas_sync_scrollbars(AmigaApp *app);
 void amiga_canvas_handle_scrollbar(AmigaApp *app, UWORD gid);
+
+/* amiga_arexx.c */
+BOOL amiga_arexx_open(AmigaApp *app);
+void amiga_arexx_close(AmigaApp *app);
+void amiga_arexx_handle(AmigaApp *app);
 
 /* amiga_panels.c */
 BOOL amiga_panels_open(AmigaApp *app);
@@ -310,6 +378,15 @@ void amiga_dialog_wave(AmigaApp *app);
 void amiga_dialog_rotate_layer(AmigaApp *app);
 void amiga_dialog_scale_layer(AmigaApp *app);
 void amiga_dialog_resize_image(AmigaApp *app);
+void amiga_dialog_color_to_alpha(AmigaApp *app);
+void amiga_dialog_add_noise(AmigaApp *app);
+void amiga_dialog_lens_flare(AmigaApp *app);
+void amiga_dialog_drop_shadow(AmigaApp *app);
+void amiga_dialog_bevel_chamfer(AmigaApp *app);
+void amiga_dialog_pinch(AmigaApp *app);
+void amiga_dialog_ripple(AmigaApp *app);
+void amiga_dialog_shear(AmigaApp *app);
+void amiga_dialog_pixelate(AmigaApp *app);
 
 /* amiga_text.c */
 BOOL amiga_request_text_settings(AmigaApp *app);

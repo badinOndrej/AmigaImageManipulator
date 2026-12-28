@@ -41,4 +41,10 @@ bool aim_transform_resize_image_bicubic(AimDocument *doc, int32_t new_w, int32_t
 bool aim_transform_resize_canvas(AimDocument *doc, int32_t new_w, int32_t new_h,
                                  int32_t anchor_x, int32_t anchor_y);
 
+/* Canvas & layer cropping (all record structural undo entries) */
+bool aim_transform_crop_canvas(AimDocument *doc, AimRect rect, bool delete_pixels);
+bool aim_transform_crop_layer(AimDocument *doc, int32_t layer_index, AimRect doc_rect);
+bool aim_transform_crop_layer_to_image(AimDocument *doc, int32_t layer_index);
+bool aim_transform_crop_to_selection(AimDocument *doc);
+
 #endif /* AIM_TRANSFORM_H */

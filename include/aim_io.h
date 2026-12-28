@@ -11,8 +11,11 @@ typedef enum AimFileFormat {
     AIM_FMT_BMP,        /* 24-bit / 32-bit Windows BMP */
     AIM_FMT_PPM,        /* Binary P6 PPM */
     AIM_FMT_ILBM24,     /* Amiga IFF-ILBM 24-bit (deep planar) */
-    AIM_FMT_JPEG,       /* Baseline JPEG import */
-    AIM_FMT_PNG         /* Native PNG import (with full alpha) */
+    AIM_FMT_JPEG,       /* Baseline JPEG import/export */
+    AIM_FMT_PNG,        /* Native PNG import/export (with full alpha) */
+    AIM_FMT_HAM6,       /* Classic Amiga OCS/ECS HAM6 (6-plane IFF-ILBM) */
+    AIM_FMT_HAM8,       /* Classic Amiga AGA HAM8 (8-plane IFF-ILBM) */
+    AIM_FMT_EHB         /* Classic Amiga Extra Half-Brite (6-plane IFF-ILBM) */
 } AimFileFormat;
 
 AimPixel *aim_load_jpeg_pixels(const char *path, int32_t *out_w, int32_t *out_h);
@@ -21,6 +24,9 @@ AimError  aim_save_jpeg_pixels(const char *path, const AimPixel *pixels,
 AimPixel *aim_load_png_pixels(const char *path, int32_t *out_w, int32_t *out_h);
 AimError  aim_save_png_pixels(const char *path, const AimPixel *pixels,
                               int32_t w, int32_t h);
+AimError  aim_save_ilbm_ham6(const char *path, const AimPixel *pixels, int32_t w, int32_t h);
+AimError  aim_save_ilbm_ham8(const char *path, const AimPixel *pixels, int32_t w, int32_t h);
+AimError  aim_save_ilbm_ehb(const char *path, const AimPixel *pixels, int32_t w, int32_t h);
 
 AimFileFormat aim_io_detect_format(const char *path);
 

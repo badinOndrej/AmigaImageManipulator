@@ -52,21 +52,28 @@ typedef enum AimBlendMode {
 } AimBlendMode;
 
 typedef enum AimToolType {
-    AIM_TOOL_BRUSH = 0,
-    AIM_TOOL_ERASER,
-    AIM_TOOL_FILL,
-    AIM_TOOL_EYEDROPPER,
+    /* Row 1: Move & Basic Selections */
+    AIM_TOOL_MOVE = 0,
     AIM_TOOL_MARQUEE,
     AIM_TOOL_ELLIPSE_SEL,
     AIM_TOOL_LASSO,
+    /* Row 2: Advanced Selections, Crop & Paint start */
+    AIM_TOOL_POLY_SEL,
     AIM_TOOL_WAND,
-    AIM_TOOL_MOVE,
-    AIM_TOOL_LINE,
-    AIM_TOOL_RECT,
-    AIM_TOOL_ELLIPSE,
+    AIM_TOOL_CROP,
+    AIM_TOOL_BRUSH,
+    /* Row 3: Paint, Fill, Gradient & Eyedropper */
+    AIM_TOOL_ERASER,
+    AIM_TOOL_FILL,
     AIM_TOOL_GRADIENT,
+    AIM_TOOL_EYEDROPPER,
+    /* Row 4: Retouch & Vector Shapes */
     AIM_TOOL_CLONE,
     AIM_TOOL_SMUDGE,
+    AIM_TOOL_LINE,
+    AIM_TOOL_RECT,
+    /* Row 5: Ellipse & Text */
+    AIM_TOOL_ELLIPSE,
     AIM_TOOL_TEXT,
     AIM_TOOL_COUNT
 } AimToolType;

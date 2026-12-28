@@ -21,18 +21,26 @@ extern struct Library *AslBase;
 static struct NewMenu g_new_menus[] = {
     { NM_TITLE, (STRPTR)"Project",        NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"New Document...",(STRPTR)"N", 0, 0, (APTR)MID_NEW_CUSTOM },
+    { NM_ITEM,  (STRPTR)"New Window (MDI)",NULL, 0, 0, (APTR)MID_NEW_WIN },
     { NM_ITEM,  (STRPTR)"New 640x480",    NULL, 0, 0, (APTR)MID_NEW_640 },
     { NM_ITEM,  (STRPTR)"New 320x256",    NULL, 0, 0, (APTR)MID_NEW_320 },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Open...",        (STRPTR)"O", 0, 0, (APTR)MID_OPEN },
+    { NM_ITEM,  (STRPTR)"Open in New Win...",NULL,0, 0, (APTR)MID_OPEN_WIN },
     { NM_ITEM,  (STRPTR)"Import Layer...",NULL, 0, 0, (APTR)MID_IMPORT_LAYER },
+    { NM_ITEM,  (STRPTR)"Close Document", (STRPTR)"W", 0, 0, (APTR)MID_CLOSE_DOC },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Save .AIM...",   (STRPTR)"S", 0, 0, (APTR)MID_SAVE_AIM },
-    { NM_ITEM,  (STRPTR)"Export PNG...",  NULL, 0, 0, (APTR)MID_EXPORT_PNG },
-    { NM_ITEM,  (STRPTR)"Export JPEG...", NULL, 0, 0, (APTR)MID_EXPORT_JPEG },
-    { NM_ITEM,  (STRPTR)"Export TGA...",  NULL, 0, 0, (APTR)MID_EXPORT_TGA },
-    { NM_ITEM,  (STRPTR)"Export BMP...",  NULL, 0, 0, (APTR)MID_EXPORT_BMP },
-    { NM_ITEM,  (STRPTR)"Export IFF-24...",NULL,0, 0, (APTR)MID_EXPORT_ILBM },
+    { NM_ITEM,  (STRPTR)"Export Image",   NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Export PNG (32-bit)...",  NULL, 0, 0, (APTR)MID_EXPORT_PNG },
+    { NM_SUB,   (STRPTR)"Export JPEG...",          NULL, 0, 0, (APTR)MID_EXPORT_JPEG },
+    { NM_SUB,   (STRPTR)"Export TGA (32-bit)...",  NULL, 0, 0, (APTR)MID_EXPORT_TGA },
+    { NM_SUB,   (STRPTR)"Export BMP (24-bit)...",  NULL, 0, 0, (APTR)MID_EXPORT_BMP },
+    { NM_SUB,   (STRPTR)"Export IFF-ILBM 24...",   NULL, 0, 0, (APTR)MID_EXPORT_ILBM },
+    { NM_SUB,   NM_BARLABEL,                       NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Export HAM8 (AGA)...",    NULL, 0, 0, (APTR)MID_EXPORT_HAM8 },
+    { NM_SUB,   (STRPTR)"Export HAM6 (OCS/ECS)...",NULL, 0, 0, (APTR)MID_EXPORT_HAM6 },
+    { NM_SUB,   (STRPTR)"Export EHB (64c)...",     NULL, 0, 0, (APTR)MID_EXPORT_EHB },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Save Window Prefs", NULL, 0, 0, (APTR)MID_SAVE_PREFS },
     { NM_ITEM,  (STRPTR)"About AIM...",   (STRPTR)"?", 0, 0, (APTR)MID_ABOUT },
@@ -72,6 +80,10 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Invert Mask",           NULL, 0, 0, (APTR)MID_MASK_INVERT },
     { NM_ITEM,  (STRPTR)"Apply Mask",            NULL, 0, 0, (APTR)MID_MASK_APPLY },
     { NM_ITEM,  (STRPTR)"Delete Mask",           NULL, 0, 0, (APTR)MID_MASK_DELETE },
+    { NM_ITEM,  NM_BARLABEL,                     NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Crop Layer to Image",   NULL, 0, 0, (APTR)MID_LAYER_CROP_IMG },
+    { NM_ITEM,  (STRPTR)"Crop Layer to Sel",     NULL, 0, 0, (APTR)MID_LAYER_CROP_SEL },
+    { NM_ITEM,  (STRPTR)"Send Layer to Next Doc",NULL, 0, 0, (APTR)MID_LAYER_SEND_DOC },
 
     { NM_TITLE, (STRPTR)"Transform",      NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Flip Layer Horiz",NULL, 0, 0, (APTR)MID_XFM_FLIP_H },
@@ -87,25 +99,43 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Scale Layer +10%",NULL, 0, 0, (APTR)MID_XFM_SCALE_LAYER_UP },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Resize Image...", NULL, 0, 0, (APTR)MID_XFM_RESIZE_IMG_DLG },
+    { NM_ITEM,  (STRPTR)"Crop Canvas to Sel", NULL, 0, 0, (APTR)MID_XFM_CROP_SEL },
     { NM_ITEM,  (STRPTR)"Expand Canvas +64px",NULL, 0, 0, (APTR)MID_XFM_CANVAS_EXPAND },
 
     { NM_TITLE, (STRPTR)"Filter",         NULL, 0, 0, NULL },
-    { NM_ITEM,  (STRPTR)"Gaussian Blur...",   (STRPTR)"B", 0, 0, (APTR)MID_FLT_BLUR_DLG },
-    { NM_ITEM,  (STRPTR)"Brightness/Contrast...", NULL, 0, 0, (APTR)MID_FLT_BC_DLG },
-    { NM_ITEM,  (STRPTR)"Hue/Saturation...",  (STRPTR)"U", 0, 0, (APTR)MID_FLT_HSL_DLG },
-    { NM_ITEM,  (STRPTR)"Levels & Histogram...", NULL, 0, 0, (APTR)MID_FLT_LEVELS_DLG },
-    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
-    { NM_ITEM,  (STRPTR)"Sharpen...",        NULL, 0, 0, (APTR)MID_FLT_SHARPEN },
-    { NM_ITEM,  (STRPTR)"Unsharp Mask...",   NULL, 0, 0, (APTR)MID_FLT_UNSHARP },
-    { NM_ITEM,  (STRPTR)"Motion Blur...",    NULL, 0, 0, (APTR)MID_FLT_MOTION_BLUR },
-    { NM_ITEM,  (STRPTR)"Radial Blur...",    NULL, 0, 0, (APTR)MID_FLT_RADIAL_BLUR },
-    { NM_ITEM,  (STRPTR)"Twirl Distortion...", NULL, 0, 0, (APTR)MID_FLT_TWIRL },
-    { NM_ITEM,  (STRPTR)"Wave Ripple...",    NULL, 0, 0, (APTR)MID_FLT_WAVE },
-    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
-    { NM_ITEM,  (STRPTR)"Edge Detect",    NULL, 0, 0, (APTR)MID_FLT_EDGE },
-    { NM_ITEM,  (STRPTR)"Emboss",         NULL, 0, 0, (APTR)MID_FLT_EMBOSS },
-    { NM_ITEM,  (STRPTR)"Grayscale",      NULL, 0, 0, (APTR)MID_FLT_GRAYSCALE },
-    { NM_ITEM,  (STRPTR)"Invert",         (STRPTR)"I", 0, 0, (APTR)MID_FLT_INVERT },
+    { NM_ITEM,  (STRPTR)"Color & Tone",   NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Brightness/Contrast...", NULL, 0, 0, (APTR)MID_FLT_BC_DLG },
+    { NM_SUB,   (STRPTR)"Hue/Saturation...",  (STRPTR)"U", 0, 0, (APTR)MID_FLT_HSL_DLG },
+    { NM_SUB,   (STRPTR)"Levels & Histogram...", NULL, 0, 0, (APTR)MID_FLT_LEVELS_DLG },
+    { NM_SUB,   (STRPTR)"Color to Alpha...",  NULL, 0, 0, (APTR)MID_FLT_COLOR_TO_ALPHA },
+    { NM_SUB,   NM_BARLABEL,                  NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Grayscale",          NULL, 0, 0, (APTR)MID_FLT_GRAYSCALE },
+    { NM_SUB,   (STRPTR)"Invert",             (STRPTR)"I", 0, 0, (APTR)MID_FLT_INVERT },
+
+    { NM_ITEM,  (STRPTR)"Blur & Sharpen", NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Gaussian Blur...",   (STRPTR)"B", 0, 0, (APTR)MID_FLT_BLUR_DLG },
+    { NM_SUB,   (STRPTR)"Motion Blur...",     NULL, 0, 0, (APTR)MID_FLT_MOTION_BLUR },
+    { NM_SUB,   (STRPTR)"Radial Blur...",     NULL, 0, 0, (APTR)MID_FLT_RADIAL_BLUR },
+    { NM_SUB,   NM_BARLABEL,                  NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Sharpen...",         NULL, 0, 0, (APTR)MID_FLT_SHARPEN },
+    { NM_SUB,   (STRPTR)"Unsharp Mask...",    NULL, 0, 0, (APTR)MID_FLT_UNSHARP },
+
+    { NM_ITEM,  (STRPTR)"Distort",        NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Twirl Distortion...",NULL, 0, 0, (APTR)MID_FLT_TWIRL },
+    { NM_SUB,   (STRPTR)"Wave Ripple...",     NULL, 0, 0, (APTR)MID_FLT_WAVE },
+    { NM_SUB,   (STRPTR)"Pinch / Spherize...",NULL, 0, 0, (APTR)MID_FLT_PINCH },
+    { NM_SUB,   (STRPTR)"Concentric Ripple...",NULL,0, 0, (APTR)MID_FLT_RIPPLE },
+    { NM_SUB,   (STRPTR)"Shear...",           NULL, 0, 0, (APTR)MID_FLT_SHEAR },
+    { NM_SUB,   (STRPTR)"Pixelate / Mosaic...",NULL,0, 0, (APTR)MID_FLT_PIXELATE },
+
+    { NM_ITEM,  (STRPTR)"Render & Style", NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Add Noise...",       NULL, 0, 0, (APTR)MID_FLT_NOISE },
+    { NM_SUB,   (STRPTR)"Lens Flare...",      NULL, 0, 0, (APTR)MID_FLT_LENS_FLARE },
+    { NM_SUB,   (STRPTR)"Drop Shadow...",     NULL, 0, 0, (APTR)MID_FLT_DROP_SHADOW },
+    { NM_SUB,   (STRPTR)"Bevel & Chamfer...", NULL, 0, 0, (APTR)MID_FLT_BEVEL },
+    { NM_SUB,   NM_BARLABEL,                  NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Edge Detect",        NULL, 0, 0, (APTR)MID_FLT_EDGE },
+    { NM_SUB,   (STRPTR)"Emboss",             NULL, 0, 0, (APTR)MID_FLT_EMBOSS },
 
     { NM_TITLE, (STRPTR)"View",           NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Zoom In",        (STRPTR)"+", 0, 0, (APTR)MID_ZOOM_IN },
@@ -118,6 +148,7 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Force Integer (68020)", NULL, 0, 0, (APTR)MID_ENG_INT },
     { NM_ITEM,  (STRPTR)"Force Hardware FPU",    NULL, 0, 0, (APTR)MID_ENG_FPU },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Toggle Tablet Pressure",NULL, 0, 0, (APTR)MID_ENG_TABLET },
     { NM_ITEM,  (STRPTR)"Run INT vs FPU Bench...", NULL, 0, 0, (APTR)MID_ENG_BENCH },
     { NM_ITEM,  (STRPTR)"CPU / FPU / RAM Info...", NULL, 0, 0, (APTR)MID_ENG_INFO },
 
@@ -209,14 +240,22 @@ void amiga_menus_destroy(AmigaApp *app) {
 
 void amiga_menus_attach_all(AmigaApp *app) {
     if (!app->menu_strip) return;
-    if (app->win_canvas) SetMenuStrip(app->win_canvas, app->menu_strip);
+    for (int32_t i = 0; i < AIM_MAX_DOCS; i++) {
+        if (app->docs[i].used && app->docs[i].win) {
+            SetMenuStrip(app->docs[i].win, app->menu_strip);
+        }
+    }
     if (app->win_tools)  SetMenuStrip(app->win_tools,  app->menu_strip);
     if (app->win_layers) SetMenuStrip(app->win_layers, app->menu_strip);
     if (app->win_color)  SetMenuStrip(app->win_color,  app->menu_strip);
 }
 
 void amiga_menus_detach_all(AmigaApp *app) {
-    if (app->win_canvas) ClearMenuStrip(app->win_canvas);
+    for (int32_t i = 0; i < AIM_MAX_DOCS; i++) {
+        if (app->docs[i].used && app->docs[i].win) {
+            ClearMenuStrip(app->docs[i].win);
+        }
+    }
     if (app->win_tools)  ClearMenuStrip(app->win_tools);
     if (app->win_layers) ClearMenuStrip(app->win_layers);
     if (app->win_color)  ClearMenuStrip(app->win_color);
@@ -302,24 +341,43 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_NEW_CUSTOM:
             amiga_dialog_new_doc(app);
             break;
-        case MID_NEW_640:
-            aim_editor_set_doc(&app->editor, aim_doc_create(640, 480, true));
-            amiga_panels_sync_layers(app);
-            amiga_canvas_sync_scrollbars(app);
-            amiga_canvas_redraw_all(app);
+        case MID_NEW_WIN: {
+            AimDocument *nd = aim_doc_create(480, 360, true);
+            if (nd && amiga_mdi_open_doc(app, nd) < 0) {
+                aim_doc_destroy(nd);
+                amiga_show_message(app, "MDI Limit", "Maximum 8 open documents reached.");
+            }
             break;
-        case MID_NEW_320:
-            aim_editor_set_doc(&app->editor, aim_doc_create(320, 256, true));
-            amiga_panels_sync_layers(app);
-            amiga_canvas_sync_scrollbars(app);
-            amiga_canvas_redraw_all(app);
+        }
+        case MID_NEW_640: {
+            AimDocument *nd = aim_doc_create(640, 480, true);
+            if (nd) {
+                aim_editor_set_doc(&app->editor, nd);
+                if (app->active_doc_slot >= 0) app->docs[app->active_doc_slot].doc = nd;
+                amiga_panels_sync_layers(app);
+                amiga_canvas_sync_scrollbars(app);
+                amiga_canvas_redraw_all(app);
+            }
             break;
+        }
+        case MID_NEW_320: {
+            AimDocument *nd = aim_doc_create(320, 256, true);
+            if (nd) {
+                aim_editor_set_doc(&app->editor, nd);
+                if (app->active_doc_slot >= 0) app->docs[app->active_doc_slot].doc = nd;
+                amiga_panels_sync_layers(app);
+                amiga_canvas_sync_scrollbars(app);
+                amiga_canvas_redraw_all(app);
+            }
+            break;
+        }
         case MID_OPEN:
             if (amiga_asl_request_file(app, "Open Image / .AIM Project", FALSE, "", path, sizeof(path))) {
                 AimError err = AIM_OK;
                 AimDocument *loaded = aim_io_load(path, &err);
                 if (loaded) {
                     aim_editor_set_doc(&app->editor, loaded);
+                    if (app->active_doc_slot >= 0) app->docs[app->active_doc_slot].doc = loaded;
                     amiga_panels_sync_layers(app);
                     amiga_canvas_sync_scrollbars(app);
                     amiga_canvas_update_title(app);
@@ -327,6 +385,24 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                 } else {
                     amiga_show_message(app, "Open Failed", "Could not load the selected file.");
                 }
+            }
+            break;
+        case MID_OPEN_WIN:
+            if (amiga_asl_request_file(app, "Open in New MDI Window", FALSE, "", path, sizeof(path))) {
+                AimDocument *loaded = aim_io_load(path, NULL);
+                if (loaded) {
+                    if (amiga_mdi_open_doc(app, loaded) < 0) {
+                        aim_doc_destroy(loaded);
+                        amiga_show_message(app, "MDI Limit", "Maximum 8 open documents reached.");
+                    }
+                } else {
+                    amiga_show_message(app, "Open Failed", "Could not load the selected file.");
+                }
+            }
+            break;
+        case MID_CLOSE_DOC:
+            if (app->active_doc_slot >= 0) {
+                amiga_mdi_close_slot(app, app->active_doc_slot);
             }
             break;
         case MID_IMPORT_LAYER:
@@ -375,6 +451,27 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_EXPORT_ILBM:
             if (doc && amiga_asl_request_file(app, "Export IFF-ILBM 24-bit", TRUE, "export.iff", path, sizeof(path))) {
                 aim_io_save(doc, path, AIM_FMT_ILBM24);
+            }
+            break;
+        case MID_EXPORT_HAM8:
+            if (doc && amiga_asl_request_file(app, "Export AGA HAM8 IFF-ILBM", TRUE, "export_ham8.iff", path, sizeof(path))) {
+                if (aim_io_save(doc, path, AIM_FMT_HAM8) != AIM_OK) {
+                    amiga_show_message(app, "Export Failed", "Could not write HAM8 IFF-ILBM file.");
+                }
+            }
+            break;
+        case MID_EXPORT_HAM6:
+            if (doc && amiga_asl_request_file(app, "Export OCS/ECS HAM6 IFF-ILBM", TRUE, "export_ham6.iff", path, sizeof(path))) {
+                if (aim_io_save(doc, path, AIM_FMT_HAM6) != AIM_OK) {
+                    amiga_show_message(app, "Export Failed", "Could not write HAM6 IFF-ILBM file.");
+                }
+            }
+            break;
+        case MID_EXPORT_EHB:
+            if (doc && amiga_asl_request_file(app, "Export EHB 64-Color IFF-ILBM", TRUE, "export_ehb.iff", path, sizeof(path))) {
+                if (aim_io_save(doc, path, AIM_FMT_EHB) != AIM_OK) {
+                    amiga_show_message(app, "Export Failed", "Could not write EHB IFF-ILBM file.");
+                }
             }
             break;
         case MID_SAVE_PREFS:
@@ -517,6 +614,35 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_MASK_DELETE:
             if (doc && aim_doc_layer_remove_mask(doc, doc->active_layer)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
             break;
+        case MID_LAYER_CROP_IMG:
+            if (doc && aim_transform_crop_layer_to_image(doc, doc->active_layer)) {
+                amiga_panels_sync_layers(app);
+                amiga_canvas_flush_dirty(app);
+            }
+            break;
+        case MID_LAYER_CROP_SEL:
+            if (doc && doc->has_selection && !aim_rect_empty(doc->selection)) {
+                if (aim_transform_crop_layer(doc, doc->active_layer, doc->selection)) {
+                    amiga_panels_sync_layers(app);
+                    amiga_canvas_flush_dirty(app);
+                }
+            }
+            break;
+        case MID_LAYER_SEND_DOC:
+            if (app->active_doc_slot >= 0 && amiga_mdi_doc_count(app) >= 2) {
+                int32_t target = -1;
+                for (int32_t k = 1; k < AIM_MAX_DOCS; k++) {
+                    int32_t cand = (app->active_doc_slot + k) % AIM_MAX_DOCS;
+                    if (app->docs[cand].used) { target = cand; break; }
+                }
+                if (target >= 0) {
+                    amiga_mdi_transfer_layer(app, app->active_doc_slot, target, 0, 0, FALSE);
+                }
+            } else {
+                amiga_show_message(app, "Multi-Document MDI",
+                                   "Open a second document window first\n(Project -> New Window / Open in New Win).");
+            }
+            break;
 
         case MID_XFM_FLIP_H:
             if (doc && aim_transform_flip_layer(doc, doc->active_layer, true, false)) amiga_canvas_flush_dirty(app);
@@ -580,6 +706,14 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_XFM_RESIZE_IMG_DLG:
             amiga_dialog_resize_image(app);
             break;
+        case MID_XFM_CROP_SEL:
+            if (doc && aim_transform_crop_to_selection(doc)) {
+                amiga_panels_sync_layers(app);
+                amiga_canvas_sync_scrollbars(app);
+                amiga_canvas_update_title(app);
+                amiga_canvas_redraw_all(app);
+            }
+            break;
         case MID_XFM_CANVAS_EXPAND:
             if (doc && aim_transform_resize_canvas(doc, doc->width + 64, doc->height + 64, 0, 0)) {
                 amiga_canvas_update_title(app);
@@ -599,6 +733,9 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_FLT_LEVELS_DLG:
             amiga_dialog_levels(app);
             break;
+        case MID_FLT_COLOR_TO_ALPHA:
+            amiga_dialog_color_to_alpha(app);
+            break;
         case MID_FLT_SHARPEN:
             amiga_dialog_sharpen(app);
             break;
@@ -616,6 +753,30 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
         case MID_FLT_WAVE:
             amiga_dialog_wave(app);
+            break;
+        case MID_FLT_PINCH:
+            amiga_dialog_pinch(app);
+            break;
+        case MID_FLT_RIPPLE:
+            amiga_dialog_ripple(app);
+            break;
+        case MID_FLT_SHEAR:
+            amiga_dialog_shear(app);
+            break;
+        case MID_FLT_PIXELATE:
+            amiga_dialog_pixelate(app);
+            break;
+        case MID_FLT_NOISE:
+            amiga_dialog_add_noise(app);
+            break;
+        case MID_FLT_LENS_FLARE:
+            amiga_dialog_lens_flare(app);
+            break;
+        case MID_FLT_DROP_SHADOW:
+            amiga_dialog_drop_shadow(app);
+            break;
+        case MID_FLT_BEVEL:
+            amiga_dialog_bevel_chamfer(app);
             break;
         case MID_FLT_EDGE:
             if (doc && aim_filter_edge_detect(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
@@ -671,22 +832,33 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             }
             amiga_canvas_update_title(app);
             break;
+        case MID_ENG_TABLET:
+            app->editor.tablet_pressure_enabled = !app->editor.tablet_pressure_enabled;
+            amiga_show_message(app, "Tablet Pressure",
+                               app->editor.tablet_pressure_enabled
+                                   ? "Intuition TabletData pressure sensitivity: ENABLED"
+                                   : "Intuition TabletData pressure sensitivity: DISABLED");
+            break;
         case MID_ENG_BENCH:
             run_amiga_benchmark_dialog(app);
             break;
         case MID_ENG_INFO: {
-            char msg[256];
+            char msg[320];
             unsigned long u_comp = (unsigned long)(aim_doc_undo_memory_bytes(doc) / 1024U);
             unsigned long u_raw  = (unsigned long)(aim_doc_undo_raw_bytes(doc) / 1024U);
             snprintf(msg, sizeof(msg),
                      "Hardware: %s\nFPU Available: %s\nActive Backend: %s\n"
-                     "RTG Blitter: CyberGraphX WritePixelArray\n"
+                     "ARexx Port: %s | Open Docs: %ld\n"
+                     "Tablet Pressure: %s\n"
                      "Undo RAM: %lu KB (RLE from %lu KB)",
                      aim_math_cpu_summary(),
                      aim_math_has_fpu() ? "Yes" : "No",
                      aim_math_get()->name,
+                     app->rexx_port_name[0] ? app->rexx_port_name : "Unavailable",
+                     (long)amiga_mdi_doc_count(app),
+                     app->editor.tablet_pressure_enabled ? "Enabled" : "Disabled",
                      u_comp, u_raw);
-            amiga_show_message(app, "Math Engine & Memory Status", msg);
+            amiga_show_message(app, "Math Engine & System Status", msg);
             break;
         }
         default:

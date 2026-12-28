@@ -83,6 +83,12 @@ typedef struct AimMathOps {
                           int32_t w, int32_t h, int32_t angle_deg);
     void (*distort_wave)(AimPixel *dst, const AimPixel *src,
                          int32_t w, int32_t h, int32_t amp_px, int32_t wavelength_px);
+    void (*distort_pinch)(AimPixel *dst, const AimPixel *src,
+                          int32_t w, int32_t h, int32_t amount_pct);
+    void (*distort_ripple)(AimPixel *dst, const AimPixel *src,
+                           int32_t w, int32_t h, int32_t amp_px, int32_t wavelength_px);
+    void (*distort_shear)(AimPixel *dst, const AimPixel *src,
+                          int32_t w, int32_t h, int32_t shear_x_pct, int32_t shear_y_pct);
 } AimMathOps;
 
 /* Initialize runtime CPU/FPU detection and select active backend */

@@ -19,6 +19,8 @@
 #include <proto/diskfont.h>
 #include <proto/icon.h>
 #include <proto/wb.h>
+#include <proto/utility.h>
+#include <proto/rexxsyslib.h>
 #include <workbench/startup.h>
 #include <devices/inputevent.h>
 #include <stdio.h>
@@ -40,6 +42,10 @@ struct Library       *DataTypesBase = NULL;
 struct Library       *DiskfontBase  = NULL;
 struct Library       *IconBase      = NULL;
 struct Library       *WorkbenchBase = NULL;
+struct RxsLib        *RexxSysBase   = NULL;
+/* UtilityBase is auto-opened by libnix before main() (used by libnix strcasecmp);
+ * defining it here would shadow libnix's auto-opener and leave it NULL during init! */
+extern struct Library *UtilityBase;
 
 static BOOL open_libraries(void) {
     IntuitionBase = (struct IntuitionBase *)OpenLibrary((STRPTR)"intuition.library", 39);
@@ -68,6 +74,7 @@ static BOOL open_libraries(void) {
 }
 
 static void close_libraries(void) {
+    if (RexxSysBase)   { CloseLibrary((struct Library *)RexxSysBase); RexxSysBase = NULL; }
     if (WorkbenchBase) { CloseLibrary(WorkbenchBase); WorkbenchBase = NULL; }
     if (IconBase)      { CloseLibrary(IconBase);      IconBase      = NULL; }
     if (DiskfontBase)  { CloseLibrary(DiskfontBase);  DiskfontBase  = NULL; }
@@ -132,10 +139,13 @@ static void handle_app_messages(AmigaApp *app) {
                 }
                 AimDocument *loaded = aim_io_load(path, NULL);
                 if (loaded) {
-                    aim_editor_set_doc(&app->editor, loaded);
-                    amiga_panels_sync_layers(app);
-                    amiga_canvas_sync_scrollbars(app);
-                    amiga_canvas_redraw_all(app);
+                    if (amiga_mdi_open_doc(app, loaded) < 0) {
+                        aim_editor_set_doc(&app->editor, loaded);
+                        if (app->active_doc_slot >= 0) app->docs[app->active_doc_slot].doc = loaded;
+                        amiga_panels_sync_layers(app);
+                        amiga_canvas_sync_scrollbars(app);
+                        amiga_canvas_redraw_all(app);
+                    }
                 }
             }
         }
@@ -179,6 +189,7 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
     bool is_sel_tool = (app->editor.active_tool == AIM_TOOL_MARQUEE ||
                         app->editor.active_tool == AIM_TOOL_ELLIPSE_SEL ||
                         app->editor.active_tool == AIM_TOOL_LASSO ||
+                        app->editor.active_tool == AIM_TOOL_POLY_SEL ||
                         app->editor.active_tool == AIM_TOOL_WAND);
 
     if (cl == IDCMP_MOUSEBUTTONS) {
@@ -194,6 +205,12 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
             aim_editor_pointer_down_ex(&app->editor, dx, dy, alt_held);
             if (app->editor.active_tool == AIM_TOOL_EYEDROPPER) {
                 amiga_colorwheel_redraw(app);
+            } else if (app->editor.active_tool == AIM_TOOL_POLY_SEL) {
+                amiga_panels_draw_tools(app);
+                amiga_canvas_redraw_all(app);
+            } else if (app->editor.active_tool == AIM_TOOL_CROP) {
+                amiga_canvas_redraw_all(app);
+                amiga_canvas_update_title(app);
             } else if (is_sel_tool) {
                 amiga_canvas_redraw_all(app);
             } else {
@@ -201,8 +218,42 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
                 amiga_canvas_update_overlay(app);
             }
         } else if (code == SELECTUP && app->editor.dragging) {
+            /* Multi-Document MDI: dragging active layer with Move tool and releasing over
+             * another open AIM canvas window clones & drops the layer into that document! */
+            if (app->editor.active_tool == AIM_TOOL_MOVE && amiga_mdi_doc_count(app) >= 2) {
+                int32_t sx = app->screen->MouseX;
+                int32_t sy = app->screen->MouseY;
+                int32_t src_slot = app->active_doc_slot;
+                for (int32_t i = 0; i < AIM_MAX_DOCS; i++) {
+                    if (i == src_slot || !app->docs[i].used || !app->docs[i].win) continue;
+                    struct Window *tw = app->docs[i].win;
+                    if (sx >= tw->LeftEdge + tw->BorderLeft &&
+                        sx <  tw->LeftEdge + tw->Width - tw->BorderRight &&
+                        sy >= tw->TopEdge + tw->BorderTop &&
+                        sy <  tw->TopEdge + tw->Height - tw->BorderBottom) {
+                        /* Restore original layer position in source doc before transferring */
+                        aim_doc_set_layer_offset(app->editor.doc, app->editor.doc->active_layer,
+                                                 app->editor.move_orig_ox, app->editor.move_orig_oy);
+                        app->editor.dragging = false;
+                        aim_doc_undo_commit(app->editor.doc);
+                        amiga_canvas_redraw_slot(app, src_slot);
+
+                        int32_t tvx = sx - (tw->LeftEdge + tw->BorderLeft);
+                        int32_t tvy = sy - (tw->TopEdge + tw->BorderTop);
+                        int32_t tz  = app->docs[i].zoom_pct > 0 ? app->docs[i].zoom_pct : 100;
+                        int32_t tdx = ((tvx - app->docs[i].pan_x) * 100) / tz;
+                        int32_t tdy = ((tvy - app->docs[i].pan_y) * 100) / tz;
+                        amiga_mdi_transfer_layer(app, src_slot, i, tdx, tdy, TRUE);
+                        return;
+                    }
+                }
+            }
             aim_editor_pointer_up(&app->editor, dx, dy);
-            if (is_sel_tool) {
+            if (app->editor.active_tool == AIM_TOOL_CROP) {
+                amiga_panels_draw_tools(app);
+                amiga_canvas_update_title(app);
+                amiga_canvas_redraw_all(app);
+            } else if (is_sel_tool) {
                 amiga_canvas_redraw_all(app);
             } else {
                 amiga_canvas_flush_dirty(app);
@@ -214,7 +265,10 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
         aim_editor_pointer_hover(&app->editor, dx, dy, inside);
         if (app->editor.dragging) {
             aim_editor_pointer_move(&app->editor, dx, dy);
-            if (is_sel_tool) {
+            if (app->editor.active_tool == AIM_TOOL_CROP) {
+                amiga_canvas_update_overlay(app);
+                amiga_canvas_update_title(app);
+            } else if (is_sel_tool) {
                 amiga_canvas_redraw_all(app);
             } else if (aim_tool_has_rubberband(app->editor.active_tool)) {
                 amiga_canvas_update_overlay(app);
@@ -234,8 +288,39 @@ static void handle_rawkey(AmigaApp *app, UWORD code) {
     if (code == 0xC0) { app->space_held = FALSE; app->panning = FALSE; return; }
 
     switch (code) {
-    case 0x45: /* ESC: clear selection */
-        if (app->editor.doc) {
+    case 0x44: /* Return: commit polygon selection or active crop */
+        if (app->editor.poly_active) {
+            aim_editor_poly_finish(&app->editor);
+            amiga_panels_draw_tools(app);
+            amiga_canvas_redraw_all(app);
+        } else if (app->editor.active_tool == AIM_TOOL_CROP && app->editor.crop_has_rect) {
+            if (aim_editor_crop_apply(&app->editor)) {
+                amiga_panels_sync_layers(app);
+                amiga_canvas_sync_scrollbars(app);
+                amiga_canvas_update_title(app);
+                amiga_canvas_redraw_all(app);
+            }
+            amiga_panels_draw_tools(app);
+        }
+        break;
+    case 0x41: /* Backspace: remove last polygon vertex */
+        if (app->editor.poly_active) {
+            aim_editor_poly_pop_vertex(&app->editor);
+            amiga_panels_draw_tools(app);
+            amiga_canvas_redraw_all(app);
+        }
+        break;
+    case 0x45: /* ESC: cancel active polygon/crop, or clear selection */
+        if (app->editor.poly_active) {
+            aim_editor_poly_cancel(&app->editor);
+            amiga_panels_draw_tools(app);
+            amiga_canvas_redraw_all(app);
+        } else if (app->editor.crop_has_rect) {
+            aim_editor_crop_cancel(&app->editor);
+            amiga_panels_draw_tools(app);
+            amiga_canvas_update_title(app);
+            amiga_canvas_redraw_all(app);
+        } else if (app->editor.doc) {
             aim_doc_clear_selection(app->editor.doc);
             amiga_canvas_redraw_all(app);
         }
@@ -258,6 +343,10 @@ static void handle_rawkey(AmigaApp *app, UWORD code) {
         aim_editor_swap_colors(&app->editor);
         amiga_colorwheel_redraw(app);
         break;
+    case 0x22: /* 'D' reset FG/BG to Black & White */
+        aim_editor_reset_colors(&app->editor);
+        amiga_colorwheel_redraw(app);
+        break;
     case 0x7A: /* NewMouse wheel up -> Zoom In */
         aim_editor_zoom_in(&app->editor);
         amiga_canvas_sync_scrollbars(app);
@@ -278,16 +367,28 @@ static void handle_rawkey(AmigaApp *app, UWORD code) {
 int main(int argc, char **argv) {
     AimMathMode req_math = AIM_MATH_AUTO;
     BOOL force_custom_screen = FALSE;
+    BOOL enable_arexx = TRUE;
+    BOOL enable_tablet = TRUE;
+    BOOL debug_trace = FALSE;
     char initial_file[256];
     initial_file[0] = '\0';
 
+    if (argc > 0) {
+        for (int i = 1; i < argc; i++) {
+            if (str_eq_ci(argv[i], "DEBUG")) debug_trace = TRUE;
+        }
+    }
+
+    if (debug_trace) { printf("[AIM] 1: open_libraries\n"); fflush(stdout); }
     if (!open_libraries()) return 20;
 
     static AmigaApp app;
     memset(&app, 0, sizeof(app));
     app.running = TRUE;
+    app.debug_trace = debug_trace;
 
     /* Load saved preferences before parsing CLI/ToolType overrides */
+    if (debug_trace) { printf("[AIM] 2: prefs_load\n"); fflush(stdout); }
     aim_prefs_load(&app.prefs, "ENVARC:AIM.prefs");
     req_math = app.prefs.math_mode;
 
@@ -298,9 +399,12 @@ int main(int argc, char **argv) {
             BPTR old_dir = CurrentDir(wbs->sm_ArgList[0].wa_Lock);
             struct DiskObject *dobj = GetDiskObject(wbs->sm_ArgList[0].wa_Name);
             if (dobj) {
-                if (FindToolType((STRPTR *)dobj->do_ToolTypes, (STRPTR)"SCREEN")) force_custom_screen = TRUE;
-                if (FindToolType((STRPTR *)dobj->do_ToolTypes, (STRPTR)"NOFPU"))  req_math = AIM_MATH_INTEGER;
-                if (FindToolType((STRPTR *)dobj->do_ToolTypes, (STRPTR)"FPU"))    req_math = AIM_MATH_FPU;
+                if (FindToolType((STRPTR *)dobj->do_ToolTypes, (STRPTR)"SCREEN"))  force_custom_screen = TRUE;
+                if (FindToolType((STRPTR *)dobj->do_ToolTypes, (STRPTR)"NOFPU"))   req_math = AIM_MATH_INTEGER;
+                if (FindToolType((STRPTR *)dobj->do_ToolTypes, (STRPTR)"FPU"))     req_math = AIM_MATH_FPU;
+                if (FindToolType((STRPTR *)dobj->do_ToolTypes, (STRPTR)"TABLET"))   enable_tablet = TRUE;
+                if (FindToolType((STRPTR *)dobj->do_ToolTypes, (STRPTR)"NOTABLET")) enable_tablet = FALSE;
+                if (FindToolType((STRPTR *)dobj->do_ToolTypes, (STRPTR)"NOAREXX"))  enable_arexx = FALSE;
                 FreeDiskObject(dobj);
             }
             CurrentDir(old_dir);
@@ -312,27 +416,39 @@ int main(int argc, char **argv) {
         }
     } else {
         for (int i = 1; i < argc; i++) {
-            if (str_eq_ci(argv[i], "NOFPU"))       req_math = AIM_MATH_INTEGER;
-            else if (str_eq_ci(argv[i], "FPU"))    req_math = AIM_MATH_FPU;
-            else if (str_eq_ci(argv[i], "SCREEN")) force_custom_screen = TRUE;
-            else if (argv[i][0] != '-')            snprintf(initial_file, sizeof(initial_file), "%s", argv[i]);
+            if (str_eq_ci(argv[i], "NOFPU"))        req_math = AIM_MATH_INTEGER;
+            else if (str_eq_ci(argv[i], "FPU"))     req_math = AIM_MATH_FPU;
+            else if (str_eq_ci(argv[i], "SCREEN"))  force_custom_screen = TRUE;
+            else if (str_eq_ci(argv[i], "TABLET"))   enable_tablet = TRUE;
+            else if (str_eq_ci(argv[i], "NOTABLET")) enable_tablet = FALSE;
+            else if (str_eq_ci(argv[i], "NOAREXX"))  enable_arexx = FALSE;
+            else if (str_eq_ci(argv[i], "DEBUG"))   debug_trace = TRUE;
+            else if (argv[i][0] != '-')             snprintf(initial_file, sizeof(initial_file), "%s", argv[i]);
         }
     }
+    app.tablet_hw_enabled = enable_tablet;
 
+    if (debug_trace) { printf("[AIM] 3: math_init\n"); fflush(stdout); }
     aim_math_init(req_math);
 
     app.shared_port = CreateMsgPort();
-    if (!app.shared_port) {
+    app.canvas_port = CreateMsgPort();
+    if (!app.shared_port || !app.canvas_port) {
+        if (app.canvas_port) DeleteMsgPort(app.canvas_port);
+        if (app.shared_port) DeleteMsgPort(app.shared_port);
         close_libraries();
         return 20;
     }
 
+    if (debug_trace) { printf("[AIM] 4: open_screen\n"); fflush(stdout); }
     if (!amiga_open_screen(&app, force_custom_screen)) {
+        DeleteMsgPort(app.canvas_port);
         DeleteMsgPort(app.shared_port);
         close_libraries();
         return 20;
     }
 
+    if (debug_trace) { printf("[AIM] 5: editor_init\n"); fflush(stdout); }
     aim_editor_init(&app.editor, 480, 360);
     memcpy(app.editor.swatches, app.prefs.swatches, sizeof(app.editor.swatches));
     if (initial_file[0]) {
@@ -340,35 +456,65 @@ int main(int argc, char **argv) {
         if (loaded) aim_editor_set_doc(&app.editor, loaded);
     }
 
-    if (!amiga_canvas_open(&app) || !amiga_panels_open(&app) ||
-        !amiga_colorwheel_open(&app) || !amiga_menus_create(&app)) {
+    if (debug_trace) { printf("[AIM] 6: canvas_open\n"); fflush(stdout); }
+    BOOL ok = amiga_canvas_open(&app);
+    if (ok) {
+        if (debug_trace) { printf("[AIM] 7: panels_open\n"); fflush(stdout); }
+        ok = amiga_panels_open(&app);
+    }
+    if (ok) {
+        if (debug_trace) { printf("[AIM] 8: colorwheel_open\n"); fflush(stdout); }
+        ok = amiga_colorwheel_open(&app);
+    }
+    if (ok) {
+        if (debug_trace) { printf("[AIM] 9: menus_create\n"); fflush(stdout); }
+        ok = amiga_menus_create(&app);
+    }
+    if (!ok) {
+        if (debug_trace) { printf("[AIM] FAIL during UI open\n"); fflush(stdout); }
+        amiga_arexx_close(&app);
         amiga_menus_destroy(&app);
         amiga_colorwheel_close(&app);
         amiga_panels_close(&app);
         amiga_canvas_close(&app);
+        if (app.app_port) { DeleteMsgPort(app.app_port); app.app_port = NULL; }
         aim_editor_shutdown(&app.editor);
         amiga_close_screen(&app);
+        DeleteMsgPort(app.canvas_port);
         DeleteMsgPort(app.shared_port);
         close_libraries();
         return 20;
     }
 
-    /* Register Workbench AppWindow for drag-and-drop image opening (when on WB) */
+    if (debug_trace) { printf("[AIM] 10: menus_attach_all\n"); fflush(stdout); }
+    amiga_menus_attach_all(&app);
+
+    /* Register Workbench AppWindow & ARexx port AFTER all windows & menus are open */
     if (!app.own_screen && WorkbenchBase) {
+        if (debug_trace) { printf("[AIM] 11: AddAppWindow\n"); fflush(stdout); }
         app.app_port = CreateMsgPort();
-        if (app.app_port) {
-            app.app_win = AddAppWindowA(1, 0, app.win_canvas, app.app_port, NULL);
+        if (app.app_port && app.active_doc_slot >= 0 && app.docs[app.active_doc_slot].win) {
+            app.docs[app.active_doc_slot].app_win =
+                AddAppWindowA((ULONG)(app.active_doc_slot + 1), (ULONG)app.active_doc_slot,
+                              app.docs[app.active_doc_slot].win, app.app_port, NULL);
         }
     }
+    if (enable_arexx) {
+        if (debug_trace) { printf("[AIM] 12: arexx_open\n"); fflush(stdout); }
+        amiga_arexx_open(&app);
+    }
 
-    amiga_menus_attach_all(&app);
+    if (debug_trace) { printf("[AIM] 13: canvas_redraw_all\n"); fflush(stdout); }
     amiga_canvas_redraw_all(&app);
+    if (debug_trace) { printf("[AIM] 14: entering Wait() loop\n"); fflush(stdout); }
 
-    ULONG ui_mask  = 1UL << app.shared_port->mp_SigBit;
-    ULONG app_mask = app.app_port ? (1UL << app.app_port->mp_SigBit) : 0UL;
+    ULONG ui_mask     = 1UL << app.shared_port->mp_SigBit;
+    ULONG canvas_mask = 1UL << app.canvas_port->mp_SigBit;
+    ULONG app_mask    = app.app_port  ? (1UL << app.app_port->mp_SigBit)  : 0UL;
+    ULONG rexx_mask   = app.rexx_port ? (1UL << app.rexx_port->mp_SigBit) : 0UL;
 
     while (app.running) {
-        ULONG sigs = Wait(ui_mask | app_mask | SIGBREAKF_CTRL_C);
+        ULONG sigs = Wait(ui_mask | canvas_mask | app_mask | rexx_mask | SIGBREAKF_CTRL_C);
         if (sigs & SIGBREAKF_CTRL_C) {
             app.running = FALSE;
             break;
@@ -376,7 +522,79 @@ int main(int argc, char **argv) {
         if (app_mask && (sigs & app_mask)) {
             handle_app_messages(&app);
         }
+        if (rexx_mask && (sigs & rexx_mask)) {
+            amiga_arexx_handle(&app);
+        }
 
+        /* 1. Raw Intuition messages for MDI canvas windows (safe for ExtIntuiMessage / TabletData!) */
+        struct IntuiMessage *cimsg;
+        while ((cimsg = (struct IntuiMessage *)GetMsg(app.canvas_port)) != NULL) {
+            ULONG cl   = cimsg->Class;
+            UWORD code = cimsg->Code;
+            UWORD qual = cimsg->Qualifier;
+            APTR  iaddr = cimsg->IAddress;
+            WORD  mx   = cimsg->MouseX;
+            WORD  my   = cimsg->MouseY;
+            struct Window *win = cimsg->IDCMPWindow;
+
+            if (app.tablet_hw_enabled && (cl == IDCMP_MOUSEBUTTONS || cl == IDCMP_MOUSEMOVE)) {
+                struct ExtIntuiMessage *eim = (struct ExtIntuiMessage *)cimsg;
+                if (IntuitionBase->LibNode.lib_Version >= 39 &&
+                    cimsg->ExecMessage.mn_Length >= sizeof(struct ExtIntuiMessage) &&
+                    eim->eim_TabletData && eim->eim_TabletData->td_TagList && UtilityBase) {
+                    struct TagItem *ptag = FindTagItem(TABLETA_Pressure,
+                                                       eim->eim_TabletData->td_TagList);
+                    if (ptag) {
+                        LONG raw_p = (LONG)ptag->ti_Data;
+                        uint8_t p8 = (raw_p <= 0) ? 1 : (uint8_t)((ULONG)raw_p >> 23);
+                        if (p8 < 1) p8 = 1;
+                        aim_editor_set_pressure(&app.editor, p8, true);
+                    }
+                } else {
+                    aim_editor_set_pressure(&app.editor, 255, false);
+                }
+            }
+            ReplyMsg((struct Message *)cimsg);
+
+            int32_t doc_slot = amiga_mdi_find_window(&app, win);
+            if (doc_slot < 0) continue;
+
+            if (cl == IDCMP_CLOSEWINDOW) {
+                amiga_mdi_close_slot(&app, doc_slot);
+            } else if (cl == IDCMP_ACTIVEWINDOW) {
+                if (doc_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, doc_slot);
+            } else if (cl == IDCMP_INACTIVEWINDOW) {
+                if (win == app.win_canvas) {
+                    aim_editor_pointer_hover(&app.editor, 0, 0, false);
+                    amiga_canvas_update_overlay(&app);
+                }
+            } else if (cl == IDCMP_MENUPICK) {
+                if (doc_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, doc_slot);
+                amiga_menus_handle(&app, code);
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(win);
+                EndRefresh(win, TRUE);
+                amiga_canvas_redraw_slot(&app, doc_slot);
+            } else if (cl == IDCMP_NEWSIZE) {
+                if (doc_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, doc_slot);
+                amiga_canvas_sync_scrollbars(&app);
+                amiga_canvas_redraw_slot(&app, doc_slot);
+            } else if (cl == IDCMP_GADGETUP || cl == IDCMP_GADGETDOWN) {
+                struct Gadget *g = (struct Gadget *)iaddr;
+                if (g) {
+                    if (doc_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, doc_slot);
+                    amiga_canvas_handle_scrollbar(&app, g->GadgetID);
+                }
+            } else if (cl == IDCMP_MOUSEBUTTONS || cl == IDCMP_MOUSEMOVE) {
+                if (doc_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, doc_slot);
+                handle_canvas_mouse(&app, cl, code, qual, mx, my);
+            } else if (cl == IDCMP_RAWKEY) {
+                if (doc_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, doc_slot);
+                handle_rawkey(&app, code);
+            }
+        }
+
+        /* 2. GadTools-filtered messages for floating Studio panels (Tools, Layers, Color) */
         struct IntuiMessage *imsg;
         while ((imsg = GT_GetIMsg(app.shared_port)) != NULL) {
             ULONG cl      = imsg->Class;
@@ -388,44 +606,26 @@ int main(int argc, char **argv) {
             struct Window *win = imsg->IDCMPWindow;
             GT_ReplyIMsg(imsg);
 
-            if (cl == IDCMP_CLOSEWINDOW && win == app.win_canvas) {
-                app.running = FALSE;
-            } else if (cl == IDCMP_MENUPICK) {
+            if (cl == IDCMP_MENUPICK) {
                 amiga_menus_handle(&app, code);
             } else if (cl == IDCMP_REFRESHWINDOW) {
                 GT_BeginRefresh(win);
                 GT_EndRefresh(win, TRUE);
-                if (win == app.win_canvas)      amiga_canvas_redraw_all(&app);
-                else if (win == app.win_tools)  amiga_panels_draw_tools(&app);
+                if (win == app.win_tools)       amiga_panels_draw_tools(&app);
                 else if (win == app.win_layers) amiga_panels_draw_layers(&app);
                 else if (win == app.win_color)  amiga_colorwheel_redraw(&app);
             } else if (cl == IDCMP_NEWSIZE) {
-                if (win == app.win_canvas) {
-                    amiga_canvas_sync_scrollbars(&app);
-                    amiga_canvas_redraw_all(&app);
-                } else if (win == app.win_layers) {
-                    amiga_panels_draw_layers(&app);
-                }
+                if (win == app.win_layers) amiga_panels_draw_layers(&app);
             } else if (cl == IDCMP_INACTIVEWINDOW) {
-                if (win == app.win_canvas) {
-                    aim_editor_pointer_hover(&app.editor, 0, 0, false);
-                    amiga_canvas_update_overlay(&app);
-                } else if (win == app.win_tools || win == app.win_layers) {
+                if (win == app.win_tools || win == app.win_layers) {
                     amiga_panels_commit_strings(&app);
                 }
             } else if (cl == IDCMP_GADGETUP || cl == IDCMP_GADGETDOWN) {
-                struct Gadget *g = (struct Gadget *)iaddr;
-                if (win == app.win_canvas && g) {
-                    amiga_canvas_handle_scrollbar(&app, g->GadgetID);
-                } else {
-                    amiga_panels_handle_gadget(&app, g, code);
-                }
+                amiga_panels_handle_gadget(&app, (struct Gadget *)iaddr, code);
             } else if (cl == IDCMP_MOUSEBUTTONS || cl == IDCMP_MOUSEMOVE) {
                 if (cl == IDCMP_MOUSEMOVE && iaddr != NULL &&
                     (win == app.win_tools || win == app.win_layers)) {
                     amiga_panels_handle_gadget(&app, (struct Gadget *)iaddr, code);
-                } else if (win == app.win_canvas) {
-                    handle_canvas_mouse(&app, cl, code, qual, mx, my);
                 } else if (win == app.win_tools) {
                     amiga_panels_handle_tools_mouse(&app, cl, code, mx, my);
                 } else if (win == app.win_layers) {
@@ -443,14 +643,15 @@ int main(int argc, char **argv) {
         }
     }
 
-    if (app.app_win)  { RemoveAppWindow(app.app_win); app.app_win = NULL; }
-    if (app.app_port) { DeleteMsgPort(app.app_port);  app.app_port = NULL; }
+    amiga_arexx_close(&app);
     amiga_menus_destroy(&app);
     amiga_colorwheel_close(&app);
     amiga_panels_close(&app);
     amiga_canvas_close(&app);
+    if (app.app_port) { DeleteMsgPort(app.app_port); app.app_port = NULL; }
     aim_editor_shutdown(&app.editor);
     amiga_close_screen(&app);
+    DeleteMsgPort(app.canvas_port);
     DeleteMsgPort(app.shared_port);
     close_libraries();
     return 0;

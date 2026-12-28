@@ -70,9 +70,21 @@ typedef struct AimEditorState {
     int32_t hover_doc_x;
     int32_t hover_doc_y;
 
-    /* Freehand lasso point accumulator */
+    /* Freehand / polygon lasso point accumulator */
     AimPoint *lasso_pts;
     int32_t lasso_count;
+    bool poly_active;
+
+    /* Interactive Crop tool state */
+    bool crop_has_rect;
+    AimRect crop_rect;
+    bool crop_layer_only;
+    bool crop_delete_pixels;
+
+    /* Tablet stylus pressure sensitivity (1..255) */
+    bool tablet_pressure_enabled;
+    bool tablet_active;
+    uint8_t tablet_pressure;
 
     /* Status bar text */
     char status_text[128];
@@ -83,6 +95,7 @@ void aim_editor_shutdown(AimEditorState *ed);
 void aim_editor_set_doc(AimEditorState *ed, AimDocument *new_doc);
 
 void aim_editor_swap_colors(AimEditorState *ed);
+void aim_editor_reset_colors(AimEditorState *ed);
 void aim_editor_zoom_in(AimEditorState *ed);
 void aim_editor_zoom_out(AimEditorState *ed);
 void aim_editor_zoom_reset(AimEditorState *ed);
@@ -99,6 +112,15 @@ void aim_editor_pointer_down_ex(AimEditorState *ed, int32_t doc_x, int32_t doc_y
 void aim_editor_pointer_move(AimEditorState *ed, int32_t doc_x, int32_t doc_y);
 void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y);
 void aim_editor_pointer_hover(AimEditorState *ed, int32_t doc_x, int32_t doc_y, bool inside);
+void aim_editor_set_pressure(AimEditorState *ed, uint8_t pressure, bool is_tablet);
+
+/* Polygon selection & interactive crop helpers */
+bool aim_editor_poly_add_vertex(AimEditorState *ed, int32_t doc_x, int32_t doc_y);
+bool aim_editor_poly_finish(AimEditorState *ed);
+void aim_editor_poly_pop_vertex(AimEditorState *ed);
+void aim_editor_poly_cancel(AimEditorState *ed);
+bool aim_editor_crop_apply(AimEditorState *ed);
+void aim_editor_crop_cancel(AimEditorState *ed);
 
 /* Helper: does active tool show a circular brush cursor? */
 bool aim_tool_uses_brush_cursor(AimToolType tool);

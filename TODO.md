@@ -55,9 +55,32 @@
 
 ---
 
-## Nice to Haves
-- [ ] **Pressure / Tablet Support**: Optional Wacom / Amiga `tablet.library` / Intuition `TabletData` pressure sensitivity for brush size & opacity
-- [ ] **ARexx Port**: Classic Amiga ARexx scripting interface (`AIM.1`) for batch image processing and automation
-- [ ] **Custom Brush Presets & Shapes**: Loadable grayscale brush tips (`.abr`/bitmap brushes) with scatter and angle jitter
-- [ ] **Multi-Document MDI Support**: Multiple open canvas windows simultaneously with drag-and-drop layer transfer between documents
-- [ ] **HAM6/HAM8/EHB Export**: Classic OCS/ECS/AGA planar export with median-cut quantization and Floyd-Steinberg dithering
+## Milestone 7 — "GIMP-ify" (Completed)
+- [x] **Color to Alpha** (`Filter -> Color & Tone -> Color to Alpha...`):
+  - Exact GIMP-style inverse alpha-blending solver (removes a target color while preserving smooth anti-aliased edges and semi-transparency)
+  - Dark Studio live-preview dialog with target color swatch (`FG` / `White` / `Black`), **Transparency Threshold**, and **Opacity Threshold** sliders
+  - Respects active selection mask and full Undo/Redo
+- [x] **Crop Tool & Layer Cropping**:
+  - Dedicated interactive **Crop Tool** in the 4x5 RTG tool palette with live rubber-band drag, rule-of-thirds guides, corner handles, and live `W x H` readout (`Return` / Crop button to commit, `ESC` to cancel)
+  - Modal Tool Options toggle between **Canvas Crop** and **Layer Only** crop, plus **Delete Cropped** toggle
+  - Menu actions: `Transform -> Crop Canvas to Sel`, `Layer -> Crop Layer to Image`, and `Layer -> Crop Layer to Sel` (all backed by full structural Undo/Redo)
+- [x] **Polygon Selection Tool**:
+  - Dedicated **Polygon Sel** tool in the 4x5 RTG tool palette with custom pixel-art icon
+  - Click-to-place vertices with live rubber-band edge preview, `Backspace` to pop last vertex, click-start / double-click / `Return` / `Close` button to rasterize into the 8-bit selection mask, `ESC` / `Clear` to cancel
+  - Works seamlessly with Feather, Invert, Copy/Cut, and Crop to Selection
+- [x] **More Filters & Generators** (all with Dark Studio live-preview dialogs & Undo, organized into 4 clean Filter submenus):
+  - **Add Noise** (`Filter -> Render & Style -> Add Noise...`): RGB Color & Monochrome modes, Uniform / Gaussian distribution, and Strength slider
+  - **Lens Flare** (`Filter -> Render & Style -> Lens Flare...`): Adjustable X/Y center, Flare Radius, Normal/Bright intensity, 6-point starburst + rainbow halo + secondary bokeh ghosts
+  - **Drop Shadow** (`Filter -> Render & Style -> Drop Shadow...`): Offset X/Y, Blur Radius, Opacity, Black/FG color, with **New Layer** toggle to insert shadow beneath the active layer
+  - **Bevel & Chamfer** (`Filter -> Render & Style -> Bevel & Chamfer...`): Alpha-driven Chamfer 3-4 heightmap bevel with Width, Depth, Light Angle (0-360°), and Inner / Outer / Emboss styles
+  - **More Distort Filters** (`Filter -> Distort`): **Pinch / Spherize**, **Concentric Ripple**, **Shear**, and **Pixelate / Mosaic** — FPU-accelerated with 68020 integer parity
+
+---
+
+## Nice to Haves (Completed)
+- [x] **Pressure / Tablet Support**: Native AmigaOS 3.0+ Intuition `ExtIntuiMessage` / `TabletData` (`WA_TabletMessages`, `TABLETA_Pressure`) pressure sensitivity modulating brush size & opacity, with live `Engine -> Toggle Tablet Pressure`
+- [x] **Preview text brush on canvas**: True-color anti-aliased live Text cursor preview rendered with the selected font, size, color, and live string directly at the mouse cursor (artifact-free patch restore)
+- [x] **ARexx Port**: Classic AmigaOS `rexxsyslib.library` scripting port (`AIM.1`) supporting `NEW`, `OPEN`, `IMPORT`, `SAVE`, `EXPORT` (including `HAM8`/`HAM6`/`EHB`), `RESIZE`, `CROP`, `FLIP`, `ROTATE`, `BLUR`, `SHARPEN`, `GRAYSCALE`, `INVERT`, `NOISE`, `PIXELATE`, `COLORTOALPHA`, `FLATTEN`, `GETINFO`, and `QUIT`
+- [x] **Custom Brush Presets & Shapes**: 6 procedural tips (`Round`, `Calligraphy`, `Square`, `Chalk`, `Star`, `Splatter`) + loadable grayscale bitmap & Photoshop `.abr` (v1/v2) brush tips with live **Scatter** and **Angle Jitter** sliders
+- [x] **Multi-Document MDI Support**: Up to 8 simultaneous open canvas windows (`Project -> New Window (MDI)`, `Open in New Win...`, `Close Document`) with per-window zoom/pan/scrollbars and drag-and-drop layer transfer (via Move tool drop or `Layer -> Send Layer to Next Doc`)
+- [x] **HAM6/HAM8/EHB Export**: Pure-integer median-cut quantizer + Floyd-Steinberg dithering + ByteRun1 planar `FORM ILBM` exporters for AGA **HAM8**, OCS/ECS **HAM6**, and **EHB** (64 colors), plus native HAM6/HAM8/EHB re-import!

@@ -247,6 +247,7 @@ int main(int argc, char **argv) {
                 else if (k == SDLK_LEFTBRACKET && ed.brush.diameter > 2) ed.brush.diameter -= 2;
                 else if (k == SDLK_RIGHTBRACKET && ed.brush.diameter < 96) ed.brush.diameter += 2;
                 else if (k == SDLK_x && !ctrl) aim_editor_swap_colors(&ed);
+                else if (k == SDLK_d && !ctrl) aim_editor_reset_colors(&ed);
                 else if (k == SDLK_EQUALS || k == SDLK_PLUS) aim_editor_zoom_in(&ed);
                 else if (k == SDLK_MINUS) aim_editor_zoom_out(&ed);
                 else if (k == SDLK_1) aim_editor_zoom_reset(&ed);
@@ -607,9 +608,9 @@ int main(int argc, char **argv) {
 
         /* 24-bit HSV Color Wheel + Value Bar + Swatches */
         draw_text(ren, 12, 342, "COLOR WHEEL", hdr);
-        if (cached_val != (int)ed.fg_val) {
-            aim_widget_render_color_wheel(wheel_buf, CW_SIZE, ed.fg_val, aim_rgba(46, 49, 60, 255));
-            cached_val = (int)ed.fg_val;
+        if (cached_val != 255) {
+            aim_widget_render_color_wheel(wheel_buf, CW_SIZE, 255, aim_rgba(46, 49, 60, 255));
+            cached_val = 255;
         }
         blit_rgba(ren, wheel_tex, wheel_buf, CW_SIZE, CW_SIZE, rc_wheel);
         int32_t wcx, wcy;

@@ -6,14 +6,15 @@ A Photoshop-style multi-layer 32-bit RGBA image editor built natively for **Amig
 
 ## Highlights
 
-- **Unified Dark Studio UI with Zero External GUI Dependencies**: Pure Intuition + GadTools + CyberGraphX floating workspace — 4×4 RTG pixel-art tool icons, context-sensitive dark tool options, 24-bit HSV Color Wheel + swatches, custom popup dropdowns, live RTG layer thumbnails, ASL File & Font requesters, Spacebar panning, mouse-wheel zoom, Workbench ToolTypes, `AppWindow` drag-and-drop, and `ENVARC:AIM.prefs` persistence.
+- **Unified Dark Studio MDI UI with Zero External GUI Dependencies**: Pure Intuition + GadTools + CyberGraphX multi-document workspace (up to 8 open canvas windows with drag-and-drop layer transfer) — 4×5 RTG pixel-art tool icons, context-sensitive dark tool options, live true-color Text cursor preview, 24-bit HSV Color Wheel + B/W reset + swatches, resizable/scrollable Layers panel, ASL File & Font requesters, Spacebar panning, mouse-wheel zoom, Intuition `TabletData` stylus pressure, ARexx port (`AIM.1`), Workbench ToolTypes, `AppWindow` drag-and-drop, and `ENVARC:AIM.prefs` persistence.
+- **Custom Brush Presets & Shapes**: Built-in `Round`, `Calligraphy`, `Square`, `Chalk`, `Star`, and `Splatter` tips plus loadable grayscale bitmap & Photoshop `.abr` (v1/v2) brush tips with live **Scatter** and **Angle Jitter**.
 - **Multi-Layer 32-Bit RGBA Compositing & Masking**:
   - Up to 64 layers per document with independent opacity, visibility, position offset, rename, Lock/Alpha-Lock, and per-layer 8-bit alpha masks (paint on mask, invert, apply, toggle).
   - 12 Photoshop blend modes: **Normal, Multiply, Screen, Overlay, Darken, Lighten, Add, Subtract, Difference, Soft Light, Hard Light, Color Dodge** with full Porter-Duff alpha compositing.
   - RLE-compressed pixel, mask, and structural Undo/Redo history tuned for classic Amiga Fast RAM.
-- **16 Tools & Interactive Live-Preview Filters**:
-  - Tools: Soft/Hard Brush, Eraser, Flood Fill, Eyedropper, Marquee, Elliptical Selection, Lasso, Magic Wand (+Invert/Feather), Move, Line, Rect, Ellipse, Gradient (Linear/Radial/Reflected/Diamond + 4×4 Bayer dither), Clone Stamp, Smudge, and anti-aliased Text (`diskfont.library` + ASL Font Selector).
-  - Interactive Dark Studio filter dialogs: Gaussian Blur, Brightness/Contrast, Hue/Saturation/Lightness, Photoshop-style 3-pointer Levels + 256-bin Histogram, Sharpen, Unsharp Mask, Motion Blur, Radial Blur (Spin/Zoom), Twirl Distortion, Wave Ripple, plus instant Edge Detect, Emboss, Grayscale, Invert, and Flip/Rotate/Bilinear/Catmull-Rom Bicubic Resize.
+- **18 Tools & Interactive Live-Preview Filters**:
+  - Tools: Soft/Hard Brush, Eraser, Flood Fill, Eyedropper, Marquee, Elliptical Selection, Lasso, Polygon Selection, Magic Wand (+Invert/Feather), Move, Line, Rect, Ellipse, Gradient (Linear/Radial/Reflected/Diamond + 4×4 Bayer dither), Clone Stamp, Smudge, anti-aliased Text (`diskfont.library` + ASL Font Selector), and interactive Crop (Canvas & Layer crop).
+  - Interactive Dark Studio filter dialogs: Gaussian/Motion/Radial Blur, Brightness/Contrast, Hue/Saturation/Lightness, Photoshop-style 3-pointer Levels + 256-bin Histogram, GIMP-style Color to Alpha, Sharpen, Unsharp Mask, Twirl, Wave, Pinch/Spherize, Concentric Ripple, Shear, Pixelate/Mosaic, Add Noise, Lens Flare, Drop Shadow (in-place or new layer below), Bevel & Chamfer (Inner/Outer/Emboss), plus instant Edge Detect, Emboss, Grayscale, Invert, and full Flip/Rotate/Scale/Resize/Crop transforms.
 - **Runtime FPU Detection & Dual Math Engine**:
   - Single `68020+` binary runs safely on stock no-FPU Amigas *and* automatically accelerates on FPU-equipped machines (`68881`/`68882`/`68040`/`68060`).
   - Only `src/core/aim_math_fpu.c` compiles with `-m68020 -m68881` (zero FPSP transcendental traps); all other files compile with `-m68020 -msoft-float`.

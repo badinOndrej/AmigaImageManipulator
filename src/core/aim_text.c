@@ -160,6 +160,27 @@ static bool render_fallback_text(const char *text, int32_t font_size, AimPixel c
     return true;
 }
 
+bool aim_text_render_bitmap(const char *text, const char *font_name,
+                            int32_t font_size, AimPixel color,
+                            AimPixel **out_pixels, int32_t *out_w, int32_t *out_h) {
+    if (!text || !text[0] || !out_pixels || !out_w || !out_h) return false;
+    *out_pixels = NULL;
+    *out_w = 0;
+    *out_h = 0;
+    bool ok = false;
+#ifdef __AMIGA__
+    if (font_name && font_name[0]) {
+        ok = aim_amiga_render_text_bitmap(text, font_name, font_size, color, out_pixels, out_w, out_h);
+    }
+#else
+    (void)font_name;
+#endif
+    if (!ok) {
+        ok = render_fallback_text(text, font_size, color, out_pixels, out_w, out_h);
+    }
+    return ok && *out_pixels != NULL && *out_w > 0 && *out_h > 0;
+}
+
 int32_t aim_text_render_layer(AimDocument *doc, const char *text,
                               const char *font_name, int32_t font_size,
                               int32_t doc_x, int32_t doc_y, AimPixel color) {
@@ -167,19 +188,7 @@ int32_t aim_text_render_layer(AimDocument *doc, const char *text,
 
     AimPixel *pix = NULL;
     int32_t tw = 0, th = 0;
-    bool ok = false;
-
-#ifdef __AMIGA__
-    if (font_name && font_name[0]) {
-        ok = aim_amiga_render_text_bitmap(text, font_name, font_size, color, &pix, &tw, &th);
-    }
-#else
-    (void)font_name;
-#endif
-    if (!ok) {
-        ok = render_fallback_text(text, font_size, color, &pix, &tw, &th);
-    }
-    if (!ok || !pix || tw <= 0 || th <= 0) {
+    if (!aim_text_render_bitmap(text, font_name, font_size, color, &pix, &tw, &th)) {
         free(pix);
         return -1;
     }

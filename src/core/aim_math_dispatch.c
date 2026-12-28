@@ -119,23 +119,25 @@ const char *aim_blend_mode_name(AimBlendMode mode) {
 
 const char *aim_tool_name(AimToolType tool) {
     static const char *names[AIM_TOOL_COUNT] = {
-        "Brush",
-        "Eraser",
-        "Fill",
-        "Eyedropper",
+        "Move",
         "Rect Sel",
         "Ellipse Sel",
         "Lasso",
+        "Polygon Sel",
         "Wand",
-        "Move",
+        "Crop",
+        "Brush",
+        "Eraser",
+        "Fill",
+        "Gradient",
+        "Eyedropper",
+        "Clone",
+        "Smudge",
         "Line",
         "Rect",
         "Ellipse",
-        "Gradient",
-        "Clone",
-        "Smudge",
         "Text"
     };
-    if ((int)tool < 0 || tool >= AIM_TOOL_COUNT) return "Brush";
+    if ((int)tool < 0 || tool >= AIM_TOOL_COUNT) return "Move";
     return names[tool];
 }

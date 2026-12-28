@@ -823,15 +823,35 @@ static AimPixel *load_ilbm24_pixels(const char *path, int32_t *out_w, int32_t *o
                     if (plane[x >> 3] & (0x80U >> (x & 7))) idx_row[x] |= bitmask;
                 }
             }
-            for (int32_t x = 0; x < w; x++) {
-                uint8_t ci = idx_row[x];
-                if (cmap && ci < cmap_colors) {
-                    dst[x] = aim_rgba(cmap[ci * 3 + 0], cmap[ci * 3 + 1], cmap[ci * 3 + 2], 255);
-                } else {
-                    uint8_t g = (uint8_t)((ci * 255U) / ((1U << nplanes) - 1U));
-                    dst[x] = aim_rgba(g, g, g, 255);
+            bool is_ham = ((camg & 0x0800U) != 0U) && (nplanes == 6 || nplanes == 8);
+            if (is_ham && cmap && cmap_colors > 0) {
+                uint8_t hr = cmap[0], hg = cmap[1], hb = cmap[2];
+                for (int32_t x = 0; x < w; x++) {
+                    uint8_t code = idx_row[x];
+                    uint8_t ctrl = (nplanes == 8) ? (code >> 6) : (code >> 4);
+                    uint8_t val  = (nplanes == 8) ? (code & 0x3F) : (code & 0x0F);
+                    uint8_t ch8  = (nplanes == 8) ? (uint8_t)((val << 2) | (val >> 4))
+                                                  : (uint8_t)((val << 4) | val);
+                    if (ctrl == 0) {
+                        if (val < cmap_colors) {
+                            hr = cmap[val * 3 + 0]; hg = cmap[val * 3 + 1]; hb = cmap[val * 3 + 2];
+                        }
+                    } else if (ctrl == 1) hb = ch8;
+                    else if (ctrl == 2)   hr = ch8;
+                    else                  hg = ch8;
+                    dst[x] = aim_rgba(hr, hg, hb, 255);
                 }
-                if (masking == 2 && ci == trans_col) dst[x].a = 0;
+            } else {
+                for (int32_t x = 0; x < w; x++) {
+                    uint8_t ci = idx_row[x];
+                    if (cmap && ci < cmap_colors) {
+                        dst[x] = aim_rgba(cmap[ci * 3 + 0], cmap[ci * 3 + 1], cmap[ci * 3 + 2], 255);
+                    } else {
+                        uint8_t g = (uint8_t)((ci * 255U) / ((1U << nplanes) - 1U));
+                        dst[x] = aim_rgba(g, g, g, 255);
+                    }
+                    if (masking == 2 && ci == trans_col) dst[x].a = 0;
+                }
             }
         }
 
@@ -894,6 +914,18 @@ AimError aim_io_save(AimDocument *doc, const char *path, AimFileFormat fmt) {
     case AIM_FMT_BMP:    return save_bmp(doc, path);
     case AIM_FMT_PPM:    return save_ppm(doc, path);
     case AIM_FMT_ILBM24: return save_ilbm24(doc, path);
+    case AIM_FMT_HAM6:
+        aim_doc_mark_all_dirty(doc);
+        aim_doc_composite(doc);
+        return aim_save_ilbm_ham6(path, doc->display, doc->width, doc->height);
+    case AIM_FMT_HAM8:
+        aim_doc_mark_all_dirty(doc);
+        aim_doc_composite(doc);
+        return aim_save_ilbm_ham8(path, doc->display, doc->width, doc->height);
+    case AIM_FMT_EHB:
+        aim_doc_mark_all_dirty(doc);
+        aim_doc_composite(doc);
+        return aim_save_ilbm_ehb(path, doc->display, doc->width, doc->height);
     default:             return AIM_ERR_UNSUPPORTED;
     }
 }

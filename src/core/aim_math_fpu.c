@@ -12,6 +12,7 @@
 
 #include "aim_math.h"
 #include <stdint.h>
+#include <string.h>
 
 static inline float fpu_sqrtf(float x) {
     if (x <= 0.0f) return 0.0f;
@@ -627,8 +628,8 @@ static void fpu_rotate_bilinear(AimPixel *dst, const AimPixel *src,
             float sx = cx + dx * c + dy * s;
             float sy = cy - dx * s + dy * c;
 
-            int32_t x0 = (sx >= 0.0f) ? (int32_t)sx : ((int32_t)sx - 1);
-            int32_t y0 = (sy >= 0.0f) ? (int32_t)sy : ((int32_t)sy - 1);
+            int32_t x0 = (int32_t)sx; if ((float)x0 > sx) x0--;
+            int32_t y0 = (int32_t)sy; if ((float)y0 > sy) y0--;
             if (x0 < -1 || y0 < -1 || x0 >= w || y0 >= h) {
                 drow[x] = aim_rgba(0, 0, 0, 0);
                 continue;
@@ -993,6 +994,118 @@ static void fpu_distort_wave(AimPixel *dst, const AimPixel *src,
     }
 }
 
+static void fpu_distort_pinch(AimPixel *dst, const AimPixel *src,
+                              int32_t w, int32_t h, int32_t amount_pct) {
+    if (amount_pct < -100) amount_pct = -100;
+    if (amount_pct > 100)  amount_pct = 100;
+    if (amount_pct == 0) {
+        memcpy(dst, src, (size_t)w * (size_t)h * sizeof(AimPixel));
+        return;
+    }
+
+    float cx = (float)(w / 2), cy = (float)(h / 2);
+    float rad = (float)((w < h ? w : h) / 2);
+    if (rad < 2.0f) rad = 2.0f;
+    float inv_rad = 1.0f / rad;
+    float k = (float)(amount_pct > 0 ? amount_pct : -amount_pct) * 0.01f;
+
+    for (int32_t y = 0; y < h; y++) {
+        float dy = (float)y - cy;
+        float dy2 = dy * dy;
+        AimPixel *drow = dst + (size_t)y * (size_t)w;
+        for (int32_t x = 0; x < w; x++) {
+            float dx = (float)x - cx;
+            float d2 = dx * dx + dy2;
+            if (d2 <= 0.0f) {
+                drow[x] = src[(size_t)y * (size_t)w + (size_t)x];
+                continue;
+            }
+            float dist = fpu_sqrtf(d2);
+            if (dist >= rad) {
+                drow[x] = src[(size_t)y * (size_t)w + (size_t)x];
+                continue;
+            }
+            float u = dist * inv_rad;
+            float sc = (amount_pct > 0)
+                       ? (1.0f - 0.55f * k * (1.0f - u * u))
+                       : (1.0f + 0.85f * k * (1.0f - u));
+            float sx = cx + dx * sc;
+            float sy = cy + dy * sc;
+            int32_t x0 = (sx >= 0.0f) ? (int32_t)sx : ((int32_t)sx - 1);
+            int32_t y0 = (sy >= 0.0f) ? (int32_t)sy : ((int32_t)sy - 1);
+            float fx = sx - (float)x0; if (fx < 0.0f) fx = 0.0f; else if (fx > 1.0f) fx = 1.0f;
+            float fy = sy - (float)y0; if (fy < 0.0f) fy = 0.0f; else if (fy > 1.0f) fy = 1.0f;
+            drow[x] = bilerp_premul_fpu(
+                sample_clamp_fpu(src, w, h, x0, y0), sample_clamp_fpu(src, w, h, x0 + 1, y0),
+                sample_clamp_fpu(src, w, h, x0, y0 + 1), sample_clamp_fpu(src, w, h, x0 + 1, y0 + 1),
+                fx, fy);
+        }
+    }
+}
+
+static void fpu_distort_ripple(AimPixel *dst, const AimPixel *src,
+                               int32_t w, int32_t h, int32_t amp_px, int32_t wavelength_px) {
+    if (wavelength_px < 4) wavelength_px = 4;
+    float cx = (float)(w / 2), cy = (float)(h / 2);
+    float famp = (float)amp_px;
+    float inv_wl = 3600.0f / (float)wavelength_px;
+
+    for (int32_t y = 0; y < h; y++) {
+        float dy = (float)y - cy;
+        float dy2 = dy * dy;
+        AimPixel *drow = dst + (size_t)y * (size_t)w;
+        for (int32_t x = 0; x < w; x++) {
+            float dx = (float)x - cx;
+            float d2 = dx * dx + dy2;
+            if (d2 <= 0.0001f) {
+                drow[x] = src[(size_t)y * (size_t)w + (size_t)x];
+                continue;
+            }
+            float dist = fpu_sqrtf(d2);
+            float dr = famp * fpu_sin_deg10((int32_t)(dist * inv_wl));
+            float inv_d = dr / dist;
+            float sx = (float)x + dx * inv_d;
+            float sy = (float)y + dy * inv_d;
+            int32_t x0 = (sx >= 0.0f) ? (int32_t)sx : ((int32_t)sx - 1);
+            int32_t y0 = (sy >= 0.0f) ? (int32_t)sy : ((int32_t)sy - 1);
+            float fx = sx - (float)x0; if (fx < 0.0f) fx = 0.0f; else if (fx > 1.0f) fx = 1.0f;
+            float fy = sy - (float)y0; if (fy < 0.0f) fy = 0.0f; else if (fy > 1.0f) fy = 1.0f;
+            drow[x] = bilerp_premul_fpu(
+                sample_clamp_fpu(src, w, h, x0, y0), sample_clamp_fpu(src, w, h, x0 + 1, y0),
+                sample_clamp_fpu(src, w, h, x0, y0 + 1), sample_clamp_fpu(src, w, h, x0 + 1, y0 + 1),
+                fx, fy);
+        }
+    }
+}
+
+static void fpu_distort_shear(AimPixel *dst, const AimPixel *src,
+                              int32_t w, int32_t h, int32_t shear_x_pct, int32_t shear_y_pct) {
+    float cx = (float)(w / 2), cy = (float)(h / 2);
+    float kx = (float)shear_x_pct * 0.01f;
+    float ky = (float)shear_y_pct * 0.01f;
+
+    for (int32_t y = 0; y < h; y++) {
+        float off_x = -((float)y - cy) * kx;
+        AimPixel *drow = dst + (size_t)y * (size_t)w;
+        for (int32_t x = 0; x < w; x++) {
+            float sx = (float)x + off_x;
+            float sy = (float)y - ((float)x - cx) * ky;
+            int32_t x0 = (int32_t)sx; if ((float)x0 > sx) x0--;
+            int32_t y0 = (int32_t)sy; if ((float)y0 > sy) y0--;
+            if (x0 < -1 || y0 < -1 || x0 >= w || y0 >= h) {
+                drow[x] = aim_rgba(0, 0, 0, 0);
+                continue;
+            }
+            float fx = sx - (float)x0; if (fx < 0.0f) fx = 0.0f; else if (fx > 1.0f) fx = 1.0f;
+            float fy = sy - (float)y0; if (fy < 0.0f) fy = 0.0f; else if (fy > 1.0f) fy = 1.0f;
+            drow[x] = bilerp_premul_fpu(
+                sample_transparent_fpu(src, w, h, x0, y0), sample_transparent_fpu(src, w, h, x0 + 1, y0),
+                sample_transparent_fpu(src, w, h, x0, y0 + 1), sample_transparent_fpu(src, w, h, x0 + 1, y0 + 1),
+                fx, fy);
+        }
+    }
+}
+
 static const AimMathOps g_aim_math_fpu = {
     .name                  = "68881/68882/040/060 Hardware FPU",
     .is_fpu                = true,
@@ -1015,7 +1128,10 @@ static const AimMathOps g_aim_math_fpu = {
     .motion_blur           = fpu_motion_blur,
     .radial_blur           = fpu_radial_blur,
     .distort_twirl         = fpu_distort_twirl,
-    .distort_wave          = fpu_distort_wave
+    .distort_wave          = fpu_distort_wave,
+    .distort_pinch         = fpu_distort_pinch,
+    .distort_ripple        = fpu_distort_ripple,
+    .distort_shear         = fpu_distort_shear
 };
 
 const AimMathOps *aim_math_get_fpu(void) {

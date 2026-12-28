@@ -27,7 +27,7 @@ extern struct Library       *CyberGfxBase;
 #define ICON_SZ        28
 #define ICON_GAP       6
 #define ICON_COLS      4
-#define ICON_ROWS      4
+#define ICON_ROWS      5
 #define LAYER_ROW_H    26
 #define LAYER_VIS_ROWS 6
 #define THUMB_W        28
@@ -154,6 +154,8 @@ static AmigaOptGroup tool_opt_group(AimToolType t) {
     case AIM_TOOL_RECT:
     case AIM_TOOL_ELLIPSE:  return AOG_SHAPE;
     case AIM_TOOL_TEXT:     return AOG_TEXT;
+    case AIM_TOOL_POLY_SEL: return AOG_POLY_SEL;
+    case AIM_TOOL_CROP:     return AOG_CROP;
     default:                return AOG_PAINT;
     }
 }
@@ -238,22 +240,36 @@ static void draw_tool_options_area(AmigaApp *app) {
 
     char lbl[48];
     if (app->active_opt_group == AOG_PAINT) {
-        snprintf(lbl, sizeof(lbl), "Brush Size: %ldpx", (long)app->editor.brush.diameter);
-        ui_draw_slider(rp, gx, oy + 16, 152, lbl, app->editor.brush.diameter, 1, 96);
+        /* Brush Shape Dropdown + Load Tip button (.abr / PNG / TGA / IFF) */
+        const char *tip_lbl = (app->editor.brush.shape == AIM_BRUSH_CUSTOM &&
+                               app->editor.brush.custom_name[0])
+                              ? app->editor.brush.custom_name
+                              : aim_brush_shape_name(app->editor.brush.shape);
+        amiga_dropdown_draw(win, gx, oy + 2, 108, 18, tip_lbl);
+        ui_draw_button(rp, gx + 112, oy + 2, 40, 18, "Tip", FALSE);
+
+        snprintf(lbl, sizeof(lbl), "Size: %ldpx", (long)app->editor.brush.diameter);
+        ui_draw_slider(rp, gx, oy + 36, 152, lbl, app->editor.brush.diameter, 1, 96);
 
         int32_t hpct = ((int32_t)app->editor.brush.hardness * 100 + 127) / 255;
         snprintf(lbl, sizeof(lbl), "Hardness: %ld%%", (long)hpct);
-        ui_draw_slider(rp, gx, oy + 48, 152, lbl, app->editor.brush.hardness, 0, 255);
+        ui_draw_slider(rp, gx, oy + 66, 152, lbl, app->editor.brush.hardness, 0, 255);
 
         if (app->editor.active_tool == AIM_TOOL_SMUDGE) {
             int32_t spct = ((int32_t)app->editor.smudge_strength * 100 + 127) / 255;
             snprintf(lbl, sizeof(lbl), "Smudge: %ld%%", (long)spct);
-            ui_draw_slider(rp, gx, oy + 80, 152, lbl, app->editor.smudge_strength, 10, 255);
+            ui_draw_slider(rp, gx, oy + 96, 152, lbl, app->editor.smudge_strength, 10, 255);
         } else {
             int32_t opct = ((int32_t)app->editor.brush.opacity * 100 + 127) / 255;
             snprintf(lbl, sizeof(lbl), "Opacity: %ld%%", (long)opct);
-            ui_draw_slider(rp, gx, oy + 80, 152, lbl, app->editor.brush.opacity, 1, 255);
+            ui_draw_slider(rp, gx, oy + 96, 152, lbl, app->editor.brush.opacity, 1, 255);
         }
+
+        /* Side-by-side Scatter % and Angle Jitter % sliders */
+        snprintf(lbl, sizeof(lbl), "Scat:%ld%%", (long)app->editor.brush.scatter_pct);
+        ui_draw_slider(rp, gx, oy + 126, 72, lbl, app->editor.brush.scatter_pct, 0, 100);
+        snprintf(lbl, sizeof(lbl), "AngJ:%ld%%", (long)app->editor.brush.angle_jitter);
+        ui_draw_slider(rp, gx + 80, oy + 126, 72, lbl, app->editor.brush.angle_jitter, 0, 100);
     } else if (app->active_opt_group == AOG_GRADIENT) {
         ui_draw_label(rp, gx, oy + 9, "Gradient Type");
         amiga_dropdown_draw(win, gx, oy + 12, 152, 20, aim_grad_type_name(app->editor.grad_type));
@@ -290,6 +306,27 @@ static void draw_tool_options_area(AmigaApp *app) {
             RefreshGList(app->glist_tools, win, NULL, -1);
             GT_RefreshWindow(win, NULL);
         }
+    } else if (app->active_opt_group == AOG_POLY_SEL) {
+        snprintf(lbl, sizeof(lbl), "Vertices: %ld",
+                 (long)(app->editor.poly_active ? app->editor.lasso_count : 0));
+        ui_draw_label(rp, gx, oy + 11, lbl);
+        ui_draw_label(rp, gx, oy + 26, "Click pts, Ret=Ok");
+        ui_draw_label(rp, gx, oy + 40, "Bksp=Pop, Esc=Clr");
+        BOOL can_close = (app->editor.poly_active && app->editor.lasso_count >= 3);
+        ui_draw_button(rp, gx,      oy + 52, 72, 20, "Close", can_close);
+        ui_draw_button(rp, gx + 80, oy + 52, 72, 20, "Clear", FALSE);
+    } else if (app->active_opt_group == AOG_CROP) {
+        ui_draw_checkbox(rp, gx, oy + 6,  "Layer Only", app->editor.crop_layer_only);
+        ui_draw_checkbox(rp, gx, oy + 26, "Del Cropped", app->editor.crop_delete_pixels);
+        if (app->editor.crop_has_rect) {
+            snprintf(lbl, sizeof(lbl), "Box: %ldx%ld",
+                     (long)app->editor.crop_rect.w, (long)app->editor.crop_rect.h);
+        } else {
+            snprintf(lbl, sizeof(lbl), "Drag box on canvas");
+        }
+        ui_draw_label(rp, gx, oy + 55, lbl);
+        ui_draw_button(rp, gx,      oy + 66, 72, 20, "Crop",   app->editor.crop_has_rect);
+        ui_draw_button(rp, gx + 80, oy + 66, 72, 20, "Cancel", FALSE);
     }
 }
 
@@ -335,9 +372,15 @@ static BOOL open_tools_window(AmigaApp *app) {
     app->tools_drag_slider = 0;
 
     int32_t ww = 186;
-    int32_t wh = app->screen->WBorTop + app->screen->Font->ta_YSize + 290;
+    int32_t wh = app->screen->WBorTop + app->screen->Font->ta_YSize + 362;
+    int32_t max_h = app->screen->Height - app->screen->BarHeight - 2;
+    if (wh > max_h && max_h >= 240) wh = max_h;
     int32_t left = app->prefs.win_tools.x;
     int32_t top  = app->prefs.win_tools.y;
+    if (left < 0) left = 4;
+    if (left + ww > app->screen->Width) left = app->screen->Width - ww - 4;
+    if (top < app->screen->BarHeight) top = app->screen->BarHeight + 2;
+    if (top + wh > app->screen->Height) top = app->screen->Height - wh;
     if (top < app->screen->BarHeight) top = app->screen->BarHeight + 2;
 
     app->win_tools = OpenWindowTags(NULL,
@@ -719,6 +762,10 @@ static void apply_tools_slider(AmigaApp *app, int32_t slider_id, WORD mx, int32_
             } else {
                 app->editor.brush.opacity = (uint8_t)ui_slider_value_at(mx, gx, 152, 1, 255);
             }
+        } else if (slider_id == 4) {
+            app->editor.brush.scatter_pct = (uint8_t)ui_slider_value_at(mx, gx, 72, 0, 100);
+        } else if (slider_id == 5) {
+            app->editor.brush.angle_jitter = (uint8_t)ui_slider_value_at(mx, gx + 80, 72, 0, 100);
         }
     } else if (app->active_opt_group == AOG_TOLERANCE && slider_id == 1) {
         uint8_t v = (uint8_t)ui_slider_value_at(mx, gx, 152, 0, 255);
@@ -777,10 +824,17 @@ void amiga_panels_handle_tools_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD m
             rx < ICON_SZ && ry < ICON_SZ) {
             int32_t idx = row * ICON_COLS + col;
             if (idx < AIM_TOOL_COUNT) {
+                AimToolType prev = app->editor.active_tool;
+                bool had_overlay = app->editor.poly_active || app->editor.crop_has_rect;
+                if (prev != (AimToolType)idx) {
+                    aim_editor_poly_cancel(&app->editor);
+                    aim_editor_crop_cancel(&app->editor);
+                }
                 app->editor.active_tool = (AimToolType)idx;
                 rebuild_tool_options_gadgets(app);
                 amiga_canvas_update_title(app);
-                amiga_canvas_update_overlay(app);
+                if (had_overlay) amiga_canvas_redraw_all(app);
+                else             amiga_canvas_update_overlay(app);
                 return;
             }
         }
@@ -790,15 +844,48 @@ void amiga_panels_handle_tools_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD m
 
     /* Context-sensitive dark options hit testing */
     if (app->active_opt_group == AOG_PAINT) {
-        if (my >= oy + 12 && my <= oy + 32) {
+        if (my >= oy + 2 && my < oy + 20) {
+            if (mx >= gx && mx < gx + 108) {
+                const char *shapes[AIM_BRUSH_SHAPE_COUNT];
+                for (int i = 0; i < AIM_BRUSH_SHAPE_COUNT; i++) {
+                    shapes[i] = aim_brush_shape_name((AimBrushShape)i);
+                }
+                int32_t sel = amiga_dropdown_popup(app, app->win_tools, gx, oy + 20, 152,
+                                                   shapes, AIM_BRUSH_SHAPE_COUNT,
+                                                   (int32_t)app->editor.brush.shape);
+                if (sel >= 0) {
+                    app->editor.brush.shape = (AimBrushShape)sel;
+                    draw_tool_options_area(app);
+                }
+            } else if (mx >= gx + 112 && mx < gx + 152) {
+                char path[256];
+                if (amiga_asl_request_file(app, "Load Brush Tip (.abr / Image)", FALSE,
+                                           "", path, sizeof(path))) {
+                    if (aim_brush_load_tip_file(&app->editor.brush, path)) {
+                        draw_tool_options_area(app);
+                    } else {
+                        amiga_show_message(app, "Brush Tip Error",
+                                           "Could not load grayscale/.abr brush tip.");
+                    }
+                }
+            }
+        } else if (my >= oy + 32 && my <= oy + 52) {
             app->tools_drag_slider = 1;
             apply_tools_slider(app, 1, mx, gx);
-        } else if (my >= oy + 44 && my <= oy + 64) {
+        } else if (my >= oy + 62 && my <= oy + 82) {
             app->tools_drag_slider = 2;
             apply_tools_slider(app, 2, mx, gx);
-        } else if (my >= oy + 76 && my <= oy + 96) {
+        } else if (my >= oy + 92 && my <= oy + 112) {
             app->tools_drag_slider = 3;
             apply_tools_slider(app, 3, mx, gx);
+        } else if (my >= oy + 122 && my <= oy + 142) {
+            if (mx < gx + 76) {
+                app->tools_drag_slider = 4;
+                apply_tools_slider(app, 4, mx, gx);
+            } else {
+                app->tools_drag_slider = 5;
+                apply_tools_slider(app, 5, mx, gx);
+            }
         }
     } else if (app->active_opt_group == AOG_GRADIENT) {
         if (my >= oy + 12 && my < oy + 32) {
@@ -856,6 +943,43 @@ void amiga_panels_handle_tools_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD m
         } else if (my >= oy + 80 && my <= oy + 100) {
             app->tools_drag_slider = 1;
             apply_tools_slider(app, 1, mx, gx);
+        }
+    } else if (app->active_opt_group == AOG_POLY_SEL) {
+        if (my >= oy + 52 && my < oy + 72) {
+            if (mx >= gx && mx < gx + 72) {
+                if (aim_editor_poly_finish(&app->editor)) {
+                    draw_tool_options_area(app);
+                    amiga_canvas_redraw_all(app);
+                }
+            } else if (mx >= gx + 80 && mx < gx + 152) {
+                aim_editor_poly_cancel(&app->editor);
+                if (app->editor.doc) aim_doc_clear_selection(app->editor.doc);
+                draw_tool_options_area(app);
+                amiga_canvas_redraw_all(app);
+            }
+        }
+    } else if (app->active_opt_group == AOG_CROP) {
+        if (my >= oy + 4 && my < oy + 22) {
+            app->editor.crop_layer_only = !app->editor.crop_layer_only;
+            draw_tool_options_area(app);
+        } else if (my >= oy + 24 && my < oy + 42) {
+            app->editor.crop_delete_pixels = !app->editor.crop_delete_pixels;
+            draw_tool_options_area(app);
+        } else if (my >= oy + 66 && my < oy + 86) {
+            if (mx >= gx && mx < gx + 72) {
+                if (aim_editor_crop_apply(&app->editor)) {
+                    amiga_panels_sync_layers(app);
+                    amiga_canvas_sync_scrollbars(app);
+                    amiga_canvas_update_title(app);
+                    amiga_canvas_redraw_all(app);
+                }
+                draw_tool_options_area(app);
+            } else if (mx >= gx + 80 && mx < gx + 152) {
+                aim_editor_crop_cancel(&app->editor);
+                draw_tool_options_area(app);
+                amiga_canvas_update_title(app);
+                amiga_canvas_redraw_all(app);
+            }
         }
     }
 }

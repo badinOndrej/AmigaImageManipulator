@@ -21,25 +21,25 @@ CPUs, stick to smaller canvas dimensions and fewer active layers.
 Features:
 - Up to 64 independent 32-bit RGBA layers with 12 Photoshop blend modes,
   per-layer 8-bit alpha masks, alpha-lock, rename, and live RTG thumbnails
-- Unified Dark Studio floating UI: 4x4 RTG pixel-art tool icons, modal tool
-  options, 24-bit HSV Color Wheel + swatches, custom dropdowns, ASL Font &
-  File requesters, Spacebar panning, mouse-wheel zoom, and AppWindow D&D
-- 16 Tools: Soft/Hard Brush, Eraser, Flood Fill, Eyedropper, Marquee,
-  Elliptical Selection, Lasso, Magic Wand (+Invert/Feather), Move, Line,
-  Rectangle, Ellipse, Gradient (Linear/Radial/Reflected/Diamond + Bayer
-  dither), Clone Stamp, Smudge, and anti-aliased Text (diskfont.library)
-- Interactive live-preview Dark Studio filter dialogs: Gaussian Blur,
-  Brightness/Contrast, Hue/Saturation/Lightness, Photoshop-style 3-pointer
-  Levels + 256-bin Histogram, Sharpen, Unsharp Mask, Motion Blur, Radial
-  Blur (Spin/Zoom), Twirl Distortion, Wave Ripple, plus Edge/Emboss/Gray/Inv
-- Transforms: Flip H/V, Rotate 90/180, Arbitrary Rotate/Scale Layer,
-  Bilinear & Catmull-Rom Bicubic Image Resize, Canvas Resize, and Clipboard
+- Unified Dark Studio MDI UI: up to 8 open document windows with drag-and-drop
+  layer transfer, 4x5 RTG tool icons, live Text cursor preview, 24-bit HSV
+  Color Wheel + B/W reset, resizable/scrollable Layers, Tablet pressure, ARexx
+- 18 Tools: Move, Marquee, Ellipse Sel, Lasso, Polygon Sel, Magic Wand, Crop,
+  Brush (Round/Calligraphy/Square/Chalk/Star/Splatter + .abr/bitmap tips +
+  Scatter/Angle Jitter), Eraser, Fill, Gradient, Eyedropper, Clone, Smudge,
+  Line, Rectangle, Ellipse, and anti-aliased Text (diskfont + ASL Font)
+- Interactive live-preview Dark Studio filters: Gaussian/Motion/Radial Blur,
+  Brightness/Contrast, HSL, 3-pointer Levels + Histogram, Color to Alpha,
+  Sharpen, Unsharp Mask, Twirl, Wave, Pinch/Spherize, Concentric Ripple,
+  Shear, Pixelate, Add Noise, Lens Flare, Drop Shadow, Bevel & Chamfer
+- Transforms & Crop: Flip H/V, Rotate 90/180, Arbitrary Rotate/Scale Layer,
+  Bilinear & Bicubic Resize, Canvas/Layer Crop, Crop Layer to Image Bounds
 - Single 68020+ binary with runtime FPU detection (68881/68882/040/060),
   zero FPU traps on FPU-less machines, and built-in EClock benchmarking
-- RLE-compressed Undo/Redo history for classic Fast RAM systems
-- Native Load & Save: .AIM v3 (RLE-compressed multi-layer), 32-bit PNG,
-  Baseline JPEG, ByteRun1 24-bit & 1..8-bit Indexed IFF-ILBM, TGA, BMP, PPM,
-  plus Amiga DataTypes fallback
+- RLE-compressed Undo/Redo history & ARexx scripting port (AIM.1)
+- Native Load & Save: .AIM v3 (RLE multi-layer), 32-bit PNG, Baseline JPEG,
+  IFF-ILBM (24-bit, AGA HAM8, OCS/ECS HAM6, EHB 64-color, 1..8-bit Indexed),
+  TGA, BMP, PPM, plus Amiga DataTypes fallback
 
 Contents:
   AIM.info                       - Workbench drawer icon (Planar + GlowIcon)
@@ -49,7 +49,6 @@ Contents:
   AIM/AIM.guide                  - AmigaGuide hypertext manual
   AIM/AIM.guide.info             - MultiView guide icon
   AIM/AIM.readme                 - This readme
-  AIM/Samples/aimLogo.aim        - Multi-layer sample logo made inside AIM
-  AIM/Samples/aimLogo.tga        - Exported 32-bit TGA sample logo
-  AIM/Samples/aimSampleImage.aim - 7-layer 720x540 sample project made in AIM
-  AIM/Samples/aimSampleImage.jpg - Exported JPEG of the sample project
+  AIM/Samples/                   - Multi-layer .AIM projects & exports made
+                                   in AIM (aimLogo, aimSampleImage, aimAhead,
+                                   aimForward, aimSkyHigh, aimToTheFuture)

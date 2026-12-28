@@ -114,11 +114,12 @@ void amiga_colorwheel_redraw(AmigaApp *app) {
     int32_t wx, wy, vx, vy, fgx, fgy, swx, swy;
     cw_layout(app, &wx, &wy, &vx, &vy, &fgx, &fgy, &swx, &swy);
 
-    /* Re-render HSV wheel only when Value changes */
-    if (app->wheel_cached_val != (int32_t)app->editor.fg_val) {
-        aim_widget_render_color_wheel(app->wheel_buf, CW_SIZE, app->editor.fg_val,
+    /* Always render Hue/Sat wheel at full Value (255) so the spectrum stays
+     * visible even when pure Black (#000000) is selected! */
+    if (app->wheel_cached_val != 255) {
+        aim_widget_render_color_wheel(app->wheel_buf, CW_SIZE, 255,
                                       aim_rgba(52, 56, 68, 255));
-        app->wheel_cached_val = (int32_t)app->editor.fg_val;
+        app->wheel_cached_val = 255;
     }
     WritePixelArray((APTR)app->wheel_buf, 0, 0, (UWORD)(CW_SIZE * sizeof(AimPixel)),
                     rp, (UWORD)wx, (UWORD)wy, CW_SIZE, CW_SIZE, RECTFMT_RGBA);
@@ -147,24 +148,37 @@ void amiga_colorwheel_redraw(AmigaApp *app) {
     FillPixelArray(rp, (UWORD)(vx - 2), (UWORD)(vmy - 1), (UWORD)(VB_W + 4), 3, 0xFFFFFFFFUL);
     FillPixelArray(rp, (UWORD)vx, (UWORD)vmy, VB_W, 1, 0xFF101218UL);
 
-    /* Overlapping BG & FG swatches + Hex label */
+    /* Overlapping BG & FG swatches (click to swap FG/BG) */
     ULONG bg_argb = 0xFF000000UL | ((ULONG)app->editor.bg_color.r << 16) |
                     ((ULONG)app->editor.bg_color.g << 8) | app->editor.bg_color.b;
-    FillPixelArray(rp, (UWORD)(fgx + 26), (UWORD)(fgy + 6), 34, 20, 0xFF181A22UL);
-    FillPixelArray(rp, (UWORD)(fgx + 27), (UWORD)(fgy + 7), 32, 18, bg_argb);
-    FillPixelArray(rp, (UWORD)fgx,        (UWORD)fgy,       36, 22, 0xFFFFFFFFUL);
-    FillPixelArray(rp, (UWORD)(fgx + 1),  (UWORD)(fgy + 1), 34, 20, fg_argb);
+    FillPixelArray(rp, (UWORD)(fgx + 24), (UWORD)(fgy + 6), 32, 20, 0xFF181A22UL);
+    FillPixelArray(rp, (UWORD)(fgx + 25), (UWORD)(fgy + 7), 30, 18, bg_argb);
+    FillPixelArray(rp, (UWORD)fgx,        (UWORD)fgy,       34, 22, 0xFFFFFFFFUL);
+    FillPixelArray(rp, (UWORD)(fgx + 1),  (UWORD)(fgy + 1), 32, 20, fg_argb);
 
-    /* Swap mini-button + Hex readout */
-    FillPixelArray(rp, (UWORD)(fgx + 70), (UWORD)fgy, 82, 22, 0xFF444958UL);
-    FillPixelArray(rp, (UWORD)(fgx + 70), (UWORD)fgy, 82, 1,  0xFF8890A4UL);
-    FillPixelArray(rp, (UWORD)(fgx + 70), (UWORD)(fgy + 21), 82, 1, 0xFF20222AUL);
+    /* Mini Black/White Reset button (classic overlapping B/W icon) */
+    int32_t rx = fgx + 60;
+    FillPixelArray(rp, (UWORD)rx,      (UWORD)fgy,       24, 22, AIM_UI_CTRL);
+    FillPixelArray(rp, (UWORD)rx,      (UWORD)fgy,       24, 1,  AIM_UI_CTRL_HI);
+    FillPixelArray(rp, (UWORD)rx,      (UWORD)fgy,       1,  22, AIM_UI_CTRL_HI);
+    FillPixelArray(rp, (UWORD)rx,      (UWORD)(fgy + 21),24, 1,  AIM_UI_CTRL_LO);
+    FillPixelArray(rp, (UWORD)(rx + 23),(UWORD)fgy,      1,  22, AIM_UI_CTRL_LO);
+    /* Mini white BG square (bottom-right) + mini black FG square (top-left) */
+    FillPixelArray(rp, (UWORD)(rx + 9), (UWORD)(fgy + 8), 11, 10, 0xFF181A22UL);
+    FillPixelArray(rp, (UWORD)(rx + 10),(UWORD)(fgy + 9), 9,  8,  0xFFFFFFFFUL);
+    FillPixelArray(rp, (UWORD)(rx + 4), (UWORD)(fgy + 4), 11, 10, 0xFFFFFFFFUL);
+    FillPixelArray(rp, (UWORD)(rx + 5), (UWORD)(fgy + 5), 9,  8,  0xFF000000UL);
+
+    /* Hex readout box (click also swaps FG/BG) */
+    FillPixelArray(rp, (UWORD)(fgx + 88), (UWORD)fgy, 64, 22, AIM_UI_CTRL);
+    FillPixelArray(rp, (UWORD)(fgx + 88), (UWORD)fgy, 64, 1,  AIM_UI_CTRL_HI);
+    FillPixelArray(rp, (UWORD)(fgx + 88), (UWORD)(fgy + 21), 64, 1, AIM_UI_CTRL_LO);
     char hex[16];
     snprintf(hex, sizeof(hex), "#%02X%02X%02X",
              app->editor.fg_color.r, app->editor.fg_color.g, app->editor.fg_color.b);
     SetAPen(rp, 2);
     SetDrMd(rp, JAM1);
-    Move(rp, (WORD)(fgx + 82), (WORD)(fgy + 14));
+    Move(rp, (WORD)(fgx + 92), (WORD)(fgy + 14));
     Text(rp, (STRPTR)hex, (ULONG)strlen(hex));
 
     /* 8 custom user swatches (row of 8: click=pick, Shift-click=store FG) */
@@ -179,8 +193,11 @@ void amiga_colorwheel_redraw(AmigaApp *app) {
 }
 
 static void apply_wheel_pick(AmigaApp *app, int32_t mx, int32_t my, int32_t wx, int32_t wy) {
-    if (aim_widget_color_wheel_pick(mx - wx, my - wy, CW_SIZE, app->editor.fg_val,
+    /* If picking a hue from pure black, automatically lift Value to 255 so the chosen color is immediately active */
+    uint8_t pick_val = (app->editor.fg_val == 0) ? 255 : app->editor.fg_val;
+    if (aim_widget_color_wheel_pick(mx - wx, my - wy, CW_SIZE, pick_val,
                                     &app->editor.fg_hue, &app->editor.fg_sat, &app->editor.fg_color)) {
+        app->editor.fg_val = pick_val;
         amiga_colorwheel_redraw(app);
     }
 }
@@ -206,6 +223,9 @@ void amiga_colorwheel_handle_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qu
             } else if (mx >= vx - 4 && mx < vx + VB_W + 4 && my >= vy && my < vy + VB_H) {
                 app->color_drag_part = 2;
                 apply_vbar_pick(app, my, vy);
+            } else if (mx >= fgx + 60 && mx < fgx + 84 && my >= fgy && my < fgy + 22) {
+                aim_editor_reset_colors(&app->editor);
+                amiga_colorwheel_redraw(app);
             } else if (mx >= fgx && mx < fgx + 152 && my >= fgy && my < fgy + 26) {
                 aim_editor_swap_colors(&app->editor);
                 amiga_colorwheel_redraw(app);

@@ -4,6 +4,17 @@
 #include "aim_types.h"
 #include "aim_document.h"
 
+typedef enum AimBrushShape {
+    AIM_BRUSH_ROUND = 0,
+    AIM_BRUSH_CALLIGRAPHY,
+    AIM_BRUSH_SQUARE,
+    AIM_BRUSH_CHALK,
+    AIM_BRUSH_STAR,
+    AIM_BRUSH_SPLATTER,
+    AIM_BRUSH_CUSTOM,
+    AIM_BRUSH_SHAPE_COUNT
+} AimBrushShape;
+
 typedef struct AimBrush {
     int32_t diameter;        /* 1..128 */
     uint8_t hardness;        /* 0..255 (0=softest, 255=hard edge) */
@@ -11,12 +22,30 @@ typedef struct AimBrush {
     uint8_t flow;            /* 0..255 */
     int32_t spacing_pct;     /* 10..200 (% of diameter) */
 
+    /* Custom brush shape, scatter, angle jitter & loadable grayscale tip */
+    AimBrushShape shape;
+    uint8_t scatter_pct;     /* 0..100 */
+    uint8_t angle_jitter;    /* 0..100 */
+    uint8_t *custom_tip;     /* Optional loaded grayscale tip (0..255) */
+    int32_t custom_w;
+    int32_t custom_h;
+    uint32_t custom_gen;
+    char custom_name[32];
+    uint32_t rng_state;
+
     /* Cached dab alpha mask */
     uint8_t *dab_cache;
     int32_t cached_diameter;
     uint8_t cached_hardness;
     uint8_t cached_flow;
+    AimBrushShape cached_shape;
+    uint32_t cached_custom_gen;
 } AimBrush;
+
+const char *aim_brush_shape_name(AimBrushShape shape);
+bool aim_brush_set_custom_tip(AimBrush *brush, const uint8_t *gray,
+                              int32_t w, int32_t h, const char *name);
+bool aim_brush_load_tip_file(AimBrush *brush, const char *path);
 
 typedef struct AimSmudgeState {
     AimPixel *pickup;
@@ -71,7 +100,10 @@ AimRect aim_tool_smudge_stroke(AimDocument *doc, AimBrush *brush, AimSmudgeState
                                int32_t x0, int32_t y0, int32_t x1, int32_t y1,
                                uint8_t strength);
 
-/* Text rendering (creates a new anti-aliased raster layer) */
+/* Text rendering (render to RGBA bitmap or stamp onto a new raster layer) */
+bool aim_text_render_bitmap(const char *text, const char *font_name,
+                            int32_t font_size, AimPixel color,
+                            AimPixel **out_pixels, int32_t *out_w, int32_t *out_h);
 int32_t aim_text_render_layer(AimDocument *doc, const char *text,
                               const char *font_name, int32_t font_size,
                               int32_t doc_x, int32_t doc_y, AimPixel color);

@@ -813,6 +813,230 @@ static void test_milestone6_formats_and_compat(void) {
     aim_doc_destroy(sd);
 }
 
+static void test_milestone7_gimpify(void) {
+    /* 1. Color to Alpha: pure white -> alpha 0, pure red stays red opaque, 50% pink -> ~128 red */
+    AimDocument *doc = aim_doc_create(32, 32, true);
+    AimLayer *bg = doc->layers[0];
+    aim_layer_fill(bg, aim_rgba(255, 255, 255, 255));
+    aim_layer_set_pixel(bg, 4, 4, aim_rgba(255, 0, 0, 255));
+    aim_layer_set_pixel(bg, 8, 8, aim_rgba(255, 128, 128, 255));
+    EXPECT(aim_filter_color_to_alpha(doc, aim_rgba(255, 255, 255, 255), 0, 255), "Color to Alpha");
+    AimPixel p_bg = aim_rgba(0,0,0,0), p_red = aim_rgba(0,0,0,0), p_pink = aim_rgba(0,0,0,0);
+    aim_layer_get_pixel(bg, 0, 0, &p_bg);
+    aim_layer_get_pixel(bg, 4, 4, &p_red);
+    aim_layer_get_pixel(bg, 8, 8, &p_pink);
+    EXPECT(p_bg.a == 0, "C2A made white transparent");
+    EXPECT(p_red.r == 255 && p_red.g == 0 && p_red.a == 255, "C2A kept pure red opaque");
+    EXPECT(p_pink.r == 255 && p_pink.g <= 2 && abs_diff(p_pink.a, 127) <= 2,
+           "C2A solved semi-transparent pink -> unpremultiplied red ~50% alpha");
+    EXPECT(aim_doc_undo(doc), "Undo Color to Alpha");
+    aim_layer_get_pixel(bg, 0, 0, &p_bg);
+    EXPECT(p_bg.a == 255 && p_bg.r == 255, "Undo restored opaque white");
+
+    /* 2. Canvas Crop, Layer Crop, Crop Layer to Image Bounds, Crop to Selection */
+    int32_t ov = aim_doc_add_layer(doc, "Overhang", aim_rgba(20, 120, 220, 255));
+    aim_doc_set_layer_offset(doc, ov, -10, -8);
+    EXPECT(aim_transform_crop_layer_to_image(doc, ov), "Crop layer to image bounds");
+    EXPECT(doc->layers[ov]->offset_x == 0 && doc->layers[ov]->offset_y == 0 &&
+           doc->layers[ov]->width == 22 && doc->layers[ov]->height == 24,
+           "Overhanging layer trimmed cleanly to image bounds");
+    EXPECT(aim_doc_undo(doc) && doc->layers[ov]->offset_x == -10 && doc->layers[ov]->width == 32,
+           "Undo crop layer to image bounds");
+
+    EXPECT(aim_transform_crop_canvas(doc, aim_rect_make(4, 6, 20, 18), true), "Crop canvas");
+    EXPECT(doc->width == 20 && doc->height == 18, "Canvas cropped to 20x18");
+    EXPECT(aim_doc_undo(doc) && doc->width == 32 && doc->height == 32, "Undo canvas crop");
+
+    aim_doc_set_selection(doc, aim_rect_make(8, 8, 16, 12));
+    EXPECT(aim_transform_crop_to_selection(doc), "Crop canvas to selection");
+    EXPECT(doc->width == 16 && doc->height == 12 && !doc->has_selection, "Cropped to selection 16x12");
+    aim_doc_destroy(doc);
+
+    /* 3. Polygon Selection Editor State */
+    AimEditorState ed;
+    aim_editor_init(&ed, 64, 64);
+    ed.active_tool = AIM_TOOL_POLY_SEL;
+    EXPECT(!aim_editor_poly_add_vertex(&ed, 10, 10), "Poly pt 1");
+    EXPECT(!aim_editor_poly_add_vertex(&ed, 50, 10), "Poly pt 2");
+    EXPECT(!aim_editor_poly_add_vertex(&ed, 50, 50), "Poly pt 3");
+    EXPECT(!aim_editor_poly_add_vertex(&ed, 10, 50), "Poly pt 4");
+    aim_editor_poly_pop_vertex(&ed);
+    EXPECT(ed.lasso_count == 3, "Pop removed last polygon vertex");
+    EXPECT(!aim_editor_poly_add_vertex(&ed, 10, 50), "Re-add pt 4");
+    EXPECT(aim_editor_poly_add_vertex(&ed, 12, 11), "Click near vertex 0 closes polygon");
+    EXPECT(!ed.poly_active && ed.doc->has_selection, "Polygon committed to selection mask");
+    EXPECT(aim_doc_sel_alpha_at(ed.doc, 30, 30) == 255, "Polygon interior selected");
+    EXPECT(aim_doc_sel_alpha_at(ed.doc, 2, 2) == 0, "Polygon exterior unselected");
+    aim_editor_shutdown(&ed);
+
+    /* 4. Add Noise, Lens Flare, Drop Shadow (new layer & in-place), Bevel, Pixelate */
+    AimDocument *fd = aim_doc_create(48, 48, true);
+    int32_t sh_src = aim_doc_add_layer(fd, "Badge", aim_rgba(0, 0, 0, 0));
+    aim_layer_fill_rect(fd->layers[sh_src], aim_rect_make(12, 12, 24, 24), aim_rgba(220, 60, 40, 255));
+    int32_t before_cnt = fd->layer_count;
+    EXPECT(aim_filter_drop_shadow(fd, 4, 4, 256, 180, aim_rgba(0, 0, 0, 255), true), "Drop shadow new layer");
+    EXPECT(fd->layer_count == before_cnt + 1 && fd->active_layer == sh_src + 1,
+           "Drop shadow inserted layer below active layer");
+    AimPixel spx = aim_rgba(0,0,0,0);
+    aim_layer_get_pixel(fd->layers[sh_src], 36, 36, &spx);
+    EXPECT(spx.a > 20, "Drop shadow layer has visible offset shadow pixels");
+    EXPECT(aim_doc_undo(fd) && fd->layer_count == before_cnt, "Undo drop shadow new layer");
+
+    EXPECT(aim_filter_drop_shadow(fd, 3, 3, 256, 180, aim_rgba(0, 0, 0, 255), false), "Drop shadow in-place");
+    EXPECT(aim_filter_bevel_chamfer(fd, 5, 120, 135, 0), "Bevel Inner");
+    EXPECT(aim_filter_bevel_chamfer(fd, 4, 100, 135, 1), "Bevel Outer");
+    EXPECT(aim_filter_bevel_chamfer(fd, 4, 100, 135, 2), "Bevel Emboss");
+    EXPECT(aim_filter_add_noise(fd, 24, false, false), "Add Noise Color Uniform");
+    EXPECT(aim_filter_add_noise(fd, 24, true, true), "Add Noise Mono Gaussian");
+    EXPECT(aim_filter_lens_flare(fd, 30, 30, 60, 120), "Lens Flare");
+    EXPECT(aim_filter_pixelate(fd, 6), "Pixelate 6px");
+    EXPECT(aim_filter_pinch(fd, 60), "Pinch +60%");
+    EXPECT(aim_filter_pinch(fd, -60), "Pinch -60%");
+    EXPECT(aim_filter_ripple(fd, 6, 24), "Concentric Ripple");
+    EXPECT(aim_filter_shear(fd, 25, -10), "Shear");
+    aim_doc_destroy(fd);
+
+    /* 5. Integer-vs-FPU Parity for Pinch, Concentric Ripple, and Shear */
+    const AimMathOps *m_int = aim_math_get_int();
+    const AimMathOps *m_fpu = aim_math_get_fpu();
+    const int32_t W = 48, H = 48;
+    AimPixel *src = (AimPixel *)malloc((size_t)W * H * sizeof(AimPixel));
+    AimPixel *di  = (AimPixel *)malloc((size_t)W * H * sizeof(AimPixel));
+    AimPixel *df  = (AimPixel *)malloc((size_t)W * H * sizeof(AimPixel));
+    for (int32_t y = 0; y < H; y++) {
+        for (int32_t x = 0; x < W; x++) {
+            src[(size_t)y * W + x] = aim_rgba((uint8_t)(x * 5), (uint8_t)(y * 5),
+                                              (uint8_t)((x + y) * 2), 255);
+        }
+    }
+    int max_pinch = 0, max_rip = 0, max_shear = 0;
+    m_int->distort_pinch(di, src, W, H, 65);
+    m_fpu->distort_pinch(df, src, W, H, 65);
+    for (int32_t i = 0; i < W * H; i++) {
+        int e = abs_diff(di[i].r, df[i].r); if (e > max_pinch) max_pinch = e;
+        e = abs_diff(di[i].g, df[i].g); if (e > max_pinch) max_pinch = e;
+        e = abs_diff(di[i].b, df[i].b); if (e > max_pinch) max_pinch = e;
+    }
+    m_int->distort_ripple(di, src, W, H, 5, 20);
+    m_fpu->distort_ripple(df, src, W, H, 5, 20);
+    for (int32_t i = 0; i < W * H; i++) {
+        int e = abs_diff(di[i].r, df[i].r); if (e > max_rip) max_rip = e;
+        e = abs_diff(di[i].g, df[i].g); if (e > max_rip) max_rip = e;
+        e = abs_diff(di[i].b, df[i].b); if (e > max_rip) max_rip = e;
+    }
+    m_int->distort_shear(di, src, W, H, 30, -15);
+    m_fpu->distort_shear(df, src, W, H, 30, -15);
+    for (int32_t i = 0; i < W * H; i++) {
+        int ea = abs_diff(di[i].a, df[i].a); if (ea > max_shear) max_shear = ea;
+        if (di[i].a > 4 && df[i].a > 4) {
+            int e = abs_diff(di[i].r, df[i].r); if (e > max_shear) max_shear = e;
+            e = abs_diff(di[i].g, df[i].g); if (e > max_shear) max_shear = e;
+            e = abs_diff(di[i].b, df[i].b); if (e > max_shear) max_shear = e;
+        }
+    }
+    EXPECT(max_pinch <= 4, "Pinch Int-vs-FPU parity <= 4");
+    EXPECT(max_rip   <= 4, "Concentric Ripple Int-vs-FPU parity <= 4");
+    EXPECT(max_shear <= 4, "Shear Int-vs-FPU parity <= 4");
+    free(src); free(di); free(df);
+
+    printf("  [PASS] Milestone 7: C2A, Crop (Canvas/Layer/Bounds), Polygon Sel, Noise/Flare/Shadow/Bevel/Distorts (parity=%d/%d/%d)\n",
+           max_pinch, max_rip, max_shear);
+}
+
+static void test_nice_to_haves(void) {
+    /* 1. HAM8, HAM6, and EHB classic Amiga planar export + decode roundtrip */
+    AimDocument *doc = aim_doc_create(64, 48, false);
+    AimLayer *l = doc->layers[0];
+    for (int32_t y = 0; y < 48; y++) {
+        for (int32_t x = 0; x < 64; x++) {
+            uint8_t r = (uint8_t)((x * 255) / 63);
+            uint8_t g = (uint8_t)((y * 255) / 47);
+            uint8_t b = (uint8_t)(255 - ((x + y) * 255) / 110);
+            l->pixels[(size_t)y * 64 + x] = aim_rgba(r, g, b, 255);
+        }
+    }
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+
+    EXPECT(aim_io_save(doc, "/tmp/aim_test_ham8.iff", AIM_FMT_HAM8) == AIM_OK, "Export HAM8 IFF-ILBM");
+    EXPECT(aim_io_save(doc, "/tmp/aim_test_ham6.iff", AIM_FMT_HAM6) == AIM_OK, "Export HAM6 IFF-ILBM");
+    EXPECT(aim_io_save(doc, "/tmp/aim_test_ehb.iff",  AIM_FMT_EHB)  == AIM_OK, "Export EHB IFF-ILBM");
+
+    AimDocument *d_ham8 = aim_io_load("/tmp/aim_test_ham8.iff", NULL);
+    AimDocument *d_ham6 = aim_io_load("/tmp/aim_test_ham6.iff", NULL);
+    AimDocument *d_ehb  = aim_io_load("/tmp/aim_test_ehb.iff",  NULL);
+    EXPECT(d_ham8 && d_ham8->width == 64 && d_ham8->height == 48, "Reload HAM8 IFF-ILBM");
+    EXPECT(d_ham6 && d_ham6->width == 64 && d_ham6->height == 48, "Reload HAM6 IFF-ILBM");
+    EXPECT(d_ehb  && d_ehb->width  == 64 && d_ehb->height  == 48, "Reload EHB IFF-ILBM");
+
+    if (d_ham8) {
+        uint64_t err = 0;
+        for (int32_t i = 0; i < 64 * 48; i++) {
+            AimPixel a = doc->display[i], b = d_ham8->layers[0]->pixels[i];
+            err += (uint64_t)(abs_diff(a.r, b.r) + abs_diff(a.g, b.g) + abs_diff(a.b, b.b));
+        }
+        double avg = (double)err / (double)(64 * 48 * 3);
+        EXPECT(avg < 12.0, "HAM8 average channel error < 12 LSB");
+        aim_doc_destroy(d_ham8);
+    }
+    if (d_ham6) aim_doc_destroy(d_ham6);
+    if (d_ehb)  aim_doc_destroy(d_ehb);
+
+    /* 2. Custom Brush Presets, Scatter, Angle Jitter, Image Tip & Photoshop .abr v1 */
+    AimBrush br;
+    aim_brush_init(&br);
+    br.diameter = 24;
+    br.scatter_pct = 35;
+    br.angle_jitter = 50;
+    for (int s = 0; s < AIM_BRUSH_CUSTOM; s++) {
+        br.shape = (AimBrushShape)s;
+        aim_brush_ensure_cache(&br);
+        EXPECT(br.dab_cache != NULL, "Brush preset generated dab");
+        aim_tool_stroke_line(doc, &br, 10, 10, 50, 35, aim_rgba(255, 255, 255, 255), false);
+    }
+    /* Synthetic .abr v1 sampled 4x4 brush tip */
+    uint8_t abr_v1[] = {
+        0,1, 0,1,               /* version=1, count=1 */
+        0,2, 0,0,0,50,          /* type=2 (sampled), size=50 */
+        0,0,0,0, 0,25,          /* misc(4), spacing(2) */
+        0,                      /* antialias */
+        0,0, 0,0, 0,4, 0,4,     /* short bounds (8) */
+        0,0,0,0, 0,0,0,0, 0,0,0,4, 0,0,0,4, /* long bounds (16) */
+        0,8, 0,                 /* depth=8, comp=0 (raw) */
+        0,255,255,0, 255,255,255,255, 255,255,255,255, 0,255,255,0 /* 16 pixels */
+    };
+    FILE *afp = fopen("/tmp/aim_test_tip.abr", "wb");
+    if (afp) { fwrite(abr_v1, 1, sizeof(abr_v1), afp); fclose(afp); }
+    EXPECT(aim_brush_load_tip_file(&br, "/tmp/aim_test_tip.abr"), "Loaded Photoshop .abr v1 tip");
+    EXPECT(br.shape == AIM_BRUSH_CUSTOM && br.custom_w == 4 && br.custom_h == 4, ".abr tip dims 4x4");
+    aim_brush_ensure_cache(&br);
+    EXPECT(br.dab_cache != NULL, "Custom .abr tip resampled into dab cache");
+    aim_brush_free(&br);
+
+    /* 3. Live Text Bitmap Renderer & Tablet Pressure Modulation */
+    AimPixel *tpix = NULL;
+    int32_t tw = 0, th = 0;
+    EXPECT(aim_text_render_bitmap("AMIGA", "topaz.font", 20, aim_rgba(255, 200, 40, 255),
+                                  &tpix, &tw, &th), "Render live text preview bitmap");
+    EXPECT(tpix != NULL && tw > 40 && th >= 20, "Live text preview has valid dimensions");
+    free(tpix);
+
+    AimEditorState ed;
+    aim_editor_init(&ed, 48, 48);
+    ed.active_tool = AIM_TOOL_BRUSH;
+    ed.brush.diameter = 20;
+    ed.brush.opacity = 255;
+    aim_editor_set_pressure(&ed, 80, true);
+    aim_editor_pointer_down(&ed, 24, 24);
+    aim_editor_pointer_up(&ed, 24, 24);
+    EXPECT(ed.brush.diameter == 20 && ed.brush.opacity == 255,
+           "Tablet pressure modulated stroke without altering base brush settings");
+    aim_editor_shutdown(&ed);
+    aim_doc_destroy(doc);
+
+    printf("  [PASS] Nice-to-Haves: HAM8/HAM6/EHB planar export, Brush Presets/.abr, Text Preview, Tablet Pressure\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -825,6 +1049,8 @@ int main(void) {
     test_milestone4_widgets_and_prefs();
     test_milestone5_perf_filters_and_rle_undo();
     test_milestone6_formats_and_compat();
+    test_milestone7_gimpify();
+    test_nice_to_haves();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

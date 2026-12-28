@@ -1160,6 +1160,129 @@ static void int_distort_wave(AimPixel *dst, const AimPixel *src,
     }
 }
 
+static void int_distort_pinch(AimPixel *dst, const AimPixel *src,
+                              int32_t w, int32_t h, int32_t amount_pct) {
+    if (amount_pct < -100) amount_pct = -100;
+    if (amount_pct > 100)  amount_pct = 100;
+    if (amount_pct == 0) {
+        memcpy(dst, src, (size_t)w * (size_t)h * sizeof(AimPixel));
+        return;
+    }
+
+    int32_t cx = w / 2, cy = h / 2;
+    int32_t rad = (w < h ? w : h) / 2;
+    if (rad < 2) rad = 2;
+    uint64_t rad2 = (uint64_t)rad * (uint64_t)rad;
+    uint32_t shift = (rad <= 1024) ? 12U : 8U;
+    uint32_t scale_f = (rad <= 1024) ? 64U : 16U;
+    uint32_t rad_fp = (uint32_t)rad * scale_f;
+
+    for (int32_t y = 0; y < h; y++) {
+        int32_t dy = y - cy;
+        AimPixel *drow = dst + (size_t)y * (size_t)w;
+        for (int32_t x = 0; x < w; x++) {
+            int32_t dx = x - cx;
+            uint64_t d2 = (uint64_t)((int64_t)dx * dx + (int64_t)dy * dy);
+            if (d2 >= rad2 || d2 == 0ULL) {
+                drow[x] = src[(size_t)y * (size_t)w + (size_t)x];
+                continue;
+            }
+            uint32_t dist_fp = isqrt_u32((uint32_t)(d2 << shift));
+            if (dist_fp >= rad_fp) {
+                drow[x] = src[(size_t)y * (size_t)w + (size_t)x];
+                continue;
+            }
+            int32_t u_q12 = (int32_t)(((uint64_t)dist_fp * 4096ULL) / rad_fp);
+            int64_t sc_q16;
+            if (amount_pct > 0) {
+                int32_t one_m_u2 = 4096 - ((u_q12 * u_q12) >> 12);
+                sc_q16 = 65536LL - (((int64_t)amount_pct * 36045LL * one_m_u2) / (100LL * 4096LL));
+            } else {
+                int32_t one_m_u = 4096 - u_q12;
+                sc_q16 = 65536LL + (((int64_t)(-amount_pct) * 55706LL * one_m_u) / (100LL * 4096LL));
+            }
+
+            int64_t sx_q16 = ((int64_t)cx * 65536LL) + (int64_t)dx * sc_q16;
+            int64_t sy_q16 = ((int64_t)cy * 65536LL) + (int64_t)dy * sc_q16;
+            int32_t x0 = (sx_q16 >= 0) ? (int32_t)(sx_q16 >> 16) : -(int32_t)((-sx_q16 + 65535LL) >> 16);
+            int32_t y0 = (sy_q16 >= 0) ? (int32_t)(sy_q16 >> 16) : -(int32_t)((-sy_q16 + 65535LL) >> 16);
+            uint32_t fx = (uint32_t)((sx_q16 - ((int64_t)x0 * 65536LL)) >> 8);
+            uint32_t fy = (uint32_t)((sy_q16 - ((int64_t)y0 * 65536LL)) >> 8);
+            drow[x] = bilerp_premul_int(
+                sample_clamp_int(src, w, h, x0, y0), sample_clamp_int(src, w, h, x0 + 1, y0),
+                sample_clamp_int(src, w, h, x0, y0 + 1), sample_clamp_int(src, w, h, x0 + 1, y0 + 1),
+                fx, fy);
+        }
+    }
+}
+
+static void int_distort_ripple(AimPixel *dst, const AimPixel *src,
+                               int32_t w, int32_t h, int32_t amp_px, int32_t wavelength_px) {
+    if (wavelength_px < 4) wavelength_px = 4;
+    int32_t cx = w / 2, cy = h / 2;
+    uint32_t shift = (w <= 2048 && h <= 2048) ? 8U : 4U;
+    uint32_t scale_f = (shift == 8U) ? 16U : 4U;
+
+    for (int32_t y = 0; y < h; y++) {
+        int32_t dy = y - cy;
+        AimPixel *drow = dst + (size_t)y * (size_t)w;
+        for (int32_t x = 0; x < w; x++) {
+            int32_t dx = x - cx;
+            if (dx == 0 && dy == 0) {
+                drow[x] = src[(size_t)y * (size_t)w + (size_t)x];
+                continue;
+            }
+            uint64_t d2 = (uint64_t)((int64_t)dx * dx + (int64_t)dy * dy);
+            uint32_t dist_fp = isqrt_u32((uint32_t)((d2 << shift) > 0xFFFFFFFFULL
+                                         ? 0xFFFFFFFFULL : (d2 << shift)));
+            if (dist_fp == 0U) dist_fp = 1U;
+            int32_t deg10 = (int32_t)(((uint64_t)dist_fp * 3600ULL) / ((uint64_t)wavelength_px * scale_f));
+            int64_t dr_q16 = (int64_t)amp_px * (int64_t)int_sin_deg10_q16(deg10);
+
+            int64_t sx_q16 = ((int64_t)x * 65536LL) + (dr_q16 * (int64_t)dx * (int64_t)scale_f) / (int64_t)dist_fp;
+            int64_t sy_q16 = ((int64_t)y * 65536LL) + (dr_q16 * (int64_t)dy * (int64_t)scale_f) / (int64_t)dist_fp;
+            int32_t x0 = (sx_q16 >= 0) ? (int32_t)(sx_q16 >> 16) : -(int32_t)((-sx_q16 + 65535LL) >> 16);
+            int32_t y0 = (sy_q16 >= 0) ? (int32_t)(sy_q16 >> 16) : -(int32_t)((-sy_q16 + 65535LL) >> 16);
+            uint32_t fx = (uint32_t)((sx_q16 - ((int64_t)x0 * 65536LL)) >> 8);
+            uint32_t fy = (uint32_t)((sy_q16 - ((int64_t)y0 * 65536LL)) >> 8);
+            drow[x] = bilerp_premul_int(
+                sample_clamp_int(src, w, h, x0, y0), sample_clamp_int(src, w, h, x0 + 1, y0),
+                sample_clamp_int(src, w, h, x0, y0 + 1), sample_clamp_int(src, w, h, x0 + 1, y0 + 1),
+                fx, fy);
+        }
+    }
+}
+
+static void int_distort_shear(AimPixel *dst, const AimPixel *src,
+                              int32_t w, int32_t h, int32_t shear_x_pct, int32_t shear_y_pct) {
+    int32_t cx = w / 2, cy = h / 2;
+    int64_t kx_q16 = (shear_x_pct >= 0) ? (((int64_t)shear_x_pct * 65536LL + 50LL) / 100LL)
+                                        : -(((int64_t)(-shear_x_pct) * 65536LL + 50LL) / 100LL);
+    int64_t ky_q16 = (shear_y_pct >= 0) ? (((int64_t)shear_y_pct * 65536LL + 50LL) / 100LL)
+                                        : -(((int64_t)(-shear_y_pct) * 65536LL + 50LL) / 100LL);
+
+    for (int32_t y = 0; y < h; y++) {
+        int64_t off_x = -(int64_t)(y - cy) * kx_q16;
+        AimPixel *drow = dst + (size_t)y * (size_t)w;
+        for (int32_t x = 0; x < w; x++) {
+            int64_t sx_q16 = ((int64_t)x * 65536LL) + off_x;
+            int64_t sy_q16 = ((int64_t)y * 65536LL) - (int64_t)(x - cx) * ky_q16;
+            int32_t x0 = (sx_q16 >= 0) ? (int32_t)(sx_q16 >> 16) : -(int32_t)((-sx_q16 + 65535LL) >> 16);
+            int32_t y0 = (sy_q16 >= 0) ? (int32_t)(sy_q16 >> 16) : -(int32_t)((-sy_q16 + 65535LL) >> 16);
+            if (x0 < -1 || y0 < -1 || x0 >= w || y0 >= h) {
+                drow[x] = aim_rgba(0, 0, 0, 0);
+                continue;
+            }
+            uint32_t fx = (uint32_t)((sx_q16 - ((int64_t)x0 * 65536LL)) >> 8);
+            uint32_t fy = (uint32_t)((sy_q16 - ((int64_t)y0 * 65536LL)) >> 8);
+            drow[x] = bilerp_premul_int(
+                sample_transparent_int(src, w, h, x0, y0), sample_transparent_int(src, w, h, x0 + 1, y0),
+                sample_transparent_int(src, w, h, x0, y0 + 1), sample_transparent_int(src, w, h, x0 + 1, y0 + 1),
+                fx, fy);
+        }
+    }
+}
+
 static const AimMathOps g_aim_math_int = {
     .name                  = "68020 Integer/Fixed-Point",
     .is_fpu                = false,
@@ -1182,7 +1305,10 @@ static const AimMathOps g_aim_math_int = {
     .motion_blur           = int_motion_blur,
     .radial_blur           = int_radial_blur,
     .distort_twirl         = int_distort_twirl,
-    .distort_wave          = int_distort_wave
+    .distort_wave          = int_distort_wave,
+    .distort_pinch         = int_distort_pinch,
+    .distort_ripple        = int_distort_ripple,
+    .distort_shear         = int_distort_shear
 };
 
 const AimMathOps *aim_math_get_int(void) {

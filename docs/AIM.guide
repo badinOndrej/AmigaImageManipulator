@@ -84,14 +84,20 @@ to @{b}ENVARC:AIM.prefs@{ub} via @{i}Project -> Save Window Prefs@{ui}.
 @endnode
 
 @node Tools "4. Studio UI & Tools"
-The floating @{b}Tools & Options@{ub} palette provides 16 custom RTG pixel-art tools
+The floating @{b}Tools & Options@{ub} palette provides 18 custom RTG pixel-art tools
 with context-sensitive options directly below the icon grid:
 
- * @{b}Brush / Eraser@{ub}     : Soft/hard anti-aliased dab painting (Size, Hardness, Opacity)
+ * @{b}Brush / Eraser@{ub}     : Round, Calligraphy, Square, Chalk, Star, Splatter &
+                        loadable .abr/image tips; Size, Hardness, Opacity,
+                        Scatter, Angle Jitter + Intuition Tablet pressure!
+ * @{b}Text Tool@{ub}          : Type text directly, pick any Amiga font via native ASL
+                        Font Selector, adjust Size (8-96px), with live true-
+                        color preview attached to cursor before stamping!
  * @{b}Flood Fill@{ub}         : Contiguous fill with adjustable Tolerance
  * @{b}Eyedropper@{ub}         : Sample composite canvas color into Foreground
  * @{b}Marquee / Ellipse@{ub}  : Rectangular & elliptical 8-bit selection masks
- * @{b}Lasso / Magic Wand@{ub} : Freehand polygon & contiguous color selection (+Sample Merged)
+ * @{b}Lasso / Poly Sel@{ub}   : Freehand & click-vertex polygon selection (Bksp=Pop, Ret=Close)
+ * @{b}Magic Wand@{ub}         : Contiguous color selection (+Sample Merged)
  * @{b}Move Layer@{ub}         : Drag active layer offset freely
  * @{b}Line / Rect / Ellp@{ub} : Live rubber-band preview; Filled or Stroked border width
  * @{b}Gradient@{ub}           : Linear, Radial, Reflected, Diamond; FG->BG or FG->Alpha,
@@ -100,11 +106,14 @@ with context-sensitive options directly below the icon grid:
  * @{b}Smudge@{ub}             : Soft pixel-pickup blending with Strength slider
  * @{b}Text Tool@{ub}          : Type text directly, pick any Amiga font via native ASL
                         Font Selector, adjust Size (8-96px), click canvas to stamp
+ * @{b}Crop Tool@{ub}          : Drag crop box with rule-of-thirds guides; Canvas or
+                        Layer-only crop + Delete Cropped toggle (Ret=Crop, Esc=Cancel)
 
 @{b}Color Wheel Window:@{ub}
  * 24-bit RTG HSV Wheel + Value bar + overlapping FG/BG swatches + hex readout
- * Click FG/BG swatch to swap colors; click any of the 8 bottom swatches to pick,
-   or @{b}Shift-click@{ub} a swatch to store the current foreground color.
+ * Click FG/BG swatch to swap colors (or press @{b}X@{ub}); click the mini B/W icon
+   (or press @{b}D@{ub}) to reset to Black & White; click any of the 8 bottom swatches
+   to pick, or @{b}Shift-click@{ub} a swatch to store the current foreground color.
 @endnode
 
 @node Layers "5. Layers, Masks & Blending"
@@ -131,18 +140,18 @@ with instant cancel/undo rollback (@{b}Return@{ub} = Apply, @{b}ESC@{ub} = Cance
  * @{b}Hue / Saturation...@{ub}     : Hue shift (-180..+180 deg), Saturation, Lightness
  * @{b}Levels & Histogram...@{ub}   : 256-bin luminance histogram with 3 draggable
                              Photoshop triangle pointers (Black / Gamma / White)
- * @{b}Sharpen...@{ub}              : Adjustable sharpening strength (10-200%)
- * @{b}Unsharp Mask...@{ub}         : Radius, Amount, and Threshold controls
- * @{b}Motion Blur...@{ub}          : Directional blur with Distance & Angle sliders
- * @{b}Radial Blur...@{ub}          : Spin and Zoom modes with Strength slider
- * @{b}Twirl Distortion...@{ub}     : Swirl warp (-360..+360 deg)
- * @{b}Wave Ripple...@{ub}          : Sinusoidal wave warp with Amplitude & Wavelength
- * @{b}Instant Filters@{ub}         : Edge Detect, Emboss, Grayscale, Invert
- * @{b}Transforms@{ub}              : Flip H/V, Rotate Layer... (arbitrary direct
-                             angle with live preview), Rotate 90/180, Scale
-                             Layer... (+/-10% increments or arbitrary W/H),
-                             Resize Image... (arbitrary Bilinear/Bicubic),
-                             Expand Canvas
+ * @{b}Color to Alpha...@{ub}       : GIMP-style inverse alpha solver (FG/White/Black +
+                             Transparency & Opacity thresholds)
+ * @{b}Sharpen / Unsharp Mask@{ub}  : Sharpen strength + Radius/Amount/Threshold USM
+ * @{b}Motion / Radial Blur@{ub}    : Directional blur; Spin and Zoom radial blur
+ * @{b}Distort Filters@{ub}         : Twirl, Wave, Pinch/Spherize, Concentric Ripple,
+                             Shear, and Pixelate/Mosaic
+ * @{b}Render & Style@{ub}          : Add Noise (Color/Mono, Uniform/Gaussian), Lens
+                             Flare, Drop Shadow (in-place or new layer below),
+                             Bevel & Chamfer (Inner/Outer/Emboss), Edge, Emboss
+ * @{b}Transforms & Crop@{ub}       : Flip H/V, Rotate Layer... (arbitrary angle),
+                             Rotate 90/180, Scale Layer..., Resize Image...,
+                             Crop Canvas to Sel, Crop Layer to Image/Sel
 @endnode
 
 @node Engine "7. 68020 / FPU Math Engine"
@@ -170,9 +179,17 @@ From the @{b}Engine@{ub} menu you can:
                      (1/2/4/8/16-bit Gray/RGB/Indexed+tRNS/GA/RGBA + Adam7).
  * @{b}JPEG@{ub}            : Pure-integer Baseline JFIF load & save (no third-party
                      JPEG datatype required!).
- * @{b}IFF-ILBM@{ub}        : 24-bit deep planar save with @{b}ByteRun1@{ub} compression;
-                     imports both 24-bit AND classic Amiga 1..8-bit Indexed
-                     Palette (CMAP / EHB / transparent & stencil masking) ILBMs!
+ * @{b}IFF-ILBM@{ub}        : 24-bit deep planar ByteRun1 save, classic Amiga AGA
+                     @{b}HAM8@{ub}, OCS/ECS @{b}HAM6@{ub}, and @{b}EHB@{ub} (64-color) export with
+                     median-cut quantization & Floyd-Steinberg dithering;
+                     imports 24-bit, HAM8, HAM6, EHB, and 1..8-bit Indexed!
+ * @{b}ARexx Port@{ub}      : Public port @{b}AIM.1@{ub} supports batch automation (NEW, OPEN,
+                     IMPORT, SAVE, EXPORT, RESIZE, CROP, FLIP, ROTATE, BLUR,
+                     SHARPEN, GRAYSCALE, INVERT, NOISE, PIXELATE, FLATTEN,
+                     COLORTOALPHA, GETINFO, QUIT).
+ * @{b}Multi-Doc MDI@{ub}   : Open up to 8 canvas windows simultaneously; drag a layer
+                     with Move tool onto another window (or Layer -> Send Layer
+                     to Next Doc) to transfer layers between documents!
  * @{b}TGA / BMP / PPM@{ub} : 32-bit RGBA TGA, 24-bit BMP, binary P6 PPM.
  * @{b}DataTypes@{ub}       : Safe V43+ picture.datatype fallback for additional formats.
 @endnode
@@ -191,7 +208,7 @@ From the @{b}Engine@{ub} menu you can:
   @{b}Right-Amiga + Q@{ub}    : Quit AIM
 
   @{b}[ / ]@{ub}              : Decrease / Increase Brush Size
-  @{b}X@{ub}                  : Swap Foreground / Background Colors
+  @{b}X / D@{ub}              : Swap FG/BG Colors / Reset to Black & White
   @{b}ESC@{ub}                : Clear Selection (or Cancel active filter dialog)
   @{b}Space + Left-Drag@{ub}  : Pan Canvas smoothly
   @{b}Mouse Wheel@{ub}        : Zoom In / Out (NewMouse 0x7A/0x7B)
@@ -205,8 +222,8 @@ From the @{b}Engine@{ub} menu you can:
    Gradients, Clone/Smudge/Text, Unified Dark Studio RTG UI, Interactive
    live-preview filter dialogs, 68020/FPU dual backend, RLE Undo, compressed
    .AIM v3, native PNG & JPEG load/save, and enhanced IFF-ILBM.
- * Sample projects @{i}Samples/aimLogo.aim@{ui} and @{i}Samples/aimSampleImage.aim@{ui}
-   created natively inside AIM on AmigaOS 3!
+ * Multi-layer sample projects in @{i}Samples/@{ui} (aimLogo, aimSampleImage,
+   aimAhead, aimForward, aimSkyHigh, aimToTheFuture) created natively in AIM!
 
 Includes @{b}AIM_Test@{ub} CLI self-test & EClock benchmark utility.
 @endnode

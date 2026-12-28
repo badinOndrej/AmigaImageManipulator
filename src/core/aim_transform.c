@@ -440,3 +440,104 @@ bool aim_transform_resize_canvas(AimDocument *doc, int32_t new_w, int32_t new_h,
     if (rec) aim_doc_undo_commit(doc);
     return true;
 }
+
+static bool crop_single_layer_inplace(AimLayer *l, AimRect doc_rect) {
+    if (!l || aim_rect_empty(doc_rect)) return false;
+    AimRect layer_box = aim_rect_make(l->offset_x, l->offset_y, l->width, l->height);
+    AimRect keep = aim_rect_intersect(layer_box, doc_rect);
+    if (aim_rect_empty(keep)) {
+        /* Layer lies completely outside crop rect: reduce to 1x1 transparent at doc_rect origin */
+        AimPixel *np = (AimPixel *)calloc(1, sizeof(AimPixel));
+        uint8_t  *nm = l->mask ? (uint8_t *)calloc(1, 1) : NULL;
+        if (!np || (l->mask && !nm)) { free(np); free(nm); return false; }
+        free(l->pixels);
+        l->pixels = np;
+        if (l->mask) { free(l->mask); l->mask = nm; }
+        l->width = 1;
+        l->height = 1;
+        l->offset_x = doc_rect.x;
+        l->offset_y = doc_rect.y;
+        return true;
+    }
+    if (keep.x == l->offset_x && keep.y == l->offset_y &&
+        keep.w == l->width && keep.h == l->height) {
+        return true; /* Already inside crop rect */
+    }
+
+    size_t ncnt = (size_t)keep.w * (size_t)keep.h;
+    AimPixel *np = (AimPixel *)malloc(ncnt * sizeof(AimPixel));
+    uint8_t  *nm = l->mask ? (uint8_t *)malloc(ncnt) : NULL;
+    if (!np || (l->mask && !nm)) { free(np); free(nm); return false; }
+
+    int32_t sx0 = keep.x - l->offset_x;
+    int32_t sy0 = keep.y - l->offset_y;
+    for (int32_t y = 0; y < keep.h; y++) {
+        memcpy(np + (size_t)y * (size_t)keep.w,
+               l->pixels + (size_t)(sy0 + y) * (size_t)l->width + (size_t)sx0,
+               (size_t)keep.w * sizeof(AimPixel));
+        if (nm) {
+            memcpy(nm + (size_t)y * (size_t)keep.w,
+                   l->mask + (size_t)(sy0 + y) * (size_t)l->width + (size_t)sx0,
+                   (size_t)keep.w);
+        }
+    }
+
+    free(l->pixels);
+    l->pixels = np;
+    if (l->mask) { free(l->mask); l->mask = nm; }
+    l->offset_x = keep.x;
+    l->offset_y = keep.y;
+    l->width    = keep.w;
+    l->height   = keep.h;
+    return true;
+}
+
+bool aim_transform_crop_canvas(AimDocument *doc, AimRect rect, bool delete_pixels) {
+    if (!doc) return false;
+    AimRect r = aim_rect_clip(rect, doc->width, doc->height);
+    if (aim_rect_empty(r)) return false;
+    if (r.x == 0 && r.y == 0 && r.w == doc->width && r.h == doc->height && !delete_pixels) {
+        return true;
+    }
+
+    bool rec = aim_doc_undo_begin_snapshot(doc, "Crop Canvas");
+    for (int32_t i = 0; i < doc->layer_count; i++) {
+        AimLayer *l = doc->layers[i];
+        if (delete_pixels) {
+            if (!crop_single_layer_inplace(l, r)) return false;
+        }
+        l->offset_x -= r.x;
+        l->offset_y -= r.y;
+    }
+
+    if (!reallocate_doc_surfaces(doc, r.w, r.h)) return false;
+    doc->modified = true;
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+    if (rec) aim_doc_undo_commit(doc);
+    return true;
+}
+
+bool aim_transform_crop_layer(AimDocument *doc, int32_t layer_index, AimRect doc_rect) {
+    if (!doc || layer_index < 0 || layer_index >= doc->layer_count) return false;
+    AimLayer *l = doc->layers[layer_index];
+    if (!l || l->locked || aim_rect_empty(doc_rect)) return false;
+
+    bool rec = aim_doc_undo_begin_snapshot(doc, "Crop Layer");
+    if (!crop_single_layer_inplace(l, doc_rect)) return false;
+    doc->modified = true;
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+    if (rec) aim_doc_undo_commit(doc);
+    return true;
+}
+
+bool aim_transform_crop_layer_to_image(AimDocument *doc, int32_t layer_index) {
+    if (!doc || layer_index < 0 || layer_index >= doc->layer_count) return false;
+    return aim_transform_crop_layer(doc, layer_index, aim_rect_make(0, 0, doc->width, doc->height));
+}
+
+bool aim_transform_crop_to_selection(AimDocument *doc) {
+    if (!doc || !doc->has_selection || aim_rect_empty(doc->selection)) return false;
+    return aim_transform_crop_canvas(doc, doc->selection, true);
+}

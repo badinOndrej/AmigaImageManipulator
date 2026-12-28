@@ -242,6 +242,7 @@ void amiga_dialog_new_doc(AmigaApp *app) {
         if (nd) {
             if (bg_choice == 2) aim_layer_fill(nd->layers[0], aim_rgba(0, 0, 0, 255));
             aim_editor_set_doc(&app->editor, nd);
+            if (app->active_doc_slot >= 0) app->docs[app->active_doc_slot].doc = nd;
             amiga_panels_sync_layers(app);
             amiga_canvas_sync_scrollbars(app);
             amiga_canvas_redraw_all(app);
@@ -260,7 +261,14 @@ typedef enum FilterDlgKind {
     FDLG_MOTION_BLUR,
     FDLG_RADIAL_BLUR,
     FDLG_TWIRL,
-    FDLG_WAVE
+    FDLG_WAVE,
+    FDLG_PINCH,
+    FDLG_RIPPLE,
+    FDLG_SHEAR,
+    FDLG_PIXELATE,
+    FDLG_LENS_FLARE,
+    FDLG_NOISE,
+    FDLG_BEVEL
 } FilterDlgKind;
 
 static void format_filter_slider_label(FilterDlgKind kind, int idx, int32_t val,
@@ -300,6 +308,33 @@ static void format_filter_slider_label(FilterDlgKind kind, int idx, int32_t val,
         if (idx == 0) snprintf(buf, sz, "Amplitude: %ld px", (long)val);
         else          snprintf(buf, sz, "Wavelength: %ld px", (long)val);
         break;
+    case FDLG_PINCH:
+        snprintf(buf, sz, "Pinch / Spherize: %+ld%%", (long)val);
+        break;
+    case FDLG_RIPPLE:
+        if (idx == 0) snprintf(buf, sz, "Amplitude: %ld px", (long)val);
+        else          snprintf(buf, sz, "Wavelength: %ld px", (long)val);
+        break;
+    case FDLG_SHEAR:
+        if (idx == 0) snprintf(buf, sz, "Shear X: %+ld%%", (long)val);
+        else          snprintf(buf, sz, "Shear Y: %+ld%%", (long)val);
+        break;
+    case FDLG_PIXELATE:
+        snprintf(buf, sz, "Tile Size: %ld px", (long)val);
+        break;
+    case FDLG_LENS_FLARE:
+        if (idx == 0)      snprintf(buf, sz, "Center X: %ld%%", (long)val);
+        else if (idx == 1) snprintf(buf, sz, "Center Y: %ld%%", (long)val);
+        else               snprintf(buf, sz, "Flare Radius: %ld%%", (long)val);
+        break;
+    case FDLG_NOISE:
+        snprintf(buf, sz, "Noise Strength: %ld", (long)val);
+        break;
+    case FDLG_BEVEL:
+        if (idx == 0)      snprintf(buf, sz, "Bevel Width: %ld px", (long)val);
+        else if (idx == 1) snprintf(buf, sz, "Bevel Depth: %ld%%", (long)val);
+        else               snprintf(buf, sz, "Light Angle: %ld deg", (long)val);
+        break;
     }
 }
 
@@ -315,7 +350,19 @@ static void apply_filter_kind(AimDocument *doc, FilterDlgKind kind,
     case FDLG_RADIAL_BLUR: aim_filter_radial_blur(doc, vals[0], mode_flag != 0); break;
     case FDLG_TWIRL:       aim_filter_twirl(doc, vals[0]); break;
     case FDLG_WAVE:        aim_filter_wave(doc, vals[0], vals[1]); break;
+    case FDLG_PINCH:       aim_filter_pinch(doc, vals[0]); break;
+    case FDLG_RIPPLE:      aim_filter_ripple(doc, vals[0], vals[1]); break;
+    case FDLG_SHEAR:       aim_filter_shear(doc, vals[0], vals[1]); break;
+    case FDLG_PIXELATE:    aim_filter_pixelate(doc, vals[0]); break;
+    case FDLG_LENS_FLARE:  aim_filter_lens_flare(doc, vals[0], vals[1], vals[2], mode_flag ? 160 : 110); break;
+    case FDLG_NOISE:       aim_filter_add_noise(doc, vals[0], (mode_flag & 1) != 0, (mode_flag & 2) != 0); break;
+    case FDLG_BEVEL:       aim_filter_bevel_chamfer(doc, vals[0], vals[1], vals[2], mode_flag); break;
     }
+}
+
+static BOOL filter_has_mode_row(FilterDlgKind kind) {
+    return kind == FDLG_RADIAL_BLUR || kind == FDLG_LENS_FLARE ||
+           kind == FDLG_NOISE || kind == FDLG_BEVEL;
 }
 
 static void draw_filter_dialog(struct Window *dlg, FilterDlgKind kind,
@@ -329,6 +376,21 @@ static void draw_filter_dialog(struct Window *dlg, FilterDlgKind kind,
         dlg_label(dlg->RPort, lx, mode_y - 4, "Blur Mode");
         dlg_button(dlg->RPort, lx,       mode_y, 114, 20, "Spin", mode_flag == 0);
         dlg_button(dlg->RPort, lx + 126, mode_y, 114, 20, "Zoom", mode_flag != 0);
+    } else if (kind == FDLG_LENS_FLARE) {
+        dlg_label(dlg->RPort, lx, mode_y - 4, "Flare Intensity");
+        dlg_button(dlg->RPort, lx,       mode_y, 114, 20, "Normal", mode_flag == 0);
+        dlg_button(dlg->RPort, lx + 126, mode_y, 114, 20, "Bright", mode_flag != 0);
+    } else if (kind == FDLG_NOISE) {
+        dlg_label(dlg->RPort, lx, mode_y - 4, "Noise Type");
+        dlg_button(dlg->RPort, lx,       mode_y, 56, 20, "Color", (mode_flag & 1) == 0);
+        dlg_button(dlg->RPort, lx + 60,  mode_y, 56, 20, "Mono",  (mode_flag & 1) != 0);
+        dlg_button(dlg->RPort, lx + 124, mode_y, 56, 20, "Unif",  (mode_flag & 2) == 0);
+        dlg_button(dlg->RPort, lx + 184, mode_y, 56, 20, "Gauss", (mode_flag & 2) != 0);
+    } else if (kind == FDLG_BEVEL) {
+        dlg_label(dlg->RPort, lx, mode_y - 4, "Bevel Style");
+        dlg_button(dlg->RPort, lx,       mode_y, 76, 20, "Inner",  mode_flag == 0);
+        dlg_button(dlg->RPort, lx + 82,  mode_y, 76, 20, "Outer",  mode_flag == 1);
+        dlg_button(dlg->RPort, lx + 164, mode_y, 76, 20, "Emboss", mode_flag == 2);
     }
 
     char lbl[48];
@@ -408,12 +470,53 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
         smin[0] = 1; smax[0] = 32;  vals[0] = 8;
         smin[1] = 8; smax[1] = 128; vals[1] = 44;
         break;
+    case FDLG_PINCH:
+        title = "Pinch / Spherize";
+        nsliders = 1;
+        smin[0] = -100; smax[0] = 100; vals[0] = 55;
+        break;
+    case FDLG_RIPPLE:
+        title = "Concentric Ripple";
+        nsliders = 2;
+        smin[0] = 1; smax[0] = 32;  vals[0] = 6;
+        smin[1] = 8; smax[1] = 128; vals[1] = 32;
+        break;
+    case FDLG_SHEAR:
+        title = "Shear Distortion";
+        nsliders = 2;
+        smin[0] = -100; smax[0] = 100; vals[0] = 25;
+        smin[1] = -100; smax[1] = 100; vals[1] = 0;
+        break;
+    case FDLG_PIXELATE:
+        title = "Pixelate / Mosaic";
+        nsliders = 1; fast_live = TRUE;
+        smin[0] = 2; smax[0] = 64; vals[0] = 8;
+        break;
+    case FDLG_LENS_FLARE:
+        title = "Lens Flare";
+        nsliders = 3;
+        smin[0] = 0;  smax[0] = 100; vals[0] = 32;
+        smin[1] = 0;  smax[1] = 100; vals[1] = 32;
+        smin[2] = 10; smax[2] = 120; vals[2] = 55;
+        break;
+    case FDLG_NOISE:
+        title = "Add Noise";
+        nsliders = 1; fast_live = TRUE;
+        smin[0] = 1; smax[0] = 128; vals[0] = 28;
+        break;
+    case FDLG_BEVEL:
+        title = "Bevel & Chamfer";
+        nsliders = 3;
+        smin[0] = 1;  smax[0] = 24;  vals[0] = 6;
+        smin[1] = 10; smax[1] = 200; vals[1] = 110;
+        smin[2] = 0;  smax[2] = 360; vals[2] = 135;
+        break;
     }
 
     int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
     int32_t lx = app->screen->WBorLeft + 12;
     int32_t mode_y = top_off + 12;
-    int32_t sy = (kind == FDLG_RADIAL_BLUR) ? (mode_y + 42) : (top_off + 18);
+    int32_t sy = filter_has_mode_row(kind) ? (mode_y + 42) : (top_off + 18);
     int32_t by = sy + nsliders * 36 + 6;
     int32_t ww = lx + 240 + app->screen->WBorRight + 12;
     int32_t wh = by + 34;
@@ -471,14 +574,24 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                 draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals, mode_y, mode_flag, by);
             } else if (cl == IDCMP_MOUSEBUTTONS) {
                 if (code == SELECTDOWN) {
-                    /* Radial Blur Spin / Zoom mode buttons */
-                    if (kind == FDLG_RADIAL_BLUR && my >= mode_y && my < mode_y + 20) {
-                        if (mx >= lx && mx < lx + 114 && mode_flag != 0) {
-                            mode_flag = 0;
-                            draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals, mode_y, mode_flag, by);
-                            apply_preview = TRUE;
-                        } else if (mx >= lx + 126 && mx < lx + 240 && mode_flag == 0) {
-                            mode_flag = 1;
+                    /* Mode buttons row */
+                    if (filter_has_mode_row(kind) && my >= mode_y && my < mode_y + 20) {
+                        int32_t new_mode = mode_flag;
+                        if (kind == FDLG_RADIAL_BLUR || kind == FDLG_LENS_FLARE) {
+                            if (mx >= lx && mx < lx + 114) new_mode = 0;
+                            else if (mx >= lx + 126 && mx < lx + 240) new_mode = 1;
+                        } else if (kind == FDLG_NOISE) {
+                            if (mx >= lx && mx < lx + 56)         new_mode &= ~1;
+                            else if (mx >= lx + 60 && mx < lx + 116)  new_mode |= 1;
+                            else if (mx >= lx + 124 && mx < lx + 180) new_mode &= ~2;
+                            else if (mx >= lx + 184 && mx < lx + 240) new_mode |= 2;
+                        } else if (kind == FDLG_BEVEL) {
+                            if (mx >= lx && mx < lx + 76)         new_mode = 0;
+                            else if (mx >= lx + 82 && mx < lx + 158)  new_mode = 1;
+                            else if (mx >= lx + 164 && mx < lx + 240) new_mode = 2;
+                        }
+                        if (new_mode != mode_flag) {
+                            mode_flag = new_mode;
                             draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals, mode_y, mode_flag, by);
                             apply_preview = TRUE;
                         }
@@ -540,6 +653,13 @@ void amiga_dialog_motion_blur(AmigaApp *app)         { run_slider_filter_dialog(
 void amiga_dialog_radial_blur(AmigaApp *app)         { run_slider_filter_dialog(app, FDLG_RADIAL_BLUR); }
 void amiga_dialog_twirl(AmigaApp *app)               { run_slider_filter_dialog(app, FDLG_TWIRL); }
 void amiga_dialog_wave(AmigaApp *app)                { run_slider_filter_dialog(app, FDLG_WAVE); }
+void amiga_dialog_pinch(AmigaApp *app)               { run_slider_filter_dialog(app, FDLG_PINCH); }
+void amiga_dialog_ripple(AmigaApp *app)              { run_slider_filter_dialog(app, FDLG_RIPPLE); }
+void amiga_dialog_shear(AmigaApp *app)               { run_slider_filter_dialog(app, FDLG_SHEAR); }
+void amiga_dialog_pixelate(AmigaApp *app)            { run_slider_filter_dialog(app, FDLG_PIXELATE); }
+void amiga_dialog_lens_flare(AmigaApp *app)          { run_slider_filter_dialog(app, FDLG_LENS_FLARE); }
+void amiga_dialog_add_noise(AmigaApp *app)           { run_slider_filter_dialog(app, FDLG_NOISE); }
+void amiga_dialog_bevel_chamfer(AmigaApp *app)       { run_slider_filter_dialog(app, FDLG_BEVEL); }
 
 /* ==================== Photoshop-Style Levels Dialog (Unified Dark) ==================== */
 #define LVL_W      256
@@ -1501,4 +1621,313 @@ void amiga_dialog_resize_image(AmigaApp *app) {
             amiga_canvas_redraw_all(app);
         }
     }
+}
+
+/* ==================== Color to Alpha Dialog (GIMP-style) ==================== */
+
+static void draw_c2a_dialog(struct Window *dlg, int32_t lx, int32_t col_y,
+                            int32_t sy, int32_t by, AimPixel key_col,
+                            int32_t col_preset, int32_t trans_t, int32_t opaq_t) {
+    dlg_fill_bg(dlg);
+    dlg_label(dlg->RPort, lx, col_y - 4, "Key Color to Make Transparent");
+
+    /* Live key color swatch */
+    ULONG col32 = 0xFF000000UL | ((ULONG)key_col.r << 16) | ((ULONG)key_col.g << 8) | (ULONG)key_col.b;
+    FillPixelArray(dlg->RPort, (UWORD)lx, (UWORD)col_y, 44, 20, AIM_UI_CTRL_LO);
+    FillPixelArray(dlg->RPort, (UWORD)(lx + 1), (UWORD)(col_y + 1), 42, 18, col32);
+
+    dlg_button(dlg->RPort, lx + 52,  col_y, 58, 20, "FG",    col_preset == 0);
+    dlg_button(dlg->RPort, lx + 114, col_y, 60, 20, "White", col_preset == 1);
+    dlg_button(dlg->RPort, lx + 178, col_y, 62, 20, "Black", col_preset == 2);
+
+    char lbl[48];
+    snprintf(lbl, sizeof(lbl), "Transparency Thresh: %ld", (long)trans_t);
+    dlg_slider(dlg->RPort, lx, sy, 240, lbl, trans_t, 0, 254);
+
+    snprintf(lbl, sizeof(lbl), "Opacity Thresh: %ld", (long)opaq_t);
+    dlg_slider(dlg->RPort, lx, sy + 36, 240, lbl, opaq_t, 1, 255);
+
+    dlg_button(dlg->RPort, lx,       by, 114, 22, "Apply",  TRUE);
+    dlg_button(dlg->RPort, lx + 126, by, 114, 22, "Cancel", FALSE);
+}
+
+void amiga_dialog_color_to_alpha(AmigaApp *app) {
+    AimDocument *doc = app->editor.doc;
+    if (!doc) return;
+    size_t nb = 0;
+    AimPixel *backup = backup_active_layer(doc, &nb);
+    if (!backup) return;
+
+    AimPixel key_col = aim_rgba(255, 255, 255, 255);
+    int32_t col_preset = 1; /* Default White (classic GIMP default) */
+    int32_t trans_t = 0, opaq_t = 255;
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx    = app->screen->WBorLeft + 12;
+    int32_t col_y = top_off + 12;
+    int32_t sy    = col_y + 42;
+    int32_t by    = sy + 78;
+    int32_t ww    = lx + 240 + app->screen->WBorRight + 12;
+    int32_t wh    = by + 34;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,         app->screen->Width - ww - 16,
+        WA_Top,          app->screen->Height - wh - 16,
+        WA_Width,        ww,
+        WA_Height,       wh,
+        WA_Title,        (ULONG)"Color to Alpha",
+        WA_Flags,        WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                         WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
+        WA_IDCMP,        IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE |
+                         IDCMP_REFRESHWINDOW | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) { free(backup); return; }
+
+    draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
+
+    int32_t drag_idx = -1;
+    BOOL apply_preview = TRUE, ok = FALSE, done = FALSE;
+    while (!done) {
+        if (apply_preview) {
+            restore_active_layer(doc, backup, nb);
+            int32_t sp = doc->undo_pos, sc = doc->undo_count;
+            aim_filter_color_to_alpha(doc, key_col, (uint8_t)trans_t, (uint8_t)opaq_t);
+            if (doc->undo_pos > sp) { doc->undo_pos = sp; doc->undo_count = sc; }
+            amiga_canvas_flush_dirty(app);
+            apply_preview = FALSE;
+        }
+
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
+            } else if (cl == IDCMP_MOUSEBUTTONS) {
+                if (code == SELECTDOWN) {
+                    if (my >= col_y && my < col_y + 20) {
+                        if (mx >= lx + 52 && mx < lx + 110) {
+                            col_preset = 0; key_col = app->editor.fg_color;
+                            draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
+                            apply_preview = TRUE;
+                        } else if (mx >= lx + 114 && mx < lx + 174) {
+                            col_preset = 1; key_col = aim_rgba(255, 255, 255, 255);
+                            draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
+                            apply_preview = TRUE;
+                        } else if (mx >= lx + 178 && mx < lx + 240) {
+                            col_preset = 2; key_col = aim_rgba(0, 0, 0, 255);
+                            draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
+                            apply_preview = TRUE;
+                        }
+                    } else if (mx >= lx && mx < lx + 240 && my >= sy - 4 && my <= sy + 18) {
+                        drag_idx = 0;
+                        trans_t = dlg_slider_at(mx, lx, 240, 0, 254);
+                        if (trans_t >= opaq_t) opaq_t = trans_t + 1;
+                        draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
+                        apply_preview = TRUE;
+                    } else if (mx >= lx && mx < lx + 240 && my >= sy + 32 && my <= sy + 54) {
+                        drag_idx = 1;
+                        opaq_t = dlg_slider_at(mx, lx, 240, 1, 255);
+                        if (opaq_t <= trans_t) trans_t = opaq_t - 1;
+                        draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
+                        apply_preview = TRUE;
+                    } else if (my >= by && my < by + 22) {
+                        if (mx >= lx && mx < lx + 114) { ok = TRUE; done = TRUE; }
+                        else if (mx >= lx + 126 && mx < lx + 240) { done = TRUE; }
+                    }
+                } else if (code == SELECTUP && drag_idx >= 0) {
+                    drag_idx = -1;
+                    apply_preview = TRUE;
+                }
+            } else if (cl == IDCMP_MOUSEMOVE && drag_idx >= 0) {
+                if (drag_idx == 0) {
+                    int32_t nv = dlg_slider_at(mx, lx, 240, 0, 254);
+                    if (nv != trans_t) {
+                        trans_t = nv;
+                        if (trans_t >= opaq_t) opaq_t = trans_t + 1;
+                        draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
+                        apply_preview = TRUE;
+                    }
+                } else if (drag_idx == 1) {
+                    int32_t nv = dlg_slider_at(mx, lx, 240, 1, 255);
+                    if (nv != opaq_t) {
+                        opaq_t = nv;
+                        if (opaq_t <= trans_t) trans_t = opaq_t - 1;
+                        draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
+                        apply_preview = TRUE;
+                    }
+                }
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    restore_active_layer(doc, backup, nb);
+    free(backup);
+
+    if (ok) {
+        aim_filter_color_to_alpha(doc, key_col, (uint8_t)trans_t, (uint8_t)opaq_t);
+        amiga_panels_sync_layers(app);
+    }
+    amiga_canvas_flush_dirty(app);
+}
+
+/* ==================== Drop Shadow Dialog (Unified Dark) ==================== */
+
+static void draw_drop_shadow_dlg(struct Window *dlg, int32_t lx, int32_t sy,
+                                 int32_t opt_y, int32_t by,
+                                 const int32_t vals[4], BOOL use_fg, BOOL new_layer) {
+    dlg_fill_bg(dlg);
+    char lbl[48];
+    snprintf(lbl, sizeof(lbl), "Offset X: %+ld px", (long)vals[0]);
+    dlg_slider(dlg->RPort, lx, sy, 240, lbl, vals[0], -48, 48);
+
+    snprintf(lbl, sizeof(lbl), "Offset Y: %+ld px", (long)vals[1]);
+    dlg_slider(dlg->RPort, lx, sy + 36, 240, lbl, vals[1], -48, 48);
+
+    snprintf(lbl, sizeof(lbl), "Blur Radius: %ld.%ld px", (long)(vals[2] / 2), (long)((vals[2] & 1) ? 5 : 0));
+    dlg_slider(dlg->RPort, lx, sy + 72, 240, lbl, vals[2], 0, 20);
+
+    snprintf(lbl, sizeof(lbl), "Shadow Opacity: %ld%%", (long)vals[3]);
+    dlg_slider(dlg->RPort, lx, sy + 108, 240, lbl, vals[3], 5, 100);
+
+    dlg_button(dlg->RPort, lx,      opt_y, 58, 19, "Black", !use_fg);
+    dlg_button(dlg->RPort, lx + 62, opt_y, 58, 19, "FG Col", use_fg);
+    dlg_checkbox(dlg->RPort, lx + 128, opt_y + 2, "New Layer", new_layer);
+
+    dlg_button(dlg->RPort, lx,       by, 114, 22, "Apply",  TRUE);
+    dlg_button(dlg->RPort, lx + 126, by, 114, 22, "Cancel", FALSE);
+}
+
+void amiga_dialog_drop_shadow(AmigaApp *app) {
+    AimDocument *doc = app->editor.doc;
+    if (!doc) return;
+    size_t nb = 0;
+    AimPixel *backup = backup_active_layer(doc, &nb);
+    if (!backup) return;
+
+    int32_t vals[4] = { 6, 6, 6, 65 }; /* off_x, off_y, blur_half_px, opacity_pct */
+    static const int32_t smin[4] = { -48, -48, 0,   5 };
+    static const int32_t smax[4] = {  48,  48, 20, 100 };
+    BOOL use_fg = FALSE, new_layer = TRUE;
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx    = app->screen->WBorLeft + 12;
+    int32_t sy    = top_off + 16;
+    int32_t opt_y = sy + 144;
+    int32_t by    = opt_y + 28;
+    int32_t ww    = lx + 240 + app->screen->WBorRight + 12;
+    int32_t wh    = by + 34;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,         app->screen->Width - ww - 16,
+        WA_Top,          app->screen->Height - wh - 16,
+        WA_Width,        ww,
+        WA_Height,       wh,
+        WA_Title,        (ULONG)"Drop Shadow",
+        WA_Flags,        WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                         WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
+        WA_IDCMP,        IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE |
+                         IDCMP_REFRESHWINDOW | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) { free(backup); return; }
+
+    draw_drop_shadow_dlg(dlg, lx, sy, opt_y, by, vals, use_fg, new_layer);
+
+    int32_t drag_idx = -1;
+    BOOL apply_preview = TRUE, ok = FALSE, done = FALSE;
+    while (!done) {
+        if (apply_preview) {
+            restore_active_layer(doc, backup, nb);
+            int32_t sp = doc->undo_pos, sc = doc->undo_count;
+            AimPixel sh_col = use_fg ? app->editor.fg_color : aim_rgba(0, 0, 0, 255);
+            uint8_t op = (uint8_t)((vals[3] * 255) / 100);
+            /* Preview cleanly in-place without mutating layer count */
+            aim_filter_drop_shadow(doc, vals[0], vals[1], vals[2] * 128, op, sh_col, false);
+            if (doc->undo_pos > sp) { doc->undo_pos = sp; doc->undo_count = sc; }
+            amiga_canvas_flush_dirty(app);
+            apply_preview = FALSE;
+        }
+
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_drop_shadow_dlg(dlg, lx, sy, opt_y, by, vals, use_fg, new_layer);
+            } else if (cl == IDCMP_MOUSEBUTTONS) {
+                if (code == SELECTDOWN) {
+                    for (int i = 0; i < 4; i++) {
+                        int32_t y0 = sy + i * 36;
+                        if (mx >= lx && mx < lx + 240 && my >= y0 - 4 && my <= y0 + 18) {
+                            drag_idx = i;
+                            vals[i] = dlg_slider_at(mx, lx, 240, smin[i], smax[i]);
+                            draw_drop_shadow_dlg(dlg, lx, sy, opt_y, by, vals, use_fg, new_layer);
+                            break;
+                        }
+                    }
+                    if (my >= opt_y && my < opt_y + 20) {
+                        if (mx >= lx && mx < lx + 58) {
+                            use_fg = FALSE;
+                            draw_drop_shadow_dlg(dlg, lx, sy, opt_y, by, vals, use_fg, new_layer);
+                            apply_preview = TRUE;
+                        } else if (mx >= lx + 62 && mx < lx + 120) {
+                            use_fg = TRUE;
+                            draw_drop_shadow_dlg(dlg, lx, sy, opt_y, by, vals, use_fg, new_layer);
+                            apply_preview = TRUE;
+                        } else if (mx >= lx + 128 && mx < lx + 240) {
+                            new_layer = !new_layer;
+                            draw_drop_shadow_dlg(dlg, lx, sy, opt_y, by, vals, use_fg, new_layer);
+                        }
+                    } else if (my >= by && my < by + 22) {
+                        if (mx >= lx && mx < lx + 114) { ok = TRUE; done = TRUE; }
+                        else if (mx >= lx + 126 && mx < lx + 240) { done = TRUE; }
+                    }
+                } else if (code == SELECTUP && drag_idx >= 0) {
+                    drag_idx = -1;
+                    apply_preview = TRUE;
+                }
+            } else if (cl == IDCMP_MOUSEMOVE && drag_idx >= 0) {
+                int32_t nv = dlg_slider_at(mx, lx, 240, smin[drag_idx], smax[drag_idx]);
+                if (nv != vals[drag_idx]) {
+                    vals[drag_idx] = nv;
+                    draw_drop_shadow_dlg(dlg, lx, sy, opt_y, by, vals, use_fg, new_layer);
+                }
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    restore_active_layer(doc, backup, nb);
+    free(backup);
+
+    if (ok) {
+        AimPixel sh_col = use_fg ? app->editor.fg_color : aim_rgba(0, 0, 0, 255);
+        uint8_t op = (uint8_t)((vals[3] * 255) / 100);
+        aim_filter_drop_shadow(doc, vals[0], vals[1], vals[2] * 128, op, sh_col, new_layer != FALSE);
+        amiga_panels_sync_layers(app);
+    }
+    amiga_canvas_flush_dirty(app);
 }

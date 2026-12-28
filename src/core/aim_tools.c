@@ -1,7 +1,10 @@
 #include "aim_tools.h"
 #include "aim_math.h"
+#include "aim_io.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 static inline uint32_t div255(uint32_t x) {
     return (x + 1U + ((x + 1U) >> 8)) >> 8;
@@ -9,6 +12,34 @@ static inline uint32_t div255(uint32_t x) {
 
 static inline uint8_t color_luma(AimPixel c) {
     return (uint8_t)((54U * c.r + 183U * c.g + 19U * c.b + 128U) >> 8);
+}
+
+static inline uint32_t brush_rand(uint32_t *state) {
+    uint32_t x = *state;
+    if (x == 0U) x = 0xA5A55A5AU;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+static int32_t brush_sin_q8(int32_t deg) {
+    deg %= 360;
+    if (deg < 0) deg += 360;
+    int32_t sign = 1;
+    if (deg >= 180) { deg -= 180; sign = -1; }
+    if (deg > 90)   { deg = 180 - deg; }
+    int32_t p = deg * (180 - deg);
+    return sign * ((4 * p * 256) / (40500 - p));
+}
+
+const char *aim_brush_shape_name(AimBrushShape shape) {
+    static const char *names[AIM_BRUSH_SHAPE_COUNT] = {
+        "Round", "Calligraphy", "Square", "Chalk", "Star", "Splatter", "Custom Tip"
+    };
+    if ((int)shape < 0 || shape >= AIM_BRUSH_SHAPE_COUNT) return "Round";
+    return names[shape];
 }
 
 void aim_brush_init(AimBrush *brush) {
@@ -19,13 +50,300 @@ void aim_brush_init(AimBrush *brush) {
     brush->opacity = 255;
     brush->flow = 255;
     brush->spacing_pct = 20;
+    brush->shape = AIM_BRUSH_ROUND;
+    brush->scatter_pct = 0;
+    brush->angle_jitter = 0;
+    brush->rng_state = 0x12345678U;
 }
 
 void aim_brush_free(AimBrush *brush) {
     if (!brush) return;
     free(brush->dab_cache);
+    free(brush->custom_tip);
     brush->dab_cache = NULL;
+    brush->custom_tip = NULL;
     brush->cached_diameter = 0;
+    brush->custom_w = 0;
+    brush->custom_h = 0;
+}
+
+bool aim_brush_set_custom_tip(AimBrush *brush, const uint8_t *gray,
+                              int32_t w, int32_t h, const char *name) {
+    if (!brush || !gray || w < 1 || h < 1 || w > 512 || h > 512) return false;
+    uint8_t *copy = (uint8_t *)malloc((size_t)w * (size_t)h);
+    if (!copy) return false;
+    memcpy(copy, gray, (size_t)w * (size_t)h);
+    free(brush->custom_tip);
+    brush->custom_tip = copy;
+    brush->custom_w = w;
+    brush->custom_h = h;
+    brush->custom_gen++;
+    brush->shape = AIM_BRUSH_CUSTOM;
+    snprintf(brush->custom_name, sizeof(brush->custom_name), "%s",
+             (name && name[0]) ? name : "Custom");
+    return true;
+}
+
+static uint16_t abr_be16(const uint8_t *p) {
+    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+}
+
+static uint32_t abr_be32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
+}
+
+/* Decode Photoshop .abr v1/v2 sampled brush tip (raw or PackBits RLE) */
+static bool try_load_abr_tip(AimBrush *brush, const char *path) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return false;
+    fseek(fp, 0, SEEK_END);
+    long fsz = ftell(fp);
+    if (fsz < 32 || fsz > 2 * 1024 * 1024) { fclose(fp); return false; }
+    fseek(fp, 0, SEEK_SET);
+    uint8_t *data = (uint8_t *)malloc((size_t)fsz);
+    if (!data || fread(data, 1, (size_t)fsz, fp) != (size_t)fsz) {
+        free(data); fclose(fp); return false;
+    }
+    fclose(fp);
+
+    uint16_t ver = abr_be16(data);
+    uint16_t count = abr_be16(data + 2);
+    if ((ver != 1 && ver != 2) || count == 0 || count > 2048) {
+        free(data);
+        return false;
+    }
+
+    size_t pos = 4;
+    for (uint16_t bi = 0; bi < count && pos + 6 <= (size_t)fsz; bi++) {
+        uint16_t btype = abr_be16(data + pos);
+        uint32_t bsize = abr_be32(data + pos + 2);
+        pos += 6;
+        if (pos + bsize > (size_t)fsz) break;
+        if (btype == 2 && bsize > 32) {
+            /* Sampled brush: skip misc(4), spacing(2), optional name(v2), antialias(1), short bounds(8), long bounds(16), depth(2), comp(1) */
+            size_t p = pos + 6;
+            if (ver == 2 && p + 4 <= pos + bsize) {
+                uint32_t nlen = abr_be32(data + p);
+                p += 4 + (size_t)nlen * 2U;
+            }
+            if (p + 1 + 8 + 16 + 3 > pos + bsize) { pos += bsize; continue; }
+            p += 1 + 8; /* antialias + short bounds */
+            int32_t top    = (int32_t)abr_be32(data + p + 0);
+            int32_t left   = (int32_t)abr_be32(data + p + 4);
+            int32_t bottom = (int32_t)abr_be32(data + p + 8);
+            int32_t right  = (int32_t)abr_be32(data + p + 12);
+            p += 16;
+            uint16_t depth = abr_be16(data + p);
+            uint8_t  comp  = data[p + 2];
+            p += 3;
+            int32_t bw = right - left, bh = bottom - top;
+            if (depth == 8 && bw >= 2 && bh >= 2 && bw <= 512 && bh <= 512) {
+                uint8_t *tip = (uint8_t *)calloc((size_t)bw * (size_t)bh, 1);
+                if (!tip) { free(data); return false; }
+                bool ok = false;
+                if (comp == 0 && p + (size_t)bw * (size_t)bh <= pos + bsize) {
+                    memcpy(tip, data + p, (size_t)bw * (size_t)bh);
+                    ok = true;
+                } else if (comp == 1 && p + (size_t)bh * 2U <= pos + bsize) {
+                    size_t rpos = p + (size_t)bh * 2U;
+                    ok = true;
+                    for (int32_t y = 0; y < bh && ok; y++) {
+                        int32_t x = 0;
+                        uint8_t *row = tip + (size_t)y * (size_t)bw;
+                        while (x < bw && rpos < pos + bsize) {
+                            int8_t n = (int8_t)data[rpos++];
+                            if (n >= 0) {
+                                int32_t cnt = (int32_t)n + 1;
+                                if (rpos + (size_t)cnt > pos + bsize) { ok = false; break; }
+                                for (int32_t k = 0; k < cnt && x < bw; k++) row[x++] = data[rpos++];
+                            } else if (n != -128) {
+                                int32_t cnt = 1 - (int32_t)n;
+                                if (rpos >= pos + bsize) { ok = false; break; }
+                                uint8_t v = data[rpos++];
+                                for (int32_t k = 0; k < cnt && x < bw; k++) row[x++] = v;
+                            }
+                        }
+                    }
+                }
+                if (ok) {
+                    const char *base = strrchr(path, '/');
+                    if (!base) base = strrchr(path, ':');
+                    bool set_ok = aim_brush_set_custom_tip(brush, tip, bw, bh, base ? base + 1 : path);
+                    free(tip);
+                    free(data);
+                    return set_ok;
+                }
+                free(tip);
+            }
+        }
+        pos += bsize;
+    }
+    free(data);
+    return false;
+}
+
+bool aim_brush_load_tip_file(AimBrush *brush, const char *path) {
+    if (!brush || !path || !path[0]) return false;
+
+    /* 1. Try Photoshop .abr sampled brush format first */
+    if (try_load_abr_tip(brush, path)) return true;
+
+    /* 2. Fall back to loading any image format (PNG/TGA/BMP/IFF/JPEG/PPM/.AIM) as a grayscale tip */
+    AimDocument *doc = aim_io_load(path, NULL);
+    if (!doc) return false;
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+
+    int32_t tw = doc->width, th = doc->height;
+    int32_t max_dim = 128;
+    int32_t out_w = tw, out_h = th;
+    if (out_w > max_dim || out_h > max_dim) {
+        if (out_w >= out_h) { out_h = (out_h * max_dim) / out_w; out_w = max_dim; }
+        else                { out_w = (out_w * max_dim) / out_h; out_h = max_dim; }
+        if (out_w < 2) out_w = 2;
+        if (out_h < 2) out_h = 2;
+    }
+
+    size_t src_cnt = (size_t)tw * (size_t)th;
+    uint8_t *src_gray = (uint8_t *)malloc(src_cnt);
+    if (!src_gray) { aim_doc_destroy(doc); return false; }
+
+    /* Detect whether image uses alpha transparency; if fully opaque, use inverted luminance (black=ink) */
+    bool has_alpha = false;
+    for (size_t i = 0; i < src_cnt; i++) {
+        if (doc->composite[i].a < 250) { has_alpha = true; break; }
+    }
+    for (size_t i = 0; i < src_cnt; i++) {
+        AimPixel p = doc->composite[i];
+        src_gray[i] = has_alpha ? p.a : (uint8_t)(255U - color_luma(p));
+    }
+    aim_doc_destroy(doc);
+
+    uint8_t *final_tip = src_gray;
+    if (out_w != tw || out_h != th) {
+        final_tip = (uint8_t *)malloc((size_t)out_w * (size_t)out_h);
+        if (!final_tip) { free(src_gray); return false; }
+        aim_math_get()->resize_u8_bilinear(final_tip, out_w, out_h, src_gray, tw, th);
+        free(src_gray);
+    }
+
+    const char *base = strrchr(path, '/');
+    if (!base) base = strrchr(path, ':');
+    bool ok = aim_brush_set_custom_tip(brush, final_tip, out_w, out_h, base ? base + 1 : path);
+    free(final_tip);
+    return ok;
+}
+
+static void build_shaped_dab(AimBrush *brush) {
+    int32_t d = brush->diameter;
+    uint8_t *buf = brush->dab_cache;
+    uint32_t flow = brush->flow;
+    AimBrushShape sh = brush->shape;
+
+    if (sh == AIM_BRUSH_CUSTOM && brush->custom_tip && brush->custom_w > 0 && brush->custom_h > 0) {
+        aim_math_get()->resize_u8_bilinear(buf, d, d, brush->custom_tip, brush->custom_w, brush->custom_h);
+        if (flow < 255U) {
+            for (int32_t i = 0; i < d * d; i++) buf[i] = (uint8_t)div255((uint32_t)buf[i] * flow);
+        }
+        return;
+    }
+
+    if (sh == AIM_BRUSH_ROUND || sh == AIM_BRUSH_CUSTOM) {
+        aim_math_get()->build_brush_dab(buf, d, brush->hardness, brush->flow);
+        return;
+    }
+
+    memset(buf, 0, (size_t)d * (size_t)d);
+    int32_t half = d / 2;
+    int32_t rad = half > 0 ? half : 1;
+
+    if (sh == AIM_BRUSH_SQUARE) {
+        int32_t soft = ((255 - (int32_t)brush->hardness) * rad) / 255;
+        for (int32_t y = 0; y < d; y++) {
+            int32_t dy = y < (d - 1 - y) ? y : (d - 1 - y);
+            for (int32_t x = 0; x < d; x++) {
+                int32_t dx = x < (d - 1 - x) ? x : (d - 1 - x);
+                int32_t edge = dx < dy ? dx : dy;
+                uint32_t a = (soft > 0 && edge < soft) ? (uint32_t)(((edge + 1) * 255) / (soft + 1)) : 255U;
+                buf[(size_t)y * (size_t)d + (size_t)x] = (uint8_t)div255(a * flow);
+            }
+        }
+    } else if (sh == AIM_BRUSH_CALLIGRAPHY) {
+        /* 45-degree slanted chisel nib (width = d, thickness = ~25% of d) */
+        int32_t thick = d / 5;
+        if (thick < 2) thick = 2;
+        for (int32_t y = 0; y < d; y++) {
+            int32_t dy = y - half;
+            for (int32_t x = 0; x < d; x++) {
+                int32_t dx = x - half;
+                /* Rotated axes: u along 45 deg, v perpendicular */
+                int32_t u = (dx + dy) * 181 >> 8;
+                int32_t v = (dy - dx) * 181 >> 8;
+                int32_t au = u < 0 ? -u : u;
+                int32_t av = v < 0 ? -v : v;
+                if (au <= rad && av <= thick) {
+                    uint32_t a = 255U;
+                    if (av == thick && brush->hardness < 240) a = 140U;
+                    buf[(size_t)y * (size_t)d + (size_t)x] = (uint8_t)div255(a * flow);
+                }
+            }
+        }
+    } else if (sh == AIM_BRUSH_CHALK) {
+        /* Soft round base modulated by deterministic dry-media charcoal grain */
+        aim_math_get()->build_brush_dab(buf, d, brush->hardness, brush->flow);
+        uint32_t rng = 0x51A7C3D1U ^ (uint32_t)d;
+        for (int32_t y = 0; y < d; y++) {
+            for (int32_t x = 0; x < d; x++) {
+                uint8_t base = buf[(size_t)y * (size_t)d + (size_t)x];
+                if (base == 0) continue;
+                uint32_t g = brush_rand(&rng) & 255U;
+                /* High-contrast paper tooth texture */
+                uint32_t tooth = (g < 88U) ? 0U : ((g < 170U) ? 140U : 255U);
+                buf[(size_t)y * (size_t)d + (size_t)x] = (uint8_t)div255((uint32_t)base * tooth);
+            }
+        }
+    } else if (sh == AIM_BRUSH_STAR) {
+        /* Crisp 5-point star / sparkle dab */
+        for (int32_t y = 0; y < d; y++) {
+            int32_t dy = y - half;
+            for (int32_t x = 0; x < d; x++) {
+                int32_t dx = x - half;
+                int32_t r2 = dx * dx + dy * dy;
+                if (r2 > rad * rad) continue;
+                int32_t adx = dx < 0 ? -dx : dx;
+                int32_t ady = dy < 0 ? -dy : dy;
+                /* 4-point diamond sparkle + soft glow core */
+                int32_t cross = (adx * ady) / (rad > 1 ? rad : 1);
+                if (cross <= (rad / 6 + 1)) {
+                    int32_t m = adx + ady;
+                    int32_t a = (m < rad) ? (255 - (m * 210) / rad) : 45;
+                    if (a < 0) a = 0;
+                    buf[(size_t)y * (size_t)d + (size_t)x] = (uint8_t)div255((uint32_t)a * flow);
+                }
+            }
+        }
+    } else if (sh == AIM_BRUSH_SPLATTER) {
+        /* Airbrush splatter cluster of organic paint droplets */
+        uint32_t rng = 0x7731B92FU ^ (uint32_t)(d * 13);
+        int32_t drops = 8 + d / 3;
+        for (int32_t k = 0; k < drops; k++) {
+            int32_t rx = (int32_t)(brush_rand(&rng) % (uint32_t)d) - half;
+            int32_t ry = (int32_t)(brush_rand(&rng) % (uint32_t)d) - half;
+            if (rx * rx + ry * ry > rad * rad) continue;
+            int32_t dr = 1 + (int32_t)(brush_rand(&rng) % (uint32_t)(d / 7 + 2));
+            int32_t cx = half + rx, cy = half + ry;
+            for (int32_t yy = cy - dr; yy <= cy + dr; yy++) {
+                if (yy < 0 || yy >= d) continue;
+                for (int32_t xx = cx - dr; xx <= cx + dr; xx++) {
+                    if (xx < 0 || xx >= d) continue;
+                    if ((xx - cx) * (xx - cx) + (yy - cy) * (yy - cy) <= dr * dr) {
+                        buf[(size_t)yy * (size_t)d + (size_t)xx] = (uint8_t)flow;
+                    }
+                }
+            }
+        }
+    }
 }
 
 void aim_brush_ensure_cache(AimBrush *brush) {
@@ -36,7 +354,9 @@ void aim_brush_ensure_cache(AimBrush *brush) {
     if (brush->dab_cache &&
         brush->cached_diameter == brush->diameter &&
         brush->cached_hardness == brush->hardness &&
-        brush->cached_flow == brush->flow) {
+        brush->cached_flow == brush->flow &&
+        brush->cached_shape == brush->shape &&
+        brush->cached_custom_gen == brush->custom_gen) {
         return;
     }
 
@@ -44,15 +364,17 @@ void aim_brush_ensure_cache(AimBrush *brush) {
     brush->dab_cache = (uint8_t *)malloc((size_t)brush->diameter * (size_t)brush->diameter);
     if (!brush->dab_cache) return;
 
-    aim_math_get()->build_brush_dab(brush->dab_cache, brush->diameter,
-                                    brush->hardness, brush->flow);
+    build_shaped_dab(brush);
     brush->cached_diameter = brush->diameter;
     brush->cached_hardness = brush->hardness;
     brush->cached_flow = brush->flow;
+    brush->cached_shape = brush->shape;
+    brush->cached_custom_gen = brush->custom_gen;
 }
 
-AimRect aim_tool_stamp_dab(AimDocument *doc, AimBrush *brush,
-                           int32_t cx, int32_t cy, AimPixel color, bool erase) {
+static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
+                                 int32_t cx, int32_t cy, AimPixel color,
+                                 bool erase, int32_t angle_deg) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked || !brush) return aim_rect_make(0, 0, 0, 0);
 
@@ -60,8 +382,9 @@ AimRect aim_tool_stamp_dab(AimDocument *doc, AimBrush *brush,
     if (!brush->dab_cache) return aim_rect_make(0, 0, 0, 0);
 
     int32_t d = brush->diameter;
-    int32_t x0 = cx - (d / 2);
-    int32_t y0 = cy - (d / 2);
+    int32_t half = d / 2;
+    int32_t x0 = cx - half;
+    int32_t y0 = cy - half;
 
     AimRect clip = aim_doc_effective_clip(doc);
     AimRect dab_rect = aim_rect_make(x0, y0, d, d);
@@ -73,6 +396,9 @@ AimRect aim_tool_stamp_dab(AimDocument *doc, AimBrush *brush,
 
     bool edit_mask = layer->editing_mask && (layer->mask != NULL);
     uint8_t mask_target = erase ? 0 : color_luma(color);
+    bool do_rot = (angle_deg != 0 && brush->shape != AIM_BRUSH_ROUND);
+    int32_t sn = do_rot ? brush_sin_q8(angle_deg) : 0;
+    int32_t cs = do_rot ? brush_sin_q8(angle_deg + 90) : 256;
 
     for (int32_t y = target.y; y < target.y + target.h; y++) {
         int32_t ly = y - layer->offset_y;
@@ -88,7 +414,17 @@ AimRect aim_tool_stamp_dab(AimDocument *doc, AimBrush *brush,
             uint32_t sel_a = aim_doc_sel_alpha_at(doc, x, y);
             if (sel_a == 0U) continue;
 
-            uint32_t mask_a = dab_row[x - x0];
+            uint32_t mask_a;
+            if (!do_rot) {
+                mask_a = dab_row[x - x0];
+            } else {
+                int32_t rdx = (x - x0) - half;
+                int32_t rdy = (y - y0) - half;
+                int32_t sx = half + ((rdx * cs + rdy * sn) >> 8);
+                int32_t sy = half + ((-rdx * sn + rdy * cs) >> 8);
+                if (sx < 0 || sy < 0 || sx >= d || sy >= d) mask_a = 0U;
+                else mask_a = brush->dab_cache[(size_t)sy * (size_t)d + (size_t)sx];
+            }
             if (mask_a == 0U) continue;
             uint32_t sa = div255(mask_a * eff_op);
             if (sel_a < 255U) sa = div255(sa * sel_a);
@@ -145,6 +481,28 @@ AimRect aim_tool_stamp_dab(AimDocument *doc, AimBrush *brush,
     aim_doc_mark_dirty(doc, target);
     doc->modified = true;
     return target;
+}
+
+AimRect aim_tool_stamp_dab(AimDocument *doc, AimBrush *brush,
+                           int32_t cx, int32_t cy, AimPixel color, bool erase) {
+    if (!brush) return aim_rect_make(0, 0, 0, 0);
+    int32_t sx = cx, sy = cy, ang = 0;
+    if (brush->scatter_pct > 0) {
+        int32_t max_off = (brush->diameter * (int32_t)brush->scatter_pct) / 100;
+        if (max_off > 0) {
+            int32_t span = max_off * 2 + 1;
+            sx += (int32_t)(brush_rand(&brush->rng_state) % (uint32_t)span) - max_off;
+            sy += (int32_t)(brush_rand(&brush->rng_state) % (uint32_t)span) - max_off;
+        }
+    }
+    if (brush->angle_jitter > 0 && brush->shape != AIM_BRUSH_ROUND) {
+        int32_t max_a = ((int32_t)brush->angle_jitter * 180) / 100;
+        if (max_a > 0) {
+            int32_t span = max_a * 2 + 1;
+            ang = (int32_t)(brush_rand(&brush->rng_state) % (uint32_t)span) - max_a;
+        }
+    }
+    return stamp_dab_rotated(doc, brush, sx, sy, color, erase, ang);
 }
 
 AimRect aim_tool_stroke_line(AimDocument *doc, AimBrush *brush,
