@@ -51,7 +51,7 @@
 - [x] **PNG & JPEG Support**: Native zero-dependency pure-integer PNG load/save (32-bit RGBA + Sub filter + DEFLATE; 1/2/4/8/16-bit + Adam7 + `PLTE`/`tRNS` decode) and Baseline JPEG load/save, plus hardened V43+ Amiga DataTypes fallback
 - [x] **IFF-ILBM Enhanced**: ByteRun1 compression on 24-bit save + classic Amiga 1..8-bit Indexed Palette (`CMAP`, EHB `CAMG`, stencil & transparent color masking) import
 - [x] **Real Hardware & Emulator Testing**: Verified live on AmigaOS 3 RTG Workbench (Picasso96/UAEGFX) plus automated `vamos` 68020 (no-FPU) and 68040 (hardware FPU) self-tests & stack/FPU opcode audits
-- [x] **Release Packaging**: Built Aminet-ready `dist/AIM-1.0.0-m68k.lha` (`AIM`, GlowIcon+Planar `AIM.info` generated from `img/aimLogo.tga`, `AIM_Test`, `AIM.guide`, `AIM.readme`, and `Samples/aimLogo.aim`)
+- [x] **Release Packaging**: Built Aminet-ready `dist/AIM.lha` + `dist/AIM.readme` (`AIM`, GlowIcon+Planar `AIM.info` generated from `img/aimLogo.tga`, `AIM_Test`, `AIM.guide`, `AIM.readme`, and `Samples/`)
 
 ---
 

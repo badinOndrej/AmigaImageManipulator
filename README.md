@@ -36,7 +36,7 @@ make amiga
 # 4. Verify FPU opcode isolation and run AIM_Test under vamos (68020 & 68040)
 make test-amiga
 
-# 5. Build the Aminet-ready .lha release archive (dist/AIM-1.0.0-m68k.lha)
+# 5. Build the Aminet-ready .lha release archive (dist/AIM.lha + dist/AIM.readme)
 make package
 ```
 

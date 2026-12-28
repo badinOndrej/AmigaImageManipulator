@@ -112,15 +112,15 @@ test-amiga: amiga
 		vamos -C 68040 -m 8192 build/amiga/AIM_Test"
 
 package: amiga
-	rm -rf dist/stage dist/AIM-1.0.0-m68k.lha dist/AIM.readme
+	rm -rf dist/stage dist/AIM.lha dist/AIM.readme
 	mkdir -p dist/stage/AIM/Samples
 	cp build/amiga/AIM build/amiga/AIM_Test dist/stage/AIM/
 	cp docs/AIM.guide docs/AIM.readme dist/stage/AIM/
 	cp docs/AIM.readme dist/AIM.readme
-	cp img/aimLogo.aim img/aimLogo.tga img/aimSampleImage.jpg dist/stage/AIM/Samples/
+	cp img/aimLogo.aim img/aimLogo.tga img/aimSampleImage.aim img/aimSampleImage.jpg dist/stage/AIM/Samples/
 	python3 scripts/make_amiga_icon.py img/aimLogo.tga dist/stage
-	python3 scripts/make_lha.py dist/stage dist/AIM-1.0.0-m68k.lha
-	@ls -lh dist/AIM-1.0.0-m68k.lha dist/AIM.readme dist/stage/AIM/AIM.info
+	python3 scripts/make_lha.py dist/stage dist/AIM.lha
+	@ls -lh dist/AIM.lha dist/AIM.readme dist/stage/AIM/AIM.info
 
 clean:
 	rm -rf build dist

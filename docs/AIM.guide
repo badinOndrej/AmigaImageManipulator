@@ -205,7 +205,8 @@ From the @{b}Engine@{ub} menu you can:
    Gradients, Clone/Smudge/Text, Unified Dark Studio RTG UI, Interactive
    live-preview filter dialogs, 68020/FPU dual backend, RLE Undo, compressed
    .AIM v3, native PNG & JPEG load/save, and enhanced IFF-ILBM.
- * Sample artwork @{i}Samples/aimLogo.aim@{ui} created natively inside AIM on AmigaOS 3!
+ * Sample projects @{i}Samples/aimLogo.aim@{ui} and @{i}Samples/aimSampleImage.aim@{ui}
+   created natively inside AIM on AmigaOS 3!
 
 Includes @{b}AIM_Test@{ub} CLI self-test & EClock benchmark utility.
 @endnode
