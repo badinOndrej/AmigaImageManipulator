@@ -1,0 +1,111 @@
+#ifndef AIM_UI_H
+#define AIM_UI_H
+
+#include "aim_types.h"
+#include "aim_document.h"
+#include "aim_tools.h"
+#include "aim_transform.h"
+
+/*
+ * Shared platform-independent editor state used by both the AmigaOS 3
+ * Intuition/GadTools/CyberGraphX frontend and the Linux SDL2 frontend.
+ */
+typedef struct AimEditorState {
+    AimDocument *doc;
+    AimToolType active_tool;
+    AimBrush brush;
+    AimClipboard clipboard;
+
+    AimPixel fg_color;
+    AimPixel bg_color;
+    int32_t fg_hue;          /* 0..359 */
+    uint8_t fg_sat;          /* 0..255 */
+    uint8_t fg_val;          /* 0..255 */
+    AimPixel swatches[8];    /* User-customizable 8-color swatch bar */
+
+    uint8_t fill_tolerance;
+    uint8_t wand_tolerance;
+    bool wand_sample_merged;
+
+    /* Shape tool settings */
+    bool shape_filled;
+    int32_t shape_border;
+
+    /* Gradient tool settings */
+    AimGradientType grad_type;
+    AimGradientMode grad_mode;
+    bool grad_reverse;
+    bool grad_dither;
+
+    /* Clone Stamp anchor & Smudge settings */
+    bool clone_has_src;
+    int32_t clone_src_x;
+    int32_t clone_src_y;
+    int32_t clone_offset_x;
+    int32_t clone_offset_y;
+
+    uint8_t smudge_strength;
+    AimSmudgeState smudge;
+
+    /* Text tool defaults */
+    char text_string[128];
+    char font_name[48];
+    int32_t font_size;
+
+    /* Viewport zoom (100 = 1:1, 50 = 50%, 200 = 200%, 400 = 400%) & pan */
+    int32_t zoom_pct;
+    int32_t pan_x;
+    int32_t pan_y;
+
+    /* Pointer drag & hover state (for live rubber-band & brush cursor previews) */
+    bool dragging;
+    int32_t drag_start_x;
+    int32_t drag_start_y;
+    int32_t last_doc_x;
+    int32_t last_doc_y;
+    int32_t move_orig_ox;
+    int32_t move_orig_oy;
+
+    bool hover_valid;
+    int32_t hover_doc_x;
+    int32_t hover_doc_y;
+
+    /* Freehand lasso point accumulator */
+    AimPoint *lasso_pts;
+    int32_t lasso_count;
+
+    /* Status bar text */
+    char status_text[128];
+} AimEditorState;
+
+void aim_editor_init(AimEditorState *ed, int32_t doc_w, int32_t doc_h);
+void aim_editor_shutdown(AimEditorState *ed);
+void aim_editor_set_doc(AimEditorState *ed, AimDocument *new_doc);
+
+void aim_editor_swap_colors(AimEditorState *ed);
+void aim_editor_zoom_in(AimEditorState *ed);
+void aim_editor_zoom_out(AimEditorState *ed);
+void aim_editor_zoom_reset(AimEditorState *ed);
+
+/* Coordinate conversion between viewport pixels and document pixels */
+void aim_editor_view_to_doc(const AimEditorState *ed, int32_t vx, int32_t vy,
+                            int32_t *doc_x, int32_t *doc_y);
+void aim_editor_doc_to_view(const AimEditorState *ed, int32_t dx, int32_t dy,
+                            int32_t *vx, int32_t *vy);
+
+/* Pointer events in document coordinates */
+void aim_editor_pointer_down(AimEditorState *ed, int32_t doc_x, int32_t doc_y);
+void aim_editor_pointer_down_ex(AimEditorState *ed, int32_t doc_x, int32_t doc_y, bool alt_held);
+void aim_editor_pointer_move(AimEditorState *ed, int32_t doc_x, int32_t doc_y);
+void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y);
+void aim_editor_pointer_hover(AimEditorState *ed, int32_t doc_x, int32_t doc_y, bool inside);
+
+/* Helper: does active tool show a circular brush cursor? */
+bool aim_tool_uses_brush_cursor(AimToolType tool);
+/* Helper: does active tool show a rubber-band drag preview? */
+bool aim_tool_has_rubberband(AimToolType tool);
+
+/* Generate a rich multi-layer demo canvas showcasing blend modes & opacity */
+void aim_editor_create_demo_artwork(AimDocument *doc);
+
+#endif /* AIM_UI_H */

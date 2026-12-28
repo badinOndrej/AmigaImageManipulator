@@ -1,0 +1,52 @@
+Short:        Multi-layer 32-bit RGBA RTG image editor (68020+ / FPU)
+Author:       AIM Contributors
+Uploader:     AIM Contributors
+Type:         gfx/edit
+Version:      1.0.0
+Architecture: m68k-amigaos >= 3.0.0
+Requires:     68020+, AmigaOS 3.0+, CyberGraphX V41+ or Picasso96, 4MB+ Fast RAM (accelerated or emulated Amiga strongly recommended)
+
+AIM (Amiga Image Manipulator) is a Photoshop-style multi-layer 32-bit RGBA
+image editor written in C99 natively for AmigaOS 3.0+ RTG systems with zero
+external GUI dependencies (pure Intuition + GadTools + CyberGraphX).
+
+Performance Note:
+Although AIM runs on any 68020+ RTG Amiga, full 32-bit RGBA multi-layer
+compositing and live-preview filters are CPU- and memory-bandwidth-intensive.
+This program is meant for accelerated Amigas (e.g. 68060, PiStorm/Emu68,
+Vampire) or emulated Amigas (WinUAE, FS-UAE, Amiberry). On slower classic
+CPUs, stick to smaller canvas dimensions and fewer active layers.
+
+Features:
+- Up to 64 independent 32-bit RGBA layers with 12 Photoshop blend modes,
+  per-layer 8-bit alpha masks, alpha-lock, rename, and live RTG thumbnails
+- Unified Dark Studio floating UI: 4x4 RTG pixel-art tool icons, modal tool
+  options, 24-bit HSV Color Wheel + swatches, custom dropdowns, ASL Font &
+  File requesters, Spacebar panning, mouse-wheel zoom, and AppWindow D&D
+- 16 Tools: Soft/Hard Brush, Eraser, Flood Fill, Eyedropper, Marquee,
+  Elliptical Selection, Lasso, Magic Wand (+Invert/Feather), Move, Line,
+  Rectangle, Ellipse, Gradient (Linear/Radial/Reflected/Diamond + Bayer
+  dither), Clone Stamp, Smudge, and anti-aliased Text (diskfont.library)
+- Interactive live-preview Dark Studio filter dialogs: Gaussian Blur,
+  Brightness/Contrast, Hue/Saturation/Lightness, Photoshop-style 3-pointer
+  Levels + 256-bin Histogram, Sharpen, Unsharp Mask, Motion Blur, Radial
+  Blur (Spin/Zoom), Twirl Distortion, Wave Ripple, plus Edge/Emboss/Gray/Inv
+- Transforms: Flip H/V, Rotate 90/180, Free Rotate, Bilinear & Catmull-Rom
+  Bicubic Resize, Canvas Resize, and Cut/Copy/Copy Merged/Paste
+- Single 68020+ binary with runtime FPU detection (68881/68882/040/060),
+  zero FPU traps on FPU-less machines, and built-in EClock benchmarking
+- RLE-compressed Undo/Redo history for classic Fast RAM systems
+- Native Load & Save: .AIM v3 (RLE-compressed multi-layer), 32-bit PNG,
+  Baseline JPEG, ByteRun1 24-bit & 1..8-bit Indexed IFF-ILBM, TGA, BMP, PPM,
+  plus Amiga DataTypes fallback
+
+Contents:
+  AIM.info                 - Workbench drawer icon (Planar + GlowIcon)
+  AIM/AIM                  - AmigaOS 3 m68k RTG executable (68020+ / FPU)
+  AIM/AIM.info             - Workbench tool icon (Stack=65536, ToolTypes)
+  AIM/AIM_Test             - CLI self-test & EClock INT-vs-FPU benchmark
+  AIM/AIM.guide            - AmigaGuide hypertext manual
+  AIM/AIM.guide.info       - MultiView guide icon
+  AIM/AIM.readme           - This readme
+  AIM/Samples/aimLogo.aim  - Multi-layer sample project made inside AIM
+  AIM/Samples/aimLogo.tga  - Exported 32-bit TGA sample logo

@@ -1,0 +1,149 @@
+#ifndef AIM_DOCUMENT_H
+#define AIM_DOCUMENT_H
+
+#include "aim_types.h"
+#include "aim_layer.h"
+
+typedef enum AimUndoKind {
+    AIM_UNDO_NONE = 0,
+    AIM_UNDO_PIXEL_REGION,
+    AIM_UNDO_MASK_REGION,
+    AIM_UNDO_DOC_SNAPSHOT,
+    AIM_UNDO_LAYER_OFFSET
+} AimUndoKind;
+
+/* RLE-compressed pixel/mask buffer for Fast RAM-friendly Undo on classic Amigas */
+typedef struct AimRleBuf {
+    uint8_t *data;
+    size_t   comp_size;
+    size_t   raw_size;
+} AimRleBuf;
+
+typedef struct AimCompressedLayer {
+    char name[AIM_LAYER_NAME_LEN];
+    int32_t width, height, offset_x, offset_y;
+    uint8_t opacity;
+    AimBlendMode blend_mode;
+    bool visible, locked, alpha_locked;
+    bool has_mask, mask_enabled, editing_mask;
+    AimRleBuf pixels_rle;
+    AimRleBuf mask_rle;
+} AimCompressedLayer;
+
+typedef struct AimDocSnapshot {
+    int32_t width;
+    int32_t height;
+    int32_t layer_count;
+    int32_t active_layer;
+    AimCompressedLayer *layers[AIM_MAX_LAYERS];
+} AimDocSnapshot;
+
+typedef struct AimUndoEntry {
+    AimUndoKind kind;
+    int32_t layer_index;
+    AimRect rect;
+    AimRleBuf before_rle;
+    AimRleBuf after_rle;
+    uint8_t *pending_raw;    /* Fast raw backup held only during an active stroke */
+    int32_t old_ox, old_oy;
+    int32_t new_ox, new_oy;
+    AimDocSnapshot *before_snap;
+    AimDocSnapshot *after_snap;
+    char label[32];
+} AimUndoEntry;
+
+typedef struct AimDocument {
+    char filename[256];
+    int32_t width;
+    int32_t height;
+
+    AimLayer *layers[AIM_MAX_LAYERS];
+    int32_t layer_count;
+    int32_t active_layer;
+
+    /* Composited RGBA result (with alpha) and display buffer (over checkerboard) */
+    AimPixel *composite;
+    AimPixel *display;
+
+    /* Dirty rectangle needing recomposition */
+    AimRect dirty;
+    bool show_checkerboard;
+    AimPixel backdrop_color;
+
+    /* 8-bit selection mask (width * height, 0..255) + tight bounding box */
+    uint8_t *sel_mask;
+    AimRect selection;
+    bool has_selection;
+
+    /* Full structural + pixel Undo/Redo stack */
+    AimUndoEntry undo_stack[AIM_MAX_UNDO];
+    int32_t undo_count;
+    int32_t undo_pos;
+
+    bool modified;
+} AimDocument;
+
+AimDocument *aim_doc_create(int32_t width, int32_t height, bool white_background);
+void aim_doc_destroy(AimDocument *doc);
+
+/* Layer management (all record structural undo entries automatically) */
+int32_t aim_doc_add_layer(AimDocument *doc, const char *name, AimPixel fill);
+int32_t aim_doc_insert_layer(AimDocument *doc, int32_t index, AimLayer *layer);
+int32_t aim_doc_duplicate_layer(AimDocument *doc, int32_t index);
+bool aim_doc_delete_layer(AimDocument *doc, int32_t index);
+bool aim_doc_move_layer(AimDocument *doc, int32_t from_index, int32_t to_index);
+bool aim_doc_merge_down(AimDocument *doc, int32_t index);
+bool aim_doc_flatten(AimDocument *doc);
+AimLayer *aim_doc_active_layer(AimDocument *doc);
+
+/* Layer properties & mask controls */
+void aim_doc_rename_layer(AimDocument *doc, int32_t index, const char *new_name);
+void aim_doc_set_layer_visible(AimDocument *doc, int32_t index, bool visible);
+void aim_doc_set_layer_opacity(AimDocument *doc, int32_t index, uint8_t opacity);
+void aim_doc_set_layer_blend(AimDocument *doc, int32_t index, AimBlendMode mode);
+void aim_doc_set_layer_offset(AimDocument *doc, int32_t index, int32_t ox, int32_t oy);
+void aim_doc_set_layer_locked(AimDocument *doc, int32_t index, bool locked);
+void aim_doc_set_layer_alpha_lock(AimDocument *doc, int32_t index, bool alpha_locked);
+
+bool aim_doc_layer_add_mask(AimDocument *doc, int32_t index, bool from_selection, uint8_t fill_val);
+bool aim_doc_layer_remove_mask(AimDocument *doc, int32_t index);
+bool aim_doc_layer_apply_mask(AimDocument *doc, int32_t index);
+bool aim_doc_layer_invert_mask(AimDocument *doc, int32_t index);
+void aim_doc_layer_set_mask_enabled(AimDocument *doc, int32_t index, bool enabled);
+void aim_doc_layer_set_editing_mask(AimDocument *doc, int32_t index, bool editing);
+
+/* Dirty region tracking & compositing */
+void aim_doc_mark_dirty(AimDocument *doc, AimRect rect);
+void aim_doc_mark_all_dirty(AimDocument *doc);
+AimRect aim_doc_composite(AimDocument *doc);
+
+/* Selection API (rectangular, elliptical, lasso polygon, magic wand, invert, feather) */
+void aim_doc_set_selection(AimDocument *doc, AimRect rect);
+void aim_doc_clear_selection(AimDocument *doc);
+void aim_doc_sel_all(AimDocument *doc);
+void aim_doc_sel_ellipse(AimDocument *doc, AimRect bounds);
+void aim_doc_sel_polygon(AimDocument *doc, const AimPoint *pts, int32_t count);
+void aim_doc_sel_magic_wand(AimDocument *doc, int32_t x, int32_t y, uint8_t tolerance, bool sample_merged);
+void aim_doc_sel_invert(AimDocument *doc);
+void aim_doc_sel_feather(AimDocument *doc, int32_t radius_fp8);
+uint8_t aim_doc_sel_alpha_at(const AimDocument *doc, int32_t x, int32_t y);
+AimRect aim_doc_effective_clip(const AimDocument *doc);
+
+/* Undo / Redo (pixel region, mask region, and full structural snapshots) */
+void aim_doc_undo_clear(AimDocument *doc);
+bool aim_doc_undo_begin_region(AimDocument *doc, int32_t layer_index, AimRect rect, const char *label);
+bool aim_doc_undo_begin_snapshot(AimDocument *doc, const char *label);
+bool aim_doc_undo_begin_offset(AimDocument *doc, int32_t layer_index, const char *label);
+bool aim_doc_undo_commit(AimDocument *doc);
+bool aim_doc_undo(AimDocument *doc);
+bool aim_doc_redo(AimDocument *doc);
+bool aim_doc_can_undo(const AimDocument *doc);
+bool aim_doc_can_redo(const AimDocument *doc);
+const char *aim_doc_undo_label(const AimDocument *doc);
+size_t aim_doc_undo_memory_bytes(const AimDocument *doc);
+size_t aim_doc_undo_raw_bytes(const AimDocument *doc);
+
+/* Sample composited pixel */
+AimPixel aim_doc_sample_pixel(const AimDocument *doc, int32_t x, int32_t y);
+
+#endif /* AIM_DOCUMENT_H */

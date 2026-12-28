@@ -1,0 +1,158 @@
+#ifndef AIM_TYPES_H
+#define AIM_TYPES_H
+
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+
+#define AIM_VERSION_STR "1.0.0"
+#define AIM_MAX_LAYERS  64
+#define AIM_LAYER_NAME_LEN 48
+#define AIM_MAX_UNDO    20
+#define AIM_MAX_LASSO_PTS 2048
+
+/*
+ * Canonical RGBA pixel format: always [R, G, B, A] in memory order on both
+ * big-endian (m68k AmigaOS) and little-endian (x86_64 Linux) hosts.
+ * Directly matches CyberGraphX RECTFMT_RGBA and SDL_PIXELFORMAT_RGBA32.
+ */
+typedef struct AimPixel {
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+    uint8_t a;
+} AimPixel;
+
+typedef struct AimPoint {
+    int32_t x;
+    int32_t y;
+} AimPoint;
+
+typedef struct AimRect {
+    int32_t x;
+    int32_t y;
+    int32_t w;
+    int32_t h;
+} AimRect;
+
+typedef enum AimBlendMode {
+    AIM_BLEND_NORMAL = 0,
+    AIM_BLEND_MULTIPLY,
+    AIM_BLEND_SCREEN,
+    AIM_BLEND_OVERLAY,
+    AIM_BLEND_DARKEN,
+    AIM_BLEND_LIGHTEN,
+    AIM_BLEND_ADD,
+    AIM_BLEND_SUBTRACT,
+    AIM_BLEND_DIFFERENCE,
+    AIM_BLEND_SOFT_LIGHT,
+    AIM_BLEND_HARD_LIGHT,
+    AIM_BLEND_COLOR_DODGE,
+    AIM_BLEND_COUNT
+} AimBlendMode;
+
+typedef enum AimToolType {
+    AIM_TOOL_BRUSH = 0,
+    AIM_TOOL_ERASER,
+    AIM_TOOL_FILL,
+    AIM_TOOL_EYEDROPPER,
+    AIM_TOOL_MARQUEE,
+    AIM_TOOL_ELLIPSE_SEL,
+    AIM_TOOL_LASSO,
+    AIM_TOOL_WAND,
+    AIM_TOOL_MOVE,
+    AIM_TOOL_LINE,
+    AIM_TOOL_RECT,
+    AIM_TOOL_ELLIPSE,
+    AIM_TOOL_GRADIENT,
+    AIM_TOOL_CLONE,
+    AIM_TOOL_SMUDGE,
+    AIM_TOOL_TEXT,
+    AIM_TOOL_COUNT
+} AimToolType;
+
+typedef enum AimGradientType {
+    AIM_GRAD_LINEAR = 0,
+    AIM_GRAD_RADIAL,
+    AIM_GRAD_REFLECTED,
+    AIM_GRAD_DIAMOND,
+    AIM_GRAD_TYPE_COUNT
+} AimGradientType;
+
+typedef enum AimGradientMode {
+    AIM_GRAD_FG_BG = 0,
+    AIM_GRAD_FG_TRANSPARENT,
+    AIM_GRAD_MODE_COUNT
+} AimGradientMode;
+
+typedef enum AimMathMode {
+    AIM_MATH_AUTO = 0,
+    AIM_MATH_INTEGER,
+    AIM_MATH_FPU
+} AimMathMode;
+
+typedef enum AimError {
+    AIM_OK = 0,
+    AIM_ERR_NOMEM,
+    AIM_ERR_INVALID,
+    AIM_ERR_IO,
+    AIM_ERR_UNSUPPORTED,
+    AIM_ERR_LIMIT
+} AimError;
+
+static inline AimPixel aim_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    AimPixel p = { r, g, b, a };
+    return p;
+}
+
+static inline uint8_t aim_clamp_u8(int32_t v) {
+    if (v < 0) return 0;
+    if (v > 255) return 255;
+    return (uint8_t)v;
+}
+
+static inline bool aim_rect_empty(AimRect r) {
+    return r.w <= 0 || r.h <= 0;
+}
+
+static inline AimRect aim_rect_make(int32_t x, int32_t y, int32_t w, int32_t h) {
+    AimRect r = { x, y, w, h };
+    return r;
+}
+
+static inline AimRect aim_rect_clip(AimRect r, int32_t max_w, int32_t max_h) {
+    if (r.w <= 0 || r.h <= 0) return aim_rect_make(0, 0, 0, 0);
+    int32_t x0 = r.x < 0 ? 0 : r.x;
+    int32_t y0 = r.y < 0 ? 0 : r.y;
+    int32_t x1 = r.x + r.w;
+    int32_t y1 = r.y + r.h;
+    if (x1 > max_w) x1 = max_w;
+    if (y1 > max_h) y1 = max_h;
+    if (x1 <= x0 || y1 <= y0) return aim_rect_make(0, 0, 0, 0);
+    return aim_rect_make(x0, y0, x1 - x0, y1 - y0);
+}
+
+static inline AimRect aim_rect_union(AimRect a, AimRect b) {
+    if (aim_rect_empty(a)) return b;
+    if (aim_rect_empty(b)) return a;
+    int32_t x0 = a.x < b.x ? a.x : b.x;
+    int32_t y0 = a.y < b.y ? a.y : b.y;
+    int32_t x1 = (a.x + a.w) > (b.x + b.w) ? (a.x + a.w) : (b.x + b.w);
+    int32_t y1 = (a.y + a.h) > (b.y + b.h) ? (a.y + a.h) : (b.y + b.h);
+    return aim_rect_make(x0, y0, x1 - x0, y1 - y0);
+}
+
+static inline AimRect aim_rect_intersect(AimRect a, AimRect b) {
+    if (aim_rect_empty(a) || aim_rect_empty(b)) return aim_rect_make(0, 0, 0, 0);
+    int32_t x0 = a.x > b.x ? a.x : b.x;
+    int32_t y0 = a.y > b.y ? a.y : b.y;
+    int32_t x1 = (a.x + a.w) < (b.x + b.w) ? (a.x + a.w) : (b.x + b.w);
+    int32_t y1 = (a.y + a.h) < (b.y + b.h) ? (a.y + a.h) : (b.y + b.h);
+    if (x1 <= x0 || y1 <= y0) return aim_rect_make(0, 0, 0, 0);
+    return aim_rect_make(x0, y0, x1 - x0, y1 - y0);
+}
+
+const char *aim_blend_mode_name(AimBlendMode mode);
+const char *aim_tool_name(AimToolType tool);
+
+#endif /* AIM_TYPES_H */

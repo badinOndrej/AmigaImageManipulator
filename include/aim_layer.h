@@ -1,0 +1,44 @@
+#ifndef AIM_LAYER_H
+#define AIM_LAYER_H
+
+#include "aim_types.h"
+
+typedef struct AimLayer {
+    char name[AIM_LAYER_NAME_LEN];
+    int32_t width;
+    int32_t height;
+    int32_t offset_x;
+    int32_t offset_y;
+    uint8_t opacity;         /* 0..255 */
+    AimBlendMode blend_mode;
+    bool visible;
+    bool locked;             /* Prevents all edits to pixels/mask */
+    bool alpha_locked;       /* Photoshop "Lock Transparent Pixels" */
+    AimPixel *pixels;        /* width * height RGBA pixels */
+
+    /* Optional 8-bit per-pixel layer mask (0=hidden, 255=revealed) */
+    uint8_t *mask;           /* NULL if no mask */
+    bool mask_enabled;       /* Active during compositing when mask != NULL */
+    bool editing_mask;       /* Tools/filters target mask instead of pixels */
+} AimLayer;
+
+AimLayer *aim_layer_create(const char *name, int32_t w, int32_t h, AimPixel fill);
+AimLayer *aim_layer_clone(const AimLayer *src, const char *new_name);
+void aim_layer_destroy(AimLayer *layer);
+
+void aim_layer_fill(AimLayer *layer, AimPixel color);
+void aim_layer_fill_rect(AimLayer *layer, AimRect rect, AimPixel color);
+void aim_layer_clear(AimLayer *layer);
+
+bool aim_layer_get_pixel(const AimLayer *layer, int32_t doc_x, int32_t doc_y, AimPixel *out);
+void aim_layer_set_pixel(AimLayer *layer, int32_t doc_x, int32_t doc_y, AimPixel color);
+
+/* Layer mask helpers */
+bool aim_layer_add_mask(AimLayer *layer, uint8_t initial_val);
+void aim_layer_remove_mask(AimLayer *layer);
+bool aim_layer_apply_mask(AimLayer *layer);
+void aim_layer_invert_mask(AimLayer *layer);
+bool aim_layer_get_mask(const AimLayer *layer, int32_t doc_x, int32_t doc_y, uint8_t *out);
+void aim_layer_set_mask(AimLayer *layer, int32_t doc_x, int32_t doc_y, uint8_t val);
+
+#endif /* AIM_LAYER_H */

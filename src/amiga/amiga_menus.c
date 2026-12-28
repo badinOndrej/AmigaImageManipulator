@@ -1,0 +1,698 @@
+#include "amiga_app.h"
+
+#include <proto/exec.h>
+#include <proto/intuition.h>
+#include <proto/gadtools.h>
+#include <proto/asl.h>
+#include <proto/dos.h>
+#define __NOLIBBASE__
+#include <proto/timer.h>
+#undef __NOLIBBASE__
+#include <devices/timer.h>
+#include <libraries/asl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern struct IntuitionBase *IntuitionBase;
+extern struct Library *GadToolsBase;
+extern struct Library *AslBase;
+
+static struct NewMenu g_new_menus[] = {
+    { NM_TITLE, (STRPTR)"Project",        NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"New Document...",(STRPTR)"N", 0, 0, (APTR)MID_NEW_CUSTOM },
+    { NM_ITEM,  (STRPTR)"New 640x480",    NULL, 0, 0, (APTR)MID_NEW_640 },
+    { NM_ITEM,  (STRPTR)"New 320x256",    NULL, 0, 0, (APTR)MID_NEW_320 },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Open...",        (STRPTR)"O", 0, 0, (APTR)MID_OPEN },
+    { NM_ITEM,  (STRPTR)"Import Layer...",NULL, 0, 0, (APTR)MID_IMPORT_LAYER },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Save .AIM...",   (STRPTR)"S", 0, 0, (APTR)MID_SAVE_AIM },
+    { NM_ITEM,  (STRPTR)"Export PNG...",  NULL, 0, 0, (APTR)MID_EXPORT_PNG },
+    { NM_ITEM,  (STRPTR)"Export JPEG...", NULL, 0, 0, (APTR)MID_EXPORT_JPEG },
+    { NM_ITEM,  (STRPTR)"Export TGA...",  NULL, 0, 0, (APTR)MID_EXPORT_TGA },
+    { NM_ITEM,  (STRPTR)"Export BMP...",  NULL, 0, 0, (APTR)MID_EXPORT_BMP },
+    { NM_ITEM,  (STRPTR)"Export IFF-24...",NULL,0, 0, (APTR)MID_EXPORT_ILBM },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Save Window Prefs", NULL, 0, 0, (APTR)MID_SAVE_PREFS },
+    { NM_ITEM,  (STRPTR)"About AIM...",   (STRPTR)"?", 0, 0, (APTR)MID_ABOUT },
+    { NM_ITEM,  (STRPTR)"Quit",           (STRPTR)"Q", 0, 0, (APTR)MID_QUIT },
+
+    { NM_TITLE, (STRPTR)"Edit",           NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Undo",           (STRPTR)"Z", 0, 0, (APTR)MID_UNDO },
+    { NM_ITEM,  (STRPTR)"Redo",           (STRPTR)"Y", 0, 0, (APTR)MID_REDO },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Cut",            (STRPTR)"X", 0, 0, (APTR)MID_CUT },
+    { NM_ITEM,  (STRPTR)"Copy",           (STRPTR)"C", 0, 0, (APTR)MID_COPY },
+    { NM_ITEM,  (STRPTR)"Copy Merged",    NULL, 0, 0, (APTR)MID_COPY_MERGED },
+    { NM_ITEM,  (STRPTR)"Paste as Layer", (STRPTR)"V", 0, 0, (APTR)MID_PASTE },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Select All",     (STRPTR)"A", 0, 0, (APTR)MID_SELECT_ALL },
+    { NM_ITEM,  (STRPTR)"Clear Selection",(STRPTR)"D", 0, 0, (APTR)MID_CLEAR_SEL },
+    { NM_ITEM,  (STRPTR)"Invert Selection",NULL, 0, 0, (APTR)MID_INVERT_SEL },
+    { NM_ITEM,  (STRPTR)"Feather Selection (3px)",NULL,0,0,(APTR)MID_FEATHER_SEL },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Fill Layer FG",  NULL, 0, 0, (APTR)MID_FILL_FG },
+    { NM_ITEM,  (STRPTR)"Clear Layer",    NULL, 0, 0, (APTR)MID_CLEAR_LAYER },
+
+    { NM_TITLE, (STRPTR)"Layer",          NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"New Layer",      (STRPTR)"L", 0, 0, (APTR)MID_LAYER_NEW },
+    { NM_ITEM,  (STRPTR)"Duplicate Layer",NULL, 0, 0, (APTR)MID_LAYER_DUP },
+    { NM_ITEM,  (STRPTR)"Delete Layer",   NULL, 0, 0, (APTR)MID_LAYER_DEL },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Move Up",        NULL, 0, 0, (APTR)MID_LAYER_UP },
+    { NM_ITEM,  (STRPTR)"Move Down",      NULL, 0, 0, (APTR)MID_LAYER_DOWN },
+    { NM_ITEM,  (STRPTR)"Merge Down",     (STRPTR)"M", 0, 0, (APTR)MID_LAYER_MERGE },
+    { NM_ITEM,  (STRPTR)"Flatten Image",  NULL, 0, 0, (APTR)MID_LAYER_FLATTEN },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Add Mask (Reveal All)", NULL, 0, 0, (APTR)MID_MASK_REVEAL },
+    { NM_ITEM,  (STRPTR)"Add Mask (From Sel)",   NULL, 0, 0, (APTR)MID_MASK_FROM_SEL },
+    { NM_ITEM,  (STRPTR)"Toggle Mask Enable",    NULL, 0, 0, (APTR)MID_MASK_TOGGLE },
+    { NM_ITEM,  (STRPTR)"Edit Mask / Pixels",    NULL, 0, 0, (APTR)MID_MASK_EDIT },
+    { NM_ITEM,  (STRPTR)"Invert Mask",           NULL, 0, 0, (APTR)MID_MASK_INVERT },
+    { NM_ITEM,  (STRPTR)"Apply Mask",            NULL, 0, 0, (APTR)MID_MASK_APPLY },
+    { NM_ITEM,  (STRPTR)"Delete Mask",           NULL, 0, 0, (APTR)MID_MASK_DELETE },
+
+    { NM_TITLE, (STRPTR)"Transform",      NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Flip Layer Horiz",NULL, 0, 0, (APTR)MID_XFM_FLIP_H },
+    { NM_ITEM,  (STRPTR)"Flip Layer Vert", NULL, 0, 0, (APTR)MID_XFM_FLIP_V },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Rotate Layer...", NULL, 0, 0, (APTR)MID_XFM_ROT_DLG },
+    { NM_ITEM,  (STRPTR)"Rotate 90 CW",   NULL, 0, 0, (APTR)MID_XFM_ROT_90_CW },
+    { NM_ITEM,  (STRPTR)"Rotate 90 CCW",  NULL, 0, 0, (APTR)MID_XFM_ROT_90_CCW },
+    { NM_ITEM,  (STRPTR)"Rotate 180",     NULL, 0, 0, (APTR)MID_XFM_ROT_180 },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Scale Layer...", NULL, 0, 0, (APTR)MID_XFM_SCALE_LAYER_DLG },
+    { NM_ITEM,  (STRPTR)"Scale Layer -10%",NULL, 0, 0, (APTR)MID_XFM_SCALE_LAYER_DOWN },
+    { NM_ITEM,  (STRPTR)"Scale Layer +10%",NULL, 0, 0, (APTR)MID_XFM_SCALE_LAYER_UP },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Resize Image...", NULL, 0, 0, (APTR)MID_XFM_RESIZE_IMG_DLG },
+    { NM_ITEM,  (STRPTR)"Expand Canvas +64px",NULL, 0, 0, (APTR)MID_XFM_CANVAS_EXPAND },
+
+    { NM_TITLE, (STRPTR)"Filter",         NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Gaussian Blur...",   (STRPTR)"B", 0, 0, (APTR)MID_FLT_BLUR_DLG },
+    { NM_ITEM,  (STRPTR)"Brightness/Contrast...", NULL, 0, 0, (APTR)MID_FLT_BC_DLG },
+    { NM_ITEM,  (STRPTR)"Hue/Saturation...",  (STRPTR)"U", 0, 0, (APTR)MID_FLT_HSL_DLG },
+    { NM_ITEM,  (STRPTR)"Levels & Histogram...", NULL, 0, 0, (APTR)MID_FLT_LEVELS_DLG },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Sharpen...",        NULL, 0, 0, (APTR)MID_FLT_SHARPEN },
+    { NM_ITEM,  (STRPTR)"Unsharp Mask...",   NULL, 0, 0, (APTR)MID_FLT_UNSHARP },
+    { NM_ITEM,  (STRPTR)"Motion Blur...",    NULL, 0, 0, (APTR)MID_FLT_MOTION_BLUR },
+    { NM_ITEM,  (STRPTR)"Radial Blur...",    NULL, 0, 0, (APTR)MID_FLT_RADIAL_BLUR },
+    { NM_ITEM,  (STRPTR)"Twirl Distortion...", NULL, 0, 0, (APTR)MID_FLT_TWIRL },
+    { NM_ITEM,  (STRPTR)"Wave Ripple...",    NULL, 0, 0, (APTR)MID_FLT_WAVE },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Edge Detect",    NULL, 0, 0, (APTR)MID_FLT_EDGE },
+    { NM_ITEM,  (STRPTR)"Emboss",         NULL, 0, 0, (APTR)MID_FLT_EMBOSS },
+    { NM_ITEM,  (STRPTR)"Grayscale",      NULL, 0, 0, (APTR)MID_FLT_GRAYSCALE },
+    { NM_ITEM,  (STRPTR)"Invert",         (STRPTR)"I", 0, 0, (APTR)MID_FLT_INVERT },
+
+    { NM_TITLE, (STRPTR)"View",           NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Zoom In",        (STRPTR)"+", 0, 0, (APTR)MID_ZOOM_IN },
+    { NM_ITEM,  (STRPTR)"Zoom Out",       (STRPTR)"-", 0, 0, (APTR)MID_ZOOM_OUT },
+    { NM_ITEM,  (STRPTR)"Zoom 100%",      (STRPTR)"1", 0, 0, (APTR)MID_ZOOM_RESET },
+    { NM_ITEM,  (STRPTR)"Toggle Checkerboard", NULL, 0, 0, (APTR)MID_TOGGLE_CHECKER },
+
+    { NM_TITLE, (STRPTR)"Engine",         NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Auto-Detect FPU",NULL, 0, 0, (APTR)MID_ENG_AUTO },
+    { NM_ITEM,  (STRPTR)"Force Integer (68020)", NULL, 0, 0, (APTR)MID_ENG_INT },
+    { NM_ITEM,  (STRPTR)"Force Hardware FPU",    NULL, 0, 0, (APTR)MID_ENG_FPU },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Run INT vs FPU Bench...", NULL, 0, 0, (APTR)MID_ENG_BENCH },
+    { NM_ITEM,  (STRPTR)"CPU / FPU / RAM Info...", NULL, 0, 0, (APTR)MID_ENG_INFO },
+
+    { NM_END,   NULL, NULL, 0, 0, NULL }
+};
+
+void amiga_show_message(AmigaApp *app, const char *title, const char *body) {
+    struct EasyStruct es;
+    es.es_StructSize   = sizeof(es);
+    es.es_Flags        = 0;
+    es.es_Title        = (STRPTR)title;
+    es.es_TextFormat   = (STRPTR)body;
+    es.es_GadgetFormat = (STRPTR)"OK";
+    EasyRequestArgs(app->win_canvas, &es, NULL, NULL);
+}
+
+BOOL amiga_asl_request_file(AmigaApp *app, const char *title, BOOL save_mode,
+                            const char *def_file, char *out_path, size_t out_sz) {
+    if (!AslBase) return FALSE;
+    struct FileRequester *req = (struct FileRequester *)AllocAslRequestTags(
+        ASL_FileRequest,
+        ASLFR_Window,      (ULONG)app->win_canvas,
+        ASLFR_TitleText,   (ULONG)title,
+        ASLFR_DoSaveMode,  save_mode ? TRUE : FALSE,
+        ASLFR_InitialFile, (ULONG)(def_file ? def_file : ""),
+        TAG_DONE);
+    if (!req) return FALSE;
+
+    BOOL ok = AslRequest(req, NULL);
+    if (ok && req->fr_File && req->fr_File[0]) {
+        strncpy(out_path, req->fr_Drawer ? (const char *)req->fr_Drawer : "", out_sz - 1);
+        out_path[out_sz - 1] = '\0';
+        AddPart((STRPTR)out_path, req->fr_File, (ULONG)out_sz);
+    } else {
+        ok = FALSE;
+    }
+    FreeAslRequest(req);
+    return ok;
+}
+
+BOOL amiga_asl_request_font(AmigaApp *app, char *font_name, size_t name_sz,
+                            int32_t *font_size) {
+    if (!AslBase || !font_name || name_sz < 2 || !font_size) return FALSE;
+    struct FontRequester *req = (struct FontRequester *)AllocAslRequestTags(
+        ASL_FontRequest,
+        ASLFO_Window,      (ULONG)(app->win_tools ? app->win_tools : app->win_canvas),
+        ASLFO_TitleText,   (ULONG)"Select Text Font",
+        ASLFO_InitialName, (ULONG)font_name,
+        ASLFO_InitialSize, (ULONG)(*font_size),
+        ASLFO_MinHeight,   8,
+        ASLFO_MaxHeight,   96,
+        TAG_DONE);
+    if (!req) return FALSE;
+
+    BOOL ok = AslRequest(req, NULL);
+    if (ok && req->fo_Attr.ta_Name && req->fo_Attr.ta_Name[0]) {
+        strncpy(font_name, (const char *)req->fo_Attr.ta_Name, name_sz - 1);
+        font_name[name_sz - 1] = '\0';
+        int32_t sz = (int32_t)req->fo_Attr.ta_YSize;
+        if (sz < 8) sz = 8;
+        if (sz > 96) sz = 96;
+        *font_size = sz;
+    } else {
+        ok = FALSE;
+    }
+    FreeAslRequest(req);
+    return ok;
+}
+
+BOOL amiga_menus_create(AmigaApp *app) {
+    app->menu_strip = CreateMenusA(g_new_menus, NULL);
+    if (!app->menu_strip) return FALSE;
+    if (!LayoutMenus(app->menu_strip, app->visual_info,
+                     GTMN_NewLookMenus, TRUE, TAG_DONE)) {
+        FreeMenus(app->menu_strip);
+        app->menu_strip = NULL;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+void amiga_menus_destroy(AmigaApp *app) {
+    if (app->menu_strip) {
+        amiga_menus_detach_all(app);
+        FreeMenus(app->menu_strip);
+        app->menu_strip = NULL;
+    }
+}
+
+void amiga_menus_attach_all(AmigaApp *app) {
+    if (!app->menu_strip) return;
+    if (app->win_canvas) SetMenuStrip(app->win_canvas, app->menu_strip);
+    if (app->win_tools)  SetMenuStrip(app->win_tools,  app->menu_strip);
+    if (app->win_layers) SetMenuStrip(app->win_layers, app->menu_strip);
+    if (app->win_color)  SetMenuStrip(app->win_color,  app->menu_strip);
+}
+
+void amiga_menus_detach_all(AmigaApp *app) {
+    if (app->win_canvas) ClearMenuStrip(app->win_canvas);
+    if (app->win_tools)  ClearMenuStrip(app->win_tools);
+    if (app->win_layers) ClearMenuStrip(app->win_layers);
+    if (app->win_color)  ClearMenuStrip(app->win_color);
+}
+
+static ULONG run_timed_bench_ms(const AimMathOps *ops, struct Device *TimerBase) {
+    const int32_t W = 128, H = 96;
+    AimPixel *a = (AimPixel *)calloc((size_t)W * (size_t)H, sizeof(AimPixel));
+    AimPixel *b = (AimPixel *)calloc((size_t)W * (size_t)H, sizeof(AimPixel));
+    if (!a || !b) { free(a); free(b); return 0; }
+    for (int32_t i = 0; i < W * H; i++) {
+        a[i] = aim_rgba((uint8_t)(i & 255), (uint8_t)((i * 3) & 255), (uint8_t)((i * 7) & 255), 255);
+        b[i] = aim_rgba(220, 80, 40, 180);
+    }
+
+    struct EClockVal t0, t1;
+    ULONG freq = ReadEClock(&t0);
+    ops->blend_row(a, b, NULL, W * H, AIM_BLEND_MULTIPLY, 200);
+    ops->gaussian_blur_h(b, a, W, H, 512);
+    ops->gaussian_blur_v(a, b, W, H, 512);
+    ops->distort_twirl(b, a, W, H, 90);
+    ops->resize_bicubic(a, W, H, b, W, H);
+    ReadEClock(&t1);
+
+    free(a);
+    free(b);
+    uint64_t c0 = ((uint64_t)t0.ev_hi << 32) | t0.ev_lo;
+    uint64_t c1 = ((uint64_t)t1.ev_hi << 32) | t1.ev_lo;
+    uint64_t diff = c1 >= c0 ? (c1 - c0) : 0;
+    return freq > 0 ? (ULONG)((diff * 1000ULL) / freq) : 0;
+}
+
+static void run_amiga_benchmark_dialog(AmigaApp *app) {
+    struct MsgPort *mp = CreateMsgPort();
+    struct timerequest *tr = mp ? (struct timerequest *)CreateIORequest(mp, sizeof(*tr)) : NULL;
+    if (!tr || OpenDevice((STRPTR)TIMERNAME, UNIT_ECLOCK, (struct IORequest *)tr, 0) != 0) {
+        if (tr) DeleteIORequest((struct IORequest *)tr);
+        if (mp) DeleteMsgPort(mp);
+        amiga_show_message(app, "Benchmark Error", "Could not open timer.device UNIT_ECLOCK.");
+        return;
+    }
+
+    struct Device *TimerBase = tr->tr_node.io_Device;
+    ULONG ms_int = run_timed_bench_ms(aim_math_get_int(), TimerBase);
+    ULONG ms_fpu = 0;
+    if (aim_math_has_fpu()) {
+        ms_fpu = run_timed_bench_ms(aim_math_get_fpu(), TimerBase);
+    }
+
+    CloseDevice((struct IORequest *)tr);
+    DeleteIORequest((struct IORequest *)tr);
+    DeleteMsgPort(mp);
+
+    char msg[256];
+    if (aim_math_has_fpu()) {
+        snprintf(msg, sizeof(msg),
+                 "128x96 Pipeline (Multiply + Blur + Twirl + Bicubic)\n"
+                 "Hardware: %s\n\n"
+                 "68020 Integer : %lu ms\n"
+                 "Hardware FPU  : %lu ms",
+                 aim_math_cpu_summary(),
+                 (unsigned long)ms_int, (unsigned long)ms_fpu);
+    } else {
+        snprintf(msg, sizeof(msg),
+                 "128x96 Pipeline (Multiply + Blur + Twirl + Bicubic)\n"
+                 "Hardware: %s\n\n"
+                 "68020 Integer : %lu ms\n"
+                 "Hardware FPU  : N/A (No FPU)",
+                 aim_math_cpu_summary(), (unsigned long)ms_int);
+    }
+    amiga_show_message(app, "AIM EClock Benchmark", msg);
+}
+
+void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
+    while (menu_number != MENUNULL) {
+        struct MenuItem *item = ItemAddress(app->menu_strip, menu_number);
+        if (!item) break;
+        ULONG action = (ULONG)GTMENUITEM_USERDATA(item);
+        AimDocument *doc = app->editor.doc;
+        char path[256];
+
+        switch (action) {
+        case MID_NEW_CUSTOM:
+            amiga_dialog_new_doc(app);
+            break;
+        case MID_NEW_640:
+            aim_editor_set_doc(&app->editor, aim_doc_create(640, 480, true));
+            amiga_panels_sync_layers(app);
+            amiga_canvas_sync_scrollbars(app);
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_NEW_320:
+            aim_editor_set_doc(&app->editor, aim_doc_create(320, 256, true));
+            amiga_panels_sync_layers(app);
+            amiga_canvas_sync_scrollbars(app);
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_OPEN:
+            if (amiga_asl_request_file(app, "Open Image / .AIM Project", FALSE, "", path, sizeof(path))) {
+                AimError err = AIM_OK;
+                AimDocument *loaded = aim_io_load(path, &err);
+                if (loaded) {
+                    aim_editor_set_doc(&app->editor, loaded);
+                    amiga_panels_sync_layers(app);
+                    amiga_canvas_sync_scrollbars(app);
+                    amiga_canvas_update_title(app);
+                    amiga_canvas_redraw_all(app);
+                } else {
+                    amiga_show_message(app, "Open Failed", "Could not load the selected file.");
+                }
+            }
+            break;
+        case MID_IMPORT_LAYER:
+            if (doc && amiga_asl_request_file(app, "Import Image as Layer", FALSE, "", path, sizeof(path))) {
+                if (aim_io_import_layer(doc, path) == AIM_OK) {
+                    amiga_panels_sync_layers(app);
+                    amiga_canvas_redraw_all(app);
+                } else {
+                    amiga_show_message(app, "Import Failed", "Could not import image layer.");
+                }
+            }
+            break;
+        case MID_SAVE_AIM:
+            if (doc && amiga_asl_request_file(app, "Save .AIM Layered Project", TRUE, "artwork.aim", path, sizeof(path))) {
+                if (aim_io_save(doc, path, AIM_FMT_AIM) != AIM_OK) {
+                    amiga_show_message(app, "Save Failed", "Could not write .AIM project file.");
+                } else {
+                    amiga_canvas_update_title(app);
+                }
+            }
+            break;
+        case MID_EXPORT_PNG:
+            if (doc && amiga_asl_request_file(app, "Export 32-bit PNG", TRUE, "export.png", path, sizeof(path))) {
+                if (aim_io_save(doc, path, AIM_FMT_PNG) != AIM_OK) {
+                    amiga_show_message(app, "Export Failed", "Could not write PNG file.");
+                }
+            }
+            break;
+        case MID_EXPORT_JPEG:
+            if (doc && amiga_asl_request_file(app, "Export Baseline JPEG", TRUE, "export.jpg", path, sizeof(path))) {
+                if (aim_io_save(doc, path, AIM_FMT_JPEG) != AIM_OK) {
+                    amiga_show_message(app, "Export Failed", "Could not write JPEG file.");
+                }
+            }
+            break;
+        case MID_EXPORT_TGA:
+            if (doc && amiga_asl_request_file(app, "Export 32-bit TGA", TRUE, "export.tga", path, sizeof(path))) {
+                aim_io_save(doc, path, AIM_FMT_TGA);
+            }
+            break;
+        case MID_EXPORT_BMP:
+            if (doc && amiga_asl_request_file(app, "Export 24-bit BMP", TRUE, "export.bmp", path, sizeof(path))) {
+                aim_io_save(doc, path, AIM_FMT_BMP);
+            }
+            break;
+        case MID_EXPORT_ILBM:
+            if (doc && amiga_asl_request_file(app, "Export IFF-ILBM 24-bit", TRUE, "export.iff", path, sizeof(path))) {
+                aim_io_save(doc, path, AIM_FMT_ILBM24);
+            }
+            break;
+        case MID_SAVE_PREFS:
+            amiga_save_prefs(app);
+            amiga_show_message(app, "Preferences Saved", "Window layout & swatches saved to ENVARC:AIM.prefs");
+            break;
+        case MID_ABOUT: {
+            char msg[256];
+            snprintf(msg, sizeof(msg),
+                     "AIM - Amiga Image Manipulator v%s\n"
+                     "Multi-layer 32-bit RGBA RTG Paint & Compositor\n\n"
+                     "Detected CPU: %s\n"
+                     "Active Math Engine: %s",
+                     AIM_VERSION_STR, aim_math_cpu_summary(), aim_math_get()->name);
+            amiga_show_message(app, "About AIM", msg);
+            break;
+        }
+        case MID_QUIT:
+            app->running = FALSE;
+            break;
+
+        case MID_UNDO:
+            if (doc && aim_doc_undo(doc)) {
+                amiga_panels_sync_layers(app);
+                amiga_canvas_redraw_all(app);
+            }
+            break;
+        case MID_REDO:
+            if (doc && aim_doc_redo(doc)) {
+                amiga_panels_sync_layers(app);
+                amiga_canvas_redraw_all(app);
+            }
+            break;
+        case MID_CUT:
+            if (doc && aim_clip_cut(doc, &app->editor.clipboard)) amiga_canvas_flush_dirty(app);
+            break;
+        case MID_COPY:
+            if (doc) aim_clip_copy(doc, &app->editor.clipboard);
+            break;
+        case MID_COPY_MERGED:
+            if (doc) aim_clip_copy_merged(doc, &app->editor.clipboard);
+            break;
+        case MID_PASTE:
+            if (doc && aim_clip_paste(doc, &app->editor.clipboard) >= 0) {
+                amiga_panels_sync_layers(app);
+                amiga_canvas_flush_dirty(app);
+            }
+            break;
+        case MID_SELECT_ALL:
+            if (doc) { aim_doc_sel_all(doc); amiga_canvas_redraw_all(app); }
+            break;
+        case MID_CLEAR_SEL:
+            if (doc) { aim_doc_clear_selection(doc); amiga_canvas_redraw_all(app); }
+            break;
+        case MID_INVERT_SEL:
+            if (doc) { aim_doc_sel_invert(doc); amiga_canvas_redraw_all(app); }
+            break;
+        case MID_FEATHER_SEL:
+            if (doc) { aim_doc_sel_feather(doc, 768); amiga_canvas_redraw_all(app); }
+            break;
+        case MID_FILL_FG:
+            if (doc) {
+                AimLayer *l = aim_doc_active_layer(doc);
+                AimRect r = aim_doc_effective_clip(doc);
+                if (l && !l->locked) {
+                    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Fill");
+                    aim_layer_fill_rect(l, r, app->editor.fg_color);
+                    aim_doc_undo_commit(doc);
+                    aim_doc_mark_dirty(doc, r);
+                    amiga_canvas_flush_dirty(app);
+                }
+            }
+            break;
+        case MID_CLEAR_LAYER:
+            if (doc) {
+                AimLayer *l = aim_doc_active_layer(doc);
+                AimRect r = aim_doc_effective_clip(doc);
+                if (l && !l->locked) {
+                    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Clear");
+                    aim_layer_fill_rect(l, r, aim_rgba(0, 0, 0, 0));
+                    aim_doc_undo_commit(doc);
+                    aim_doc_mark_dirty(doc, r);
+                    amiga_canvas_flush_dirty(app);
+                }
+            }
+            break;
+
+        case MID_LAYER_NEW:
+            if (doc) { aim_doc_add_layer(doc, NULL, aim_rgba(0, 0, 0, 0)); amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            break;
+        case MID_LAYER_DUP:
+            if (doc) { aim_doc_duplicate_layer(doc, doc->active_layer); amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            break;
+        case MID_LAYER_DEL:
+            if (doc && aim_doc_delete_layer(doc, doc->active_layer)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            break;
+        case MID_LAYER_UP:
+            if (doc && aim_doc_move_layer(doc, doc->active_layer, doc->active_layer + 1)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            break;
+        case MID_LAYER_DOWN:
+            if (doc && aim_doc_move_layer(doc, doc->active_layer, doc->active_layer - 1)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            break;
+        case MID_LAYER_MERGE:
+            if (doc && aim_doc_merge_down(doc, doc->active_layer)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            break;
+        case MID_LAYER_FLATTEN:
+            if (doc && aim_doc_flatten(doc)) { amiga_panels_sync_layers(app); amiga_canvas_redraw_all(app); }
+            break;
+        case MID_MASK_REVEAL:
+            if (doc && aim_doc_layer_add_mask(doc, doc->active_layer, false, 255)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            break;
+        case MID_MASK_FROM_SEL:
+            if (doc && aim_doc_layer_add_mask(doc, doc->active_layer, true, 255)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            break;
+        case MID_MASK_TOGGLE:
+            if (doc) {
+                AimLayer *l = aim_doc_active_layer(doc);
+                if (l && l->mask) {
+                    aim_doc_layer_set_mask_enabled(doc, doc->active_layer, !l->mask_enabled);
+                    amiga_panels_sync_layers(app);
+                    amiga_canvas_flush_dirty(app);
+                }
+            }
+            break;
+        case MID_MASK_EDIT:
+            if (doc) {
+                AimLayer *l = aim_doc_active_layer(doc);
+                if (l && l->mask) {
+                    aim_doc_layer_set_editing_mask(doc, doc->active_layer, !l->editing_mask);
+                    amiga_panels_sync_layers(app);
+                }
+            }
+            break;
+        case MID_MASK_INVERT:
+            if (doc && aim_doc_layer_invert_mask(doc, doc->active_layer)) amiga_canvas_flush_dirty(app);
+            break;
+        case MID_MASK_APPLY:
+            if (doc && aim_doc_layer_apply_mask(doc, doc->active_layer)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            break;
+        case MID_MASK_DELETE:
+            if (doc && aim_doc_layer_remove_mask(doc, doc->active_layer)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            break;
+
+        case MID_XFM_FLIP_H:
+            if (doc && aim_transform_flip_layer(doc, doc->active_layer, true, false)) amiga_canvas_flush_dirty(app);
+            break;
+        case MID_XFM_FLIP_V:
+            if (doc && aim_transform_flip_layer(doc, doc->active_layer, false, true)) amiga_canvas_flush_dirty(app);
+            break;
+        case MID_XFM_ROT_DLG:
+            amiga_dialog_rotate_layer(app);
+            break;
+        case MID_XFM_ROT_90_CW:
+            if (doc && aim_transform_rotate_90(doc, true)) {
+                amiga_canvas_sync_scrollbars(app);
+                amiga_canvas_update_title(app);
+                amiga_canvas_redraw_all(app);
+            }
+            break;
+        case MID_XFM_ROT_90_CCW:
+            if (doc && aim_transform_rotate_90(doc, false)) {
+                amiga_canvas_sync_scrollbars(app);
+                amiga_canvas_update_title(app);
+                amiga_canvas_redraw_all(app);
+            }
+            break;
+        case MID_XFM_ROT_180:
+            if (doc && aim_transform_rotate_180(doc)) amiga_canvas_redraw_all(app);
+            break;
+        case MID_XFM_SCALE_LAYER_DLG:
+            amiga_dialog_scale_layer(app);
+            break;
+        case MID_XFM_SCALE_LAYER_DOWN:
+            if (doc) {
+                AimLayer *l = aim_doc_active_layer(doc);
+                if (l && !l->locked) {
+                    int32_t nw = (l->width * 9 + 5) / 10;
+                    int32_t nh = (l->height * 9 + 5) / 10;
+                    if (nw < 2) nw = 2;
+                    if (nh < 2) nh = 2;
+                    if (aim_transform_scale_layer(doc, doc->active_layer, nw, nh, false)) {
+                        amiga_panels_draw_layers(app);
+                        amiga_canvas_flush_dirty(app);
+                    }
+                }
+            }
+            break;
+        case MID_XFM_SCALE_LAYER_UP:
+            if (doc) {
+                AimLayer *l = aim_doc_active_layer(doc);
+                if (l && !l->locked) {
+                    int32_t nw = (l->width * 11 + 5) / 10;
+                    int32_t nh = (l->height * 11 + 5) / 10;
+                    if (nw > 4096) nw = 4096;
+                    if (nh > 4096) nh = 4096;
+                    if (aim_transform_scale_layer(doc, doc->active_layer, nw, nh, false)) {
+                        amiga_panels_draw_layers(app);
+                        amiga_canvas_flush_dirty(app);
+                    }
+                }
+            }
+            break;
+        case MID_XFM_RESIZE_IMG_DLG:
+            amiga_dialog_resize_image(app);
+            break;
+        case MID_XFM_CANVAS_EXPAND:
+            if (doc && aim_transform_resize_canvas(doc, doc->width + 64, doc->height + 64, 0, 0)) {
+                amiga_canvas_update_title(app);
+                amiga_canvas_redraw_all(app);
+            }
+            break;
+
+        case MID_FLT_BLUR_DLG:
+            amiga_dialog_gaussian_blur(app);
+            break;
+        case MID_FLT_BC_DLG:
+            amiga_dialog_brightness_contrast(app);
+            break;
+        case MID_FLT_HSL_DLG:
+            amiga_dialog_hsl(app);
+            break;
+        case MID_FLT_LEVELS_DLG:
+            amiga_dialog_levels(app);
+            break;
+        case MID_FLT_SHARPEN:
+            amiga_dialog_sharpen(app);
+            break;
+        case MID_FLT_UNSHARP:
+            amiga_dialog_unsharp_mask(app);
+            break;
+        case MID_FLT_MOTION_BLUR:
+            amiga_dialog_motion_blur(app);
+            break;
+        case MID_FLT_RADIAL_BLUR:
+            amiga_dialog_radial_blur(app);
+            break;
+        case MID_FLT_TWIRL:
+            amiga_dialog_twirl(app);
+            break;
+        case MID_FLT_WAVE:
+            amiga_dialog_wave(app);
+            break;
+        case MID_FLT_EDGE:
+            if (doc && aim_filter_edge_detect(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            break;
+        case MID_FLT_EMBOSS:
+            if (doc && aim_filter_emboss(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            break;
+        case MID_FLT_GRAYSCALE:
+            if (doc && aim_filter_grayscale(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            break;
+        case MID_FLT_INVERT:
+            if (doc && aim_filter_invert(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            break;
+
+        case MID_ZOOM_IN:
+            aim_editor_zoom_in(&app->editor);
+            amiga_canvas_sync_scrollbars(app);
+            amiga_canvas_update_title(app);
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_ZOOM_OUT:
+            aim_editor_zoom_out(&app->editor);
+            amiga_canvas_sync_scrollbars(app);
+            amiga_canvas_update_title(app);
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_ZOOM_RESET:
+            aim_editor_zoom_reset(&app->editor);
+            amiga_canvas_sync_scrollbars(app);
+            amiga_canvas_update_title(app);
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_TOGGLE_CHECKER:
+            if (doc) {
+                doc->show_checkerboard = !doc->show_checkerboard;
+                aim_doc_mark_all_dirty(doc);
+                amiga_canvas_redraw_all(app);
+            }
+            break;
+
+        case MID_ENG_AUTO:
+            aim_math_set_mode(AIM_MATH_AUTO);
+            amiga_canvas_update_title(app);
+            break;
+        case MID_ENG_INT:
+            aim_math_set_mode(AIM_MATH_INTEGER);
+            amiga_canvas_update_title(app);
+            break;
+        case MID_ENG_FPU:
+            if (!aim_math_set_mode(AIM_MATH_FPU)) {
+                amiga_show_message(app, "No Hardware FPU",
+                                   "No 68881/68882/040/060 FPU detected.\nStaying in Integer mode.");
+            }
+            amiga_canvas_update_title(app);
+            break;
+        case MID_ENG_BENCH:
+            run_amiga_benchmark_dialog(app);
+            break;
+        case MID_ENG_INFO: {
+            char msg[256];
+            unsigned long u_comp = (unsigned long)(aim_doc_undo_memory_bytes(doc) / 1024U);
+            unsigned long u_raw  = (unsigned long)(aim_doc_undo_raw_bytes(doc) / 1024U);
+            snprintf(msg, sizeof(msg),
+                     "Hardware: %s\nFPU Available: %s\nActive Backend: %s\n"
+                     "RTG Blitter: CyberGraphX WritePixelArray\n"
+                     "Undo RAM: %lu KB (RLE from %lu KB)",
+                     aim_math_cpu_summary(),
+                     aim_math_has_fpu() ? "Yes" : "No",
+                     aim_math_get()->name,
+                     u_comp, u_raw);
+            amiga_show_message(app, "Math Engine & Memory Status", msg);
+            break;
+        }
+        default:
+            break;
+        }
+
+        menu_number = item->NextSelect;
+    }
+}

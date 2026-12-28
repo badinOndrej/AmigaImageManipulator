@@ -1,0 +1,836 @@
+/*
+ * test_core.c — Comprehensive automated test & Integer-vs-FPU parity suite
+ * covering Milestone 1 + Milestone 2 (Masks, Selections, Clipboard, Transforms,
+ * Structural Undo/Redo, and .AIM v2 I/O).
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+
+#include "aim_types.h"
+#include "aim_math.h"
+#include "aim_layer.h"
+#include "aim_document.h"
+#include "aim_tools.h"
+#include "aim_filters.h"
+#include "aim_transform.h"
+#include "aim_io.h"
+#include "aim_widgets.h"
+#include "aim_ui.h"
+
+static int g_failures = 0;
+
+#define EXPECT(cond, msg) do { \
+    if (!(cond)) { \
+        fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, msg); \
+        g_failures++; \
+    } \
+} while (0)
+
+static int abs_diff(int a, int b) {
+    return a > b ? (a - b) : (b - a);
+}
+
+static void test_blend_modes_int_vs_fpu(void) {
+    const AimMathOps *m_int = aim_math_get_int();
+    const AimMathOps *m_fpu = aim_math_get_fpu();
+
+    const int N = 64;
+    AimPixel src[64], dst_int[64], dst_fpu[64];
+    uint8_t mask[64];
+    for (int i = 0; i < N; i++) mask[i] = (uint8_t)((i * 4) & 255);
+
+    for (int mode = 0; mode < AIM_BLEND_COUNT; mode++) {
+        uint8_t opacities[3] = { 255, 160, 64 };
+        for (int oi = 0; oi < 3; oi++) {
+            for (int use_mask = 0; use_mask < 2; use_mask++) {
+                for (int i = 0; i < N; i++) {
+                    dst_int[i] = aim_rgba((uint8_t)((i * 37) & 255),
+                                          (uint8_t)((i * 73 + 19) & 255),
+                                          (uint8_t)((i * 113 + 7) & 255),
+                                          (i % 4 == 0) ? 0 : ((i % 3 == 0) ? 140 : 255));
+                    dst_fpu[i] = dst_int[i];
+                    src[i]     = aim_rgba((uint8_t)((i * 59 + 41) & 255),
+                                          (uint8_t)((i * 23 + 100) & 255),
+                                          (uint8_t)((i * 97 + 13) & 255),
+                                          (i % 5 == 0) ? 0 : ((i % 2 == 0) ? 180 : 255));
+                }
+
+                const uint8_t *mptr = use_mask ? mask : NULL;
+                m_int->blend_row(dst_int, src, mptr, N, (AimBlendMode)mode, opacities[oi]);
+                m_fpu->blend_row(dst_fpu, src, mptr, N, (AimBlendMode)mode, opacities[oi]);
+
+                int max_err = 0;
+                for (int i = 0; i < N; i++) {
+                    int er = abs_diff(dst_int[i].r, dst_fpu[i].r);
+                    int eg = abs_diff(dst_int[i].g, dst_fpu[i].g);
+                    int eb = abs_diff(dst_int[i].b, dst_fpu[i].b);
+                    int ea = abs_diff(dst_int[i].a, dst_fpu[i].a);
+                    if (er > max_err) max_err = er;
+                    if (eg > max_err) max_err = eg;
+                    if (eb > max_err) max_err = eb;
+                    if (ea > max_err) max_err = ea;
+                }
+                if (max_err > 2) {
+                    fprintf(stderr, "Blend parity error mode=%s op=%u mask=%d max_err=%d\n",
+                            aim_blend_mode_name((AimBlendMode)mode), opacities[oi], use_mask, max_err);
+                    g_failures++;
+                }
+            }
+        }
+    }
+
+    printf("  [PASS] 12 blend modes (masked & unmasked) + Int/FPU parity\n");
+}
+
+static void test_layer_masks_and_locks(void) {
+    AimDocument *doc = aim_doc_create(32, 32, true);
+    int32_t red_idx = aim_doc_add_layer(doc, "RedLayer", aim_rgba(255, 0, 0, 255));
+
+    /* Rename + Undo/Redo rename */
+    aim_doc_rename_layer(doc, red_idx, "Crimson");
+    EXPECT(strcmp(doc->layers[red_idx]->name, "Crimson") == 0, "Layer renamed");
+    EXPECT(aim_doc_undo(doc), "Undo rename");
+    EXPECT(strcmp(doc->layers[red_idx]->name, "RedLayer") == 0, "Rename undone");
+    EXPECT(aim_doc_redo(doc), "Redo rename");
+    EXPECT(strcmp(doc->layers[red_idx]->name, "Crimson") == 0, "Rename redone");
+
+    /* Add reveal-all mask, then paint black (0) on left half while editing mask */
+    EXPECT(aim_doc_layer_add_mask(doc, red_idx, false, 255), "Add layer mask");
+    aim_doc_layer_set_editing_mask(doc, red_idx, true);
+
+    AimBrush brush;
+    aim_brush_init(&brush);
+    brush.diameter = 10;
+    brush.hardness = 255;
+    aim_doc_undo_begin_region(doc, red_idx, aim_rect_make(0, 0, 32, 32), "Mask Paint");
+    aim_tool_stamp_dab(doc, &brush, 6, 16, aim_rgba(0, 0, 0, 255), false);
+    aim_doc_undo_commit(doc);
+    aim_doc_composite(doc);
+
+    /* Masked-out pixel reveals white background; unmasked pixel stays red */
+    AimPixel masked_px = aim_doc_sample_pixel(doc, 6, 16);
+    AimPixel shown_px  = aim_doc_sample_pixel(doc, 26, 16);
+    EXPECT(masked_px.r == 255 && masked_px.g == 255 && masked_px.b == 255, "Mask hid red pixel -> white bg");
+    EXPECT(shown_px.r == 255 && shown_px.g == 0 && shown_px.b == 0, "Unmasked pixel stayed red");
+
+    /* Disable mask -> red reappears everywhere */
+    aim_doc_layer_set_mask_enabled(doc, red_idx, false);
+    aim_doc_composite(doc);
+    EXPECT(aim_doc_sample_pixel(doc, 6, 16).g == 0, "Disabled mask reveals layer");
+
+    /* Invert mask + Apply mask */
+    aim_doc_layer_set_mask_enabled(doc, red_idx, true);
+    aim_doc_layer_invert_mask(doc, red_idx);
+    aim_doc_composite(doc);
+    EXPECT(aim_doc_sample_pixel(doc, 6, 16).g == 0 && aim_doc_sample_pixel(doc, 26, 16).g == 255,
+           "Inverted mask flips visibility");
+
+    EXPECT(aim_doc_layer_apply_mask(doc, red_idx), "Apply mask");
+    EXPECT(doc->layers[red_idx]->mask == NULL, "Mask removed after apply");
+    EXPECT(doc->layers[red_idx]->pixels[16 * 32 + 26].a == 0, "Applied mask baked alpha=0");
+
+    /* Alpha-Lock: painting over transparent pixel does nothing, opaque pixel recolors */
+    aim_doc_set_layer_alpha_lock(doc, red_idx, true);
+    aim_tool_stamp_dab(doc, &brush, 26, 16, aim_rgba(0, 0, 255, 255), false);
+    aim_tool_stamp_dab(doc, &brush, 6, 16, aim_rgba(0, 0, 255, 255), false);
+    EXPECT(doc->layers[red_idx]->pixels[16 * 32 + 26].a == 0, "Alpha-lock prevented painting transparent pixel");
+    EXPECT(doc->layers[red_idx]->pixels[16 * 32 + 6].b == 255 && doc->layers[red_idx]->pixels[16 * 32 + 6].a == 255,
+           "Alpha-lock recolored opaque pixel");
+
+    aim_brush_free(&brush);
+    aim_doc_destroy(doc);
+    printf("  [PASS] Layer masks, mask painting/invert/apply, rename, and alpha-lock\n");
+}
+
+static void test_non_rectangular_selections(void) {
+    AimDocument *doc = aim_doc_create(64, 64, false);
+
+    /* 1. Elliptical selection */
+    aim_doc_sel_ellipse(doc, aim_rect_make(12, 12, 40, 40));
+    EXPECT(doc->has_selection, "Ellipse selection active");
+    EXPECT(aim_doc_sel_alpha_at(doc, 32, 32) == 255, "Ellipse center selected");
+    EXPECT(aim_doc_sel_alpha_at(doc, 13, 13) == 0, "Ellipse outer corner NOT selected");
+
+    /* 2. Feather selection (compare Int vs FPU) */
+    AimDocument *d2 = aim_doc_create(64, 64, false);
+    aim_doc_sel_ellipse(d2, aim_rect_make(12, 12, 40, 40));
+
+    aim_math_set_mode(AIM_MATH_INTEGER);
+    aim_doc_sel_feather(doc, 512);
+    aim_math_set_mode(AIM_MATH_FPU);
+    aim_doc_sel_feather(d2, 512);
+
+    int max_ferr = 0;
+    for (int i = 0; i < 64 * 64; i++) {
+        int e = abs_diff(doc->sel_mask[i], d2->sel_mask[i]);
+        if (e > max_ferr) max_ferr = e;
+    }
+    EXPECT(max_ferr <= 2, "Selection feathering Int vs FPU parity");
+    EXPECT(aim_doc_sel_alpha_at(doc, 12, 32) > 0 && aim_doc_sel_alpha_at(doc, 12, 32) < 255,
+           "Feathered edge has soft partial coverage");
+    aim_doc_destroy(d2);
+
+    /* 3. Freehand Lasso polygon (triangle) */
+    AimPoint tri[3] = { {32, 8}, {56, 54}, {8, 54} };
+    aim_doc_sel_polygon(doc, tri, 3);
+    EXPECT(aim_doc_sel_alpha_at(doc, 32, 40) == 255, "Inside lasso triangle selected");
+    EXPECT(aim_doc_sel_alpha_at(doc, 10, 10) == 0, "Outside lasso triangle unselected");
+
+    /* 4. Invert selection */
+    aim_doc_sel_invert(doc);
+    EXPECT(aim_doc_sel_alpha_at(doc, 32, 40) == 0 && aim_doc_sel_alpha_at(doc, 10, 10) == 255,
+           "Invert selection flips mask");
+
+    /* 5. Magic Wand contiguous color selection */
+    aim_doc_clear_selection(doc);
+    aim_layer_fill(doc->layers[0], aim_rgba(10, 20, 30, 255));
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(20, 20, 16, 16), aim_rgba(220, 180, 40, 255));
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+    aim_doc_sel_magic_wand(doc, 25, 25, 10, true);
+    EXPECT(aim_doc_sel_alpha_at(doc, 22, 22) == 255, "Magic wand selected yellow box");
+    EXPECT(aim_doc_sel_alpha_at(doc, 5, 5) == 0, "Magic wand excluded dark background");
+
+    aim_doc_destroy(doc);
+    printf("  [PASS] Ellipse, Lasso polygon, Magic Wand, Invert, and Feathered selections\n");
+}
+
+static void test_clipboard_transforms_and_structural_undo(void) {
+    AimDocument *doc = aim_doc_create(48, 32, false);
+    aim_editor_create_demo_artwork(doc);
+    int32_t orig_layers = doc->layer_count;
+
+    /* Clipboard Copy Merged -> Paste as Layer -> Undo Paste */
+    AimClipboard clip;
+    aim_clip_init(&clip);
+    aim_doc_set_selection(doc, aim_rect_make(8, 6, 20, 16));
+    EXPECT(aim_clip_copy_merged(doc, &clip), "Copy merged");
+    EXPECT(clip.width == 20 && clip.height == 16, "Clipboard dims match selection");
+    EXPECT(aim_clip_paste(doc, &clip) >= 0, "Paste as new layer");
+    EXPECT(doc->layer_count == orig_layers + 1, "Pasted layer added");
+    EXPECT(aim_doc_undo(doc), "Structural undo reversed paste");
+    EXPECT(doc->layer_count == orig_layers, "Layer count restored after undo");
+    aim_clip_free(&clip);
+
+    /* Structural undo on Merge Down & Delete Layer */
+    EXPECT(aim_doc_merge_down(doc, doc->layer_count - 1), "Merge down");
+    EXPECT(doc->layer_count == orig_layers - 1, "Layer merged");
+    EXPECT(aim_doc_undo(doc), "Undo merge down");
+    EXPECT(doc->layer_count == orig_layers, "Merge down fully undone");
+
+    /* Rotate 90 CW -> dims swap -> Undo restores dims */
+    EXPECT(aim_transform_rotate_90(doc, true), "Rotate 90 CW");
+    EXPECT(doc->width == 32 && doc->height == 48, "Dimensions swapped on 90 CW rotate");
+    EXPECT(aim_doc_undo(doc), "Undo rotate 90");
+    EXPECT(doc->width == 48 && doc->height == 32, "Dimensions restored on undo");
+
+    /* Bilinear Free Rotate + Bilinear Image Resize: Int vs FPU parity */
+    AimDocument *d_int = aim_doc_create(48, 32, false);
+    AimDocument *d_fpu = aim_doc_create(48, 32, false);
+    aim_editor_create_demo_artwork(d_int);
+    aim_editor_create_demo_artwork(d_fpu);
+    aim_doc_flatten(d_int);
+    aim_doc_flatten(d_fpu);
+
+    aim_math_set_mode(AIM_MATH_INTEGER);
+    aim_transform_rotate_layer_free(d_int, 0, 225); /* 22.5 deg */
+    aim_transform_resize_image(d_int, 36, 24);
+    aim_doc_composite(d_int);
+
+    aim_math_set_mode(AIM_MATH_FPU);
+    aim_transform_rotate_layer_free(d_fpu, 0, 225);
+    aim_transform_resize_image(d_fpu, 36, 24);
+    aim_doc_composite(d_fpu);
+
+    int max_terr = 0;
+    for (int i = 0; i < 36 * 24; i++) {
+        int er = abs_diff(d_int->composite[i].r, d_fpu->composite[i].r);
+        int eg = abs_diff(d_int->composite[i].g, d_fpu->composite[i].g);
+        int eb = abs_diff(d_int->composite[i].b, d_fpu->composite[i].b);
+        if (er > max_terr) max_terr = er;
+        if (eg > max_terr) max_terr = eg;
+        if (eb > max_terr) max_terr = eb;
+    }
+    EXPECT(max_terr <= 4, "Bilinear rotate + resize Int vs FPU parity");
+
+    /* Canvas resize */
+    EXPECT(aim_transform_resize_canvas(doc, 64, 48, 0, 0), "Canvas expand");
+    EXPECT(doc->width == 64 && doc->height == 48, "Canvas expanded to 64x48");
+    EXPECT(aim_doc_undo(doc), "Undo canvas expand");
+    EXPECT(doc->width == 48 && doc->height == 32, "Canvas restored");
+
+    aim_doc_destroy(d_int);
+    aim_doc_destroy(d_fpu);
+    aim_doc_destroy(doc);
+    printf("  [PASS] Clipboard, Flip/Rotate/Resize (Int vs FPU), and Structural Undo/Redo\n");
+}
+
+static void test_file_io_v2_roundtrips(void) {
+    AimDocument *doc = aim_doc_create(40, 30, false);
+    aim_editor_create_demo_artwork(doc);
+
+    /* Attach a non-trivial layer mask + alpha-lock on layer 2 to test .AIM v2 */
+    aim_doc_sel_ellipse(doc, aim_rect_make(6, 4, 28, 22));
+    aim_doc_layer_add_mask(doc, 2, true, 255);
+    aim_doc_set_layer_alpha_lock(doc, 2, true);
+    aim_doc_composite(doc);
+
+    EXPECT(aim_io_save(doc, "/tmp/aim_test_v2.aim", AIM_FMT_AIM) == AIM_OK, "Save .aim v2");
+    AimDocument *reloaded = aim_io_load("/tmp/aim_test_v2.aim", NULL);
+    EXPECT(reloaded != NULL, "Load .aim v2");
+    if (reloaded) {
+        EXPECT(reloaded->layer_count == doc->layer_count, ".aim v2 layer count");
+        EXPECT(reloaded->layers[2]->mask != NULL && reloaded->layers[2]->mask_enabled, ".aim v2 preserved layer mask");
+        EXPECT(reloaded->layers[2]->alpha_locked, ".aim v2 preserved alpha_locked");
+        EXPECT(memcmp(reloaded->layers[2]->mask, doc->layers[2]->mask, 40 * 30) == 0, ".aim v2 exact mask bytes");
+        EXPECT(memcmp(reloaded->composite, doc->composite, 40 * 30 * sizeof(AimPixel)) == 0,
+               ".aim v2 pixel-identical composite");
+        aim_doc_destroy(reloaded);
+    }
+
+    const char *files[4] = {
+        "/tmp/aim_test.tga", "/tmp/aim_test.bmp",
+        "/tmp/aim_test.ppm", "/tmp/aim_test.iff"
+    };
+    AimFileFormat fmts[4] = {
+        AIM_FMT_TGA, AIM_FMT_BMP, AIM_FMT_PPM, AIM_FMT_ILBM24
+    };
+    for (int f = 0; f < 4; f++) {
+        EXPECT(aim_io_save(doc, files[f], fmts[f]) == AIM_OK, "Save flat format");
+        AimDocument *img = aim_io_load(files[f], NULL);
+        EXPECT(img != NULL, "Load flat format");
+        if (img) {
+            EXPECT(img->width == 40 && img->height == 30, "Dimensions preserved");
+            AimPixel a = doc->display[15 * 40 + 20];
+            AimPixel b = img->display[15 * 40 + 20];
+            EXPECT(a.r == b.r && a.g == b.g && a.b == b.b, "Center pixel lossless");
+            aim_doc_destroy(img);
+        }
+    }
+
+    aim_doc_destroy(doc);
+    printf("  [PASS] File I/O roundtrips (.AIM v2 with masks, TGA, BMP, PPM, IFF-ILBM24)\n");
+}
+
+static void test_milestone3_tools(void) {
+    /* 1. Linear & Radial Gradients: Integer vs FPU parity */
+    AimPixel g_int[48 * 32], g_fpu[48 * 32];
+    const AimMathOps *mi = aim_math_get_int();
+    const AimMathOps *mf = aim_math_get_fpu();
+
+    for (int t = 0; t < AIM_GRAD_TYPE_COUNT; t++) {
+        for (int dith = 0; dith < 2; dith++) {
+            mi->render_gradient(g_int, 48, 32, 4, 4, 44, 28,
+                                aim_rgba(240, 40, 20, 255), aim_rgba(20, 120, 250, 255),
+                                (AimGradientType)t, dith != 0);
+            mf->render_gradient(g_fpu, 48, 32, 4, 4, 44, 28,
+                                aim_rgba(240, 40, 20, 255), aim_rgba(20, 120, 250, 255),
+                                (AimGradientType)t, dith != 0);
+            int max_gerr = 0;
+            for (int i = 0; i < 48 * 32; i++) {
+                int er = abs_diff(g_int[i].r, g_fpu[i].r);
+                int eg = abs_diff(g_int[i].g, g_fpu[i].g);
+                int eb = abs_diff(g_int[i].b, g_fpu[i].b);
+                if (er > max_gerr) max_gerr = er;
+                if (eg > max_gerr) max_gerr = eg;
+                if (eb > max_gerr) max_gerr = eb;
+            }
+            EXPECT(max_gerr <= 3, "Gradient Int vs FPU parity");
+        }
+    }
+
+    /* 2. Gradient on layer & Clone Stamp */
+    AimDocument *doc = aim_doc_create(64, 48, true);
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(8, 8, 16, 16), aim_rgba(20, 220, 60, 255));
+    AimBrush brush;
+    aim_brush_init(&brush);
+    brush.diameter = 12;
+    brush.hardness = 255;
+    aim_tool_clone_dab(doc, &brush, 44, 16, 16, 16);
+    aim_doc_composite(doc);
+    AimPixel cloned = aim_doc_sample_pixel(doc, 44, 16);
+    EXPECT(cloned.r == 20 && cloned.g == 220 && cloned.b == 60, "Clone stamp copied green square");
+
+    /* 3. Smudge tool drags red into white */
+    aim_layer_fill(doc->layers[0], aim_rgba(255, 255, 255, 255));
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(0, 0, 24, 48), aim_rgba(255, 0, 0, 255));
+    AimSmudgeState sm;
+    aim_smudge_init(&sm);
+    aim_tool_smudge_begin(doc, &brush, &sm, 16, 24);
+    aim_tool_smudge_stroke(doc, &brush, &sm, 16, 24, 34, 24, 200);
+    aim_smudge_free(&sm);
+    aim_doc_composite(doc);
+    AimPixel smudged = aim_doc_sample_pixel(doc, 28, 24);
+    EXPECT(smudged.r == 255 && smudged.g < 220 && smudged.b < 220, "Smudge pulled red pigment into white");
+
+    /* 4. Gradient directly onto a Layer Mask */
+    int32_t g_idx = aim_doc_add_layer(doc, "GradLayer", aim_rgba(0, 0, 255, 255));
+    aim_doc_layer_add_mask(doc, g_idx, false, 255);
+    aim_doc_layer_set_editing_mask(doc, g_idx, true);
+    aim_tool_gradient(doc, 0, 0, 63, 0, aim_rgba(255, 255, 255, 255), aim_rgba(0, 0, 0, 255),
+                      AIM_GRAD_LINEAR, AIM_GRAD_FG_BG, false);
+    EXPECT(doc->layers[g_idx]->mask[0] > 240 && doc->layers[g_idx]->mask[63] < 15,
+           "Gradient painted smooth alpha fade onto layer mask");
+
+    /* 5. Anti-aliased Text tool creates new layer + structural undo */
+    int32_t before_cnt = doc->layer_count;
+    int32_t t_idx = aim_text_render_layer(doc, "AIM", "topaz.font", 20, 4, 8, aim_rgba(255, 220, 40, 255));
+    EXPECT(t_idx >= 0 && doc->layer_count == before_cnt + 1, "Text tool created new raster layer");
+    int lit = 0, aa = 0;
+    for (int i = 0; i < 64 * 48; i++) {
+        uint8_t a = doc->layers[t_idx]->pixels[i].a;
+        if (a > 0) lit++;
+        if (a > 0 && a < 255) aa++;
+    }
+    EXPECT(lit > 40 && aa > 5, "Text layer rendered anti-aliased glyph pixels");
+    EXPECT(aim_doc_undo(doc) && doc->layer_count == before_cnt, "Undo removed text layer");
+
+    /* 6. Ellipse shape tool */
+    aim_doc_set_layer_visible(doc, g_idx, false);
+    doc->active_layer = 0;
+    aim_tool_draw_ellipse_shape(doc, aim_rect_make(10, 10, 30, 24), aim_rgba(80, 20, 200, 255), true, 2);
+    aim_doc_composite(doc);
+    EXPECT(aim_doc_sample_pixel(doc, 25, 22).b == 200, "Filled ellipse drawn");
+
+    aim_brush_free(&brush);
+    aim_doc_destroy(doc);
+    printf("  [PASS] Gradients (Int/FPU), Clone Stamp, Smudge, Ellipse, and Anti-Aliased Text\n");
+}
+
+static void test_milestone4_widgets_and_prefs(void) {
+    /* 1. HSV <-> RGB & Color Wheel pick/render */
+    AimPixel orig = aim_rgba(235, 64, 52, 255);
+    int32_t h = 0; uint8_t s = 0, v = 0;
+    aim_rgb_to_hsv(orig, &h, &s, &v);
+    AimPixel back = aim_hsv_to_rgb(h, s, v);
+    EXPECT(abs_diff(orig.r, back.r) <= 3 && abs_diff(orig.g, back.g) <= 3 && abs_diff(orig.b, back.b) <= 3,
+           "RGB <-> HSV roundtrip");
+
+    AimPixel wheel[64 * 64];
+    aim_widget_render_color_wheel(wheel, 64, 255, aim_rgba(40, 40, 40, 255));
+    /* Center of wheel should be pure white (sat=0, val=255) */
+    AimPixel center = wheel[32 * 64 + 32];
+    EXPECT(center.r > 240 && center.g > 240 && center.b > 240, "Color wheel center is white");
+
+    int32_t ph = 0; uint8_t ps = 0; AimPixel picked;
+    EXPECT(aim_widget_color_wheel_pick(61, 32, 64, 255, &ph, &ps, &picked), "Wheel pick right edge");
+    EXPECT(picked.r > 240 && picked.g < 40 && picked.b < 40, "Wheel +X rim picks pure red");
+
+    /* 2. All 16 RTG tool icons render with visible contrast */
+    AimPixel icon[28 * 28];
+    for (int t = 0; t < AIM_TOOL_COUNT; t++) {
+        aim_widget_render_tool_icon((AimToolType)t, icon, 28, t == 0, t == 1);
+        EXPECT(icon[14 * 28 + 14].a == 255, "Tool icon opaque");
+    }
+
+    /* 3. Layer thumbnail & 256-bin histogram */
+    AimDocument *doc = aim_doc_create(32, 32, false);
+    aim_layer_fill(doc->layers[0], aim_rgba(200, 100, 50, 255));
+    AimPixel thumb[28 * 20];
+    aim_widget_render_layer_thumb(doc->layers[0], thumb, 28, 20);
+    EXPECT(thumb[10 * 28 + 14].r == 200 && thumb[10 * 28 + 14].g == 100, "Layer thumbnail matches layer");
+
+    uint32_t hist[256];
+    aim_widget_compute_histogram(doc, hist);
+    uint32_t total = 0;
+    for (int i = 0; i < 256; i++) total += hist[i];
+    EXPECT(total == 32 * 32, "Histogram accounts for every opaque pixel");
+    aim_doc_destroy(doc);
+
+    /* 4. Preferences save/load roundtrip */
+    AimPrefs p1, p2;
+    aim_prefs_defaults(&p1);
+    p1.win_canvas = (AimWindowGeom){ 220, 40, 600, 440 };
+    p1.math_mode = AIM_MATH_INTEGER;
+    p1.swatches[3] = aim_rgba(12, 34, 56, 255);
+    EXPECT(aim_prefs_save(&p1, "/tmp/aim_test.prefs"), "Save prefs");
+    EXPECT(aim_prefs_load(&p2, "/tmp/aim_test.prefs"), "Load prefs");
+    EXPECT(p2.win_canvas.x == 220 && p2.win_canvas.w == 600 && p2.math_mode == AIM_MATH_INTEGER &&
+           p2.swatches[3].r == 12 && p2.swatches[3].g == 34 && p2.swatches[3].b == 56,
+           "Prefs roundtrip exact match");
+
+    printf("  [PASS] HSV Color Wheel, 16 RTG Tool Icons, Layer Thumbnails, Histogram, and Prefs\n");
+}
+
+static void test_milestone5_perf_filters_and_rle_undo(void) {
+    const AimMathOps *mi = aim_math_get_int();
+    const AimMathOps *mf = aim_math_get_fpu();
+
+    /* 1. 68k fast-path unmasked Normal (op=255), Multiply, Screen & checker parity */
+    AimPixel dst_i[64], dst_f[64], src[64];
+    for (int i = 0; i < 64; i++) {
+        uint8_t sa = (i == 0) ? 0 : (i == 1) ? 255 : (uint8_t)((i * 37) & 255);
+        dst_i[i] = dst_f[i] = aim_rgba((uint8_t)(i * 3), (uint8_t)(255 - i * 2), (uint8_t)(i * 4), 255);
+        src[i]   = aim_rgba((uint8_t)(240 - i * 3), (uint8_t)(i * 4), (uint8_t)(60 + i * 2), sa);
+    }
+    AimBlendMode fast_modes[3] = { AIM_BLEND_NORMAL, AIM_BLEND_MULTIPLY, AIM_BLEND_SCREEN };
+    uint8_t fast_ops[3] = { 255, 200, 180 };
+    for (int m = 0; m < 3; m++) {
+        AimPixel bi[64], bf[64];
+        memcpy(bi, dst_i, sizeof(bi));
+        memcpy(bf, dst_f, sizeof(bf));
+        mi->blend_row(bi, src, NULL, 64, fast_modes[m], fast_ops[m]);
+        mf->blend_row(bf, src, NULL, 64, fast_modes[m], fast_ops[m]);
+        int max_d = 0;
+        for (int i = 0; i < 64; i++) {
+            int d = abs_diff(bi[i].r, bf[i].r);
+            if (abs_diff(bi[i].g, bf[i].g) > d) d = abs_diff(bi[i].g, bf[i].g);
+            if (abs_diff(bi[i].b, bf[i].b) > d) d = abs_diff(bi[i].b, bf[i].b);
+            if (abs_diff(bi[i].a, bf[i].a) > d) d = abs_diff(bi[i].a, bf[i].a);
+            if (d > max_d) max_d = d;
+        }
+        EXPECT(max_d <= 2, "68k fast-path blend matches FPU");
+    }
+
+    AimPixel chk_i[64], chk_f[64];
+    mi->composite_checker_row(chk_i, src, 64, 0, 5);
+    mf->composite_checker_row(chk_f, src, 64, 0, 5);
+    for (int i = 0; i < 64; i++) {
+        EXPECT(abs_diff(chk_i[i].r, chk_f[i].r) <= 2 &&
+               abs_diff(chk_i[i].g, chk_f[i].g) <= 2 &&
+               abs_diff(chk_i[i].b, chk_f[i].b) <= 2, "Checker composite fast-path parity");
+    }
+
+    /* 2. Catmull-Rom Bicubic Resampling INT vs FPU parity */
+    const int32_t SW = 32, SH = 24, DW = 48, DH = 36;
+    AimPixel *pat = (AimPixel *)calloc((size_t)SW * (size_t)SH, sizeof(AimPixel));
+    AimPixel *out_i = (AimPixel *)calloc((size_t)DW * (size_t)DH, sizeof(AimPixel));
+    AimPixel *out_f = (AimPixel *)calloc((size_t)DW * (size_t)DH, sizeof(AimPixel));
+    for (int y = 0; y < SH; y++) {
+        for (int x = 0; x < SW; x++) {
+            pat[y * SW + x] = aim_rgba((uint8_t)(x * 8), (uint8_t)(y * 10),
+                                       (uint8_t)(((x + y) & 1) ? 220 : 40), 255);
+        }
+    }
+    mi->resize_bicubic(out_i, DW, DH, pat, SW, SH);
+    mf->resize_bicubic(out_f, DW, DH, pat, SW, SH);
+    int bicubic_err = 0;
+    for (int i = 0; i < DW * DH; i++) {
+        int d = abs_diff(out_i[i].r, out_f[i].r);
+        if (abs_diff(out_i[i].g, out_f[i].g) > d) d = abs_diff(out_i[i].g, out_f[i].g);
+        if (abs_diff(out_i[i].b, out_f[i].b) > d) d = abs_diff(out_i[i].b, out_f[i].b);
+        if (d > bicubic_err) bicubic_err = d;
+    }
+    EXPECT(bicubic_err <= 3, "Catmull-Rom bicubic INT vs FPU parity");
+
+    /* 3. Advanced filters INT vs FPU parity: Unsharp, Motion Blur, Radial Spin/Zoom, Twirl, Wave */
+    AimDocument *di = aim_doc_create(48, 36, false);
+    AimDocument *df = aim_doc_create(48, 36, false);
+    aim_editor_create_demo_artwork(di); aim_doc_flatten(di);
+    aim_editor_create_demo_artwork(df); aim_doc_flatten(df);
+
+    AimPixel *orig_snap = (AimPixel *)malloc((size_t)(48 * 36) * sizeof(AimPixel));
+    memcpy(orig_snap, di->layers[0]->pixels, (size_t)(48 * 36) * sizeof(AimPixel));
+
+    for (int step = 0; step < 6; step++) {
+        aim_math_set_mode(AIM_MATH_INTEGER);
+        bool oki = false, okf = false;
+        if (step == 0) oki = aim_filter_unsharp_mask(di, 384, 140, 4);
+        if (step == 1) oki = aim_filter_motion_blur(di, 9, 30);
+        if (step == 2) oki = aim_filter_radial_blur(di, 25, false);
+        if (step == 3) oki = aim_filter_radial_blur(di, 25, true);
+        if (step == 4) oki = aim_filter_twirl(di, 90);
+        if (step == 5) oki = aim_filter_wave(di, 6, 28);
+
+        aim_math_set_mode(AIM_MATH_FPU);
+        if (step == 0) okf = aim_filter_unsharp_mask(df, 384, 140, 4);
+        if (step == 1) okf = aim_filter_motion_blur(df, 9, 30);
+        if (step == 2) okf = aim_filter_radial_blur(df, 25, false);
+        if (step == 3) okf = aim_filter_radial_blur(df, 25, true);
+        if (step == 4) okf = aim_filter_twirl(df, 90);
+        if (step == 5) okf = aim_filter_wave(df, 6, 28);
+
+        EXPECT(oki && okf, "Advanced filter succeeded");
+        int max_d = 0;
+        for (int i = 0; i < 48 * 36; i++) {
+            AimPixel pi = di->layers[0]->pixels[i];
+            AimPixel pf = df->layers[0]->pixels[i];
+            int d = abs_diff(pi.r, pf.r);
+            if (abs_diff(pi.g, pf.g) > d) d = abs_diff(pi.g, pf.g);
+            if (abs_diff(pi.b, pf.b) > d) d = abs_diff(pi.b, pf.b);
+            if (d > max_d) max_d = d;
+        }
+        EXPECT(max_d <= 8, "Advanced filter INT vs FPU parity");
+        /* Undo back to baseline before next filter */
+        EXPECT(aim_doc_undo(di) && aim_doc_undo(df), "Undo advanced filter");
+        EXPECT(memcmp(di->layers[0]->pixels, orig_snap, (size_t)(48 * 36) * sizeof(AimPixel)) == 0,
+               "RLE Undo restored filter pixels bit-for-bit");
+    }
+
+    /* 4. RLE Compressed Undo memory savings & lossless structural undo/redo */
+    AimDocument *du = aim_doc_create(256, 192, true);
+    AimPixel *base_px = (AimPixel *)malloc((size_t)(256 * 192) * sizeof(AimPixel));
+    memcpy(base_px, du->layers[0]->pixels, (size_t)(256 * 192) * sizeof(AimPixel));
+
+    /* Record 2 region undos + 2 structural undos (add layer, bicubic resize) */
+    AimRect r1 = aim_rect_make(0, 0, 256, 192);
+    aim_doc_undo_begin_region(du, 0, r1, "Paint1");
+    aim_layer_fill_rect(du->layers[0], aim_rect_make(20, 20, 120, 80), aim_rgba(30, 120, 220, 255));
+    aim_doc_undo_commit(du);
+
+    aim_doc_add_layer(du, "Overlay", aim_rgba(0, 0, 0, 0));
+    aim_doc_undo_begin_region(du, 1, r1, "Paint2");
+    aim_layer_fill_rect(du->layers[1], aim_rect_make(60, 40, 100, 90), aim_rgba(240, 60, 40, 200));
+    aim_doc_undo_commit(du);
+
+    EXPECT(aim_transform_resize_image_bicubic(du, 192, 144), "Bicubic resize doc");
+    size_t comp_bytes = aim_doc_undo_memory_bytes(du);
+    size_t raw_bytes  = aim_doc_undo_raw_bytes(du);
+    EXPECT(comp_bytes > 0 && raw_bytes > 0 && comp_bytes * 4 < raw_bytes,
+           "RLE Undo achieves >75% Fast RAM compression");
+
+    /* Undo all the way back to initial 256x192 white canvas */
+    EXPECT(aim_doc_undo(du) && du->width == 256 && du->height == 192, "Undo bicubic resize");
+    EXPECT(aim_doc_undo(du), "Undo Paint2");
+    EXPECT(aim_doc_undo(du) && du->layer_count == 1, "Undo add layer");
+    EXPECT(aim_doc_undo(du), "Undo Paint1");
+    EXPECT(memcmp(du->layers[0]->pixels, base_px, (size_t)(256 * 192) * sizeof(AimPixel)) == 0,
+           "Full RLE Undo chain lossless bit-for-bit");
+
+    /* Redo forward back to 192x144 */
+    EXPECT(aim_doc_redo(du) && aim_doc_redo(du) && aim_doc_redo(du) && aim_doc_redo(du),
+           "Full RLE Redo chain succeeds");
+    EXPECT(du->width == 192 && du->height == 144 && du->layer_count == 2,
+           "Redo restored bicubic dimensions and layer count");
+
+    /* 5. Native integer Baseline JPEG decode & Import Layer */
+    static const uint8_t mini16_jpg[] = {
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
+        0x00, 0x01, 0x00, 0x00, 0xFF, 0xDB, 0x00, 0x43, 0x00, 0x03, 0x02, 0x02, 0x03, 0x02, 0x02, 0x03,
+        0x03, 0x03, 0x03, 0x04, 0x03, 0x03, 0x04, 0x05, 0x08, 0x05, 0x05, 0x04, 0x04, 0x05, 0x0A, 0x07,
+        0x07, 0x06, 0x08, 0x0C, 0x0A, 0x0C, 0x0C, 0x0B, 0x0A, 0x0B, 0x0B, 0x0D, 0x0E, 0x12, 0x10, 0x0D,
+        0x0E, 0x11, 0x0E, 0x0B, 0x0B, 0x10, 0x16, 0x10, 0x11, 0x13, 0x14, 0x15, 0x15, 0x15, 0x0C, 0x0F,
+        0x17, 0x18, 0x16, 0x14, 0x18, 0x12, 0x14, 0x15, 0x14, 0xFF, 0xDB, 0x00, 0x43, 0x01, 0x03, 0x04,
+        0x04, 0x05, 0x04, 0x05, 0x09, 0x05, 0x05, 0x09, 0x14, 0x0D, 0x0B, 0x0D, 0x14, 0x14, 0x14, 0x14,
+        0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14,
+        0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14,
+        0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0xFF, 0xC0,
+        0x00, 0x11, 0x08, 0x00, 0x10, 0x00, 0x10, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11,
+        0x01, 0xFF, 0xC4, 0x00, 0x1F, 0x00, 0x00, 0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09,
+        0x0A, 0x0B, 0xFF, 0xC4, 0x00, 0xB5, 0x10, 0x00, 0x02, 0x01, 0x03, 0x03, 0x02, 0x04, 0x03, 0x05,
+        0x05, 0x04, 0x04, 0x00, 0x00, 0x01, 0x7D, 0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21,
+        0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xA1, 0x08, 0x23,
+        0x42, 0xB1, 0xC1, 0x15, 0x52, 0xD1, 0xF0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0A, 0x16, 0x17,
+        0x18, 0x19, 0x1A, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A,
+        0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A,
+        0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A,
+        0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99,
+        0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7,
+        0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5,
+        0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF1,
+        0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA, 0xFF, 0xC4, 0x00, 0x1F, 0x01, 0x00, 0x03,
+        0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0xFF, 0xC4, 0x00, 0xB5, 0x11, 0x00,
+        0x02, 0x01, 0x02, 0x04, 0x04, 0x03, 0x04, 0x07, 0x05, 0x04, 0x04, 0x00, 0x01, 0x02, 0x77, 0x00,
+        0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71, 0x13,
+        0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xA1, 0xB1, 0xC1, 0x09, 0x23, 0x33, 0x52, 0xF0, 0x15,
+        0x62, 0x72, 0xD1, 0x0A, 0x16, 0x24, 0x34, 0xE1, 0x25, 0xF1, 0x17, 0x18, 0x19, 0x1A, 0x26, 0x27,
+        0x28, 0x29, 0x2A, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49,
+        0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69,
+        0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
+        0x89, 0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6,
+        0xA7, 0xA8, 0xA9, 0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4,
+        0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE2,
+        0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9,
+        0xFA, 0xFF, 0xDA, 0x00, 0x0C, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3F, 0x00, 0xC2,
+        0xAF, 0x9B, 0xEB, 0xF5, 0xAA, 0xBE, 0x6F, 0xAE, 0xDC, 0x93, 0x8A, 0xBF, 0x89, 0xFB, 0x8E, 0xDF,
+        0x6B, 0xD7, 0xFB, 0xA4, 0x78, 0xA5, 0xC6, 0xBF, 0xEE, 0x5F, 0xEC, 0xFF, 0x00, 0xF3, 0xF3, 0xED,
+        0x7F, 0x83, 0xFB, 0xA7, 0xFF, 0xD9
+    };
+    FILE *jfp = fopen("/tmp/aim_test_mini16.jpg", "wb");
+    EXPECT(jfp != NULL, "Write test JPEG");
+    if (jfp) { fwrite(mini16_jpg, 1, sizeof(mini16_jpg), jfp); fclose(jfp); }
+    EXPECT(aim_io_import_layer(du, "/tmp/aim_test_mini16.jpg") == AIM_OK, "Import baseline JPEG as layer");
+    AimLayer *jl = aim_doc_active_layer(du);
+    EXPECT(jl && jl->width == 16 && jl->height == 16, "Imported JPEG layer is 16x16");
+    if (jl && jl->width == 16 && jl->height == 16) {
+        AimPixel tl = jl->pixels[2 * 16 + 2];   /* expected ~(220, 60, 140) */
+        AimPixel br = jl->pixels[12 * 16 + 12]; /* expected ~(40, 200, 140) */
+        EXPECT(tl.r > 190 && tl.g < 90 && br.r < 70 && br.g > 170, "Imported JPEG colors accurate");
+    }
+
+    /* 6. Native RGBA PNG decode & Import Layer (bit-for-bit alpha preserved) */
+    static const uint8_t mini4_png[] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x08, 0x06, 0x00, 0x00, 0x00, 0xA9, 0xF1, 0x9E,
+        0x7E, 0x00, 0x00, 0x00, 0x2C, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xFC, 0x60, 0x54, 0xF1,
+        0x9F, 0x81, 0x81, 0x21, 0x55, 0x8F, 0x81, 0x61, 0x36, 0x03, 0x03, 0x43, 0x2A, 0x13, 0x03, 0x03,
+        0x43, 0x2A, 0x03, 0x94, 0xC3, 0xC0, 0xC0, 0x30, 0x9B, 0x85, 0x61, 0x01, 0x82, 0x83, 0x55, 0x05,
+        0x00, 0xA7, 0x6D, 0x0A, 0xD6, 0xB7, 0x80, 0x70, 0xC8, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+        0x44, 0xAE, 0x42, 0x60, 0x82
+    };
+    FILE *pfp = fopen("/tmp/aim_test_mini4.png", "wb");
+    EXPECT(pfp != NULL, "Write test PNG");
+    if (pfp) { fwrite(mini4_png, 1, sizeof(mini4_png), pfp); fclose(pfp); }
+    EXPECT(aim_io_import_layer(du, "/tmp/aim_test_mini4.png") == AIM_OK, "Import RGBA PNG as layer");
+    AimLayer *pl = aim_doc_active_layer(du);
+    EXPECT(pl && pl->width == 4 && pl->height == 4, "Imported PNG layer is 4x4");
+    if (pl && pl->width == 4 && pl->height == 4) {
+        AimPixel p00 = pl->pixels[0];
+        AimPixel p10 = pl->pixels[1];
+        AimPixel p33 = pl->pixels[3 * 4 + 3];
+        EXPECT(p00.r == 240 && p00.g == 50 && p00.b == 120 && p00.a == 255, "PNG pixel (0,0) exact RGBA");
+        EXPECT(p10.r == 240 && p10.g == 50 && p10.b == 120 && p10.a == 100, "PNG pixel (1,0) exact alpha");
+        EXPECT(p33.r == 30 && p33.g == 210 && p33.b == 120 && p33.a == 255, "PNG pixel (3,3) exact RGBA");
+    }
+
+    /* 7. Editor initializes with a clean single-layer white canvas (no demo artwork) */
+    AimEditorState ed;
+    aim_editor_init(&ed, 64, 48);
+    EXPECT(ed.doc && ed.doc->layer_count == 1 && ed.doc->layers[0]->pixels[0].r == 255,
+           "Clean blank canvas on startup");
+    aim_editor_shutdown(&ed);
+
+    free(base_px);
+    free(orig_snap);
+    free(pat);
+    free(out_i);
+    free(out_f);
+    aim_doc_destroy(di);
+    aim_doc_destroy(df);
+    aim_doc_destroy(du);
+    printf("  [PASS] Milestone 5: 68k Fast Loops, Bicubic, Advanced Filters, and RLE Undo (%.1fx ratio)\n",
+           comp_bytes > 0 ? (double)raw_bytes / (double)comp_bytes : 1.0);
+}
+
+static void test_milestone6_formats_and_compat(void) {
+    /* 1. Load real user artwork img/aimLogo.aim (v2), save as compressed .AIM v3, verify lossless & compact */
+    AimError err = AIM_OK;
+    AimDocument *logo = aim_io_load("img/aimLogo.aim", &err);
+    EXPECT(logo != NULL && err == AIM_OK, "Loaded user img/aimLogo.aim (v2)");
+    if (logo) {
+        EXPECT(aim_io_save(logo, "/tmp/aim_test_logo_v3.aim", AIM_FMT_AIM) == AIM_OK, "Save compressed .AIM v3");
+        FILE *f2 = fopen("img/aimLogo.aim", "rb");
+        FILE *f3 = fopen("/tmp/aim_test_logo_v3.aim", "rb");
+        long sz2 = 0, sz3 = 0;
+        if (f2) { fseek(f2, 0, SEEK_END); sz2 = ftell(f2); fclose(f2); }
+        if (f3) { fseek(f3, 0, SEEK_END); sz3 = ftell(f3); fclose(f3); }
+        EXPECT(sz3 > 0 && sz3 * 2 < sz2, ".AIM v3 RLE shrinks aimLogo.aim by >50%");
+
+        AimDocument *logo_re = aim_io_load("/tmp/aim_test_logo_v3.aim", &err);
+        EXPECT(logo_re != NULL && logo_re->width == logo->width && logo_re->height == logo->height &&
+               logo_re->layer_count == logo->layer_count, "Reloaded .AIM v3 structure matches");
+        if (logo_re) {
+            for (int32_t i = 0; i < logo->layer_count; i++) {
+                size_t nb = (size_t)logo->layers[i]->width * (size_t)logo->layers[i]->height * sizeof(AimPixel);
+                EXPECT(memcmp(logo->layers[i]->pixels, logo_re->layers[i]->pixels, nb) == 0,
+                       ".AIM v3 layer pixels lossless bit-for-bit");
+            }
+            aim_doc_destroy(logo_re);
+        }
+
+        /* 2. Export 32-bit RGBA PNG and verify bit-for-bit reload */
+        EXPECT(aim_io_save(logo, "/tmp/aim_test_logo.png", AIM_FMT_PNG) == AIM_OK, "Export 32-bit PNG");
+        int32_t pw = 0, ph = 0;
+        AimPixel *png_px = aim_load_png_pixels("/tmp/aim_test_logo.png", &pw, &ph);
+        EXPECT(png_px != NULL && pw == logo->width && ph == logo->height, "Reload exported PNG");
+        if (png_px) {
+            size_t nb = (size_t)pw * (size_t)ph * sizeof(AimPixel);
+            EXPECT(memcmp(png_px, logo->composite, nb) == 0, "Exported PNG matches composite bit-for-bit");
+            free(png_px);
+        }
+
+        /* 3. Export Baseline JPEG and verify reload */
+        EXPECT(aim_io_save(logo, "/tmp/aim_test_logo.jpg", AIM_FMT_JPEG) == AIM_OK, "Export Baseline JPEG");
+        int32_t jw = 0, jh = 0;
+        AimPixel *jpg_px = aim_load_jpeg_pixels("/tmp/aim_test_logo.jpg", &jw, &jh);
+        EXPECT(jpg_px != NULL && jw == logo->width && jh == logo->height, "Reload exported JPEG");
+        if (jpg_px) {
+            uint64_t sum_err = 0;
+            for (int32_t i = 0; i < jw * jh; i++) {
+                sum_err += (uint64_t)abs_diff(jpg_px[i].r, logo->display[i].r);
+                sum_err += (uint64_t)abs_diff(jpg_px[i].g, logo->display[i].g);
+                sum_err += (uint64_t)abs_diff(jpg_px[i].b, logo->display[i].b);
+            }
+            double avg = (double)sum_err / (double)(jw * jh * 3);
+            EXPECT(avg < 6.0, "Exported JPEG average error < 6 LSB");
+            free(jpg_px);
+        }
+
+        /* 4. Enhanced IFF-ILBM 24-bit ByteRun1 save & lossless reload */
+        EXPECT(aim_io_save(logo, "/tmp/aim_test_logo.iff", AIM_FMT_ILBM24) == AIM_OK, "Export ByteRun1 IFF-ILBM24");
+        AimDocument *iff_re = aim_io_load("/tmp/aim_test_logo.iff", &err);
+        EXPECT(iff_re != NULL && iff_re->width == logo->width && iff_re->height == logo->height,
+               "Reload ByteRun1 IFF-ILBM24");
+        if (iff_re) {
+            int exact = 1;
+            for (int32_t i = 0; i < logo->width * logo->height; i++) {
+                AimPixel a = logo->display[i], b = iff_re->layers[0]->pixels[i];
+                if (a.r != b.r || a.g != b.g || a.b != b.b) { exact = 0; break; }
+            }
+            EXPECT(exact == 1, "ByteRun1 IFF-ILBM24 roundtrip bit-for-bit exact");
+            aim_doc_destroy(iff_re);
+        }
+
+        printf("  [PASS] Milestone 6: .AIM v3 RLE (%ld -> %ld bytes), PNG/JPEG export, ByteRun1 IFF-ILBM\n",
+               sz2, sz3);
+        aim_doc_destroy(logo);
+    }
+
+    /* 5. Classic Amiga 8-bit Indexed Palette (CMAP + masking=2) IFF-ILBM import */
+    uint8_t ilbm8[] = {
+        'F','O','R','M', 0,0,0,78, 'I','L','B','M',
+        'B','M','H','D', 0,0,0,20,
+        0,16, 0,2, 0,0, 0,0, 2, 2, 0, 0, 0,0, 1,1, 0,16, 0,2, /* 16x2, 2 planes, mask=trans(0), comp=0 */
+        'C','M','A','P', 0,0,0,12,
+        0,0,0,  255,0,0,  0,255,0,  0,0,255,
+        'B','O','D','Y', 0,0,0,8,
+        /* row 0: plane0=0xF000 (idx 1 on x=0..3), plane1=0x0F00 (idx 2 on x=4..7), rest 0 */
+        0xF0,0x00, 0x0F,0x00,
+        /* row 1: plane0=0xFF00, plane1=0xFF00 (idx 3 on x=0..7) */
+        0xFF,0x00, 0xFF,0x00
+    };
+    FILE *ifp = fopen("/tmp/aim_test_idx.iff", "wb");
+    if (ifp) { fwrite(ilbm8, 1, sizeof(ilbm8), ifp); fclose(ifp); }
+    AimDocument *idx_doc = aim_io_load("/tmp/aim_test_idx.iff", &err);
+    EXPECT(idx_doc != NULL && idx_doc->width == 16 && idx_doc->height == 2, "Loaded indexed CMAP IFF-ILBM");
+    if (idx_doc) {
+        AimPixel *px = idx_doc->layers[0]->pixels;
+        EXPECT(px[0].r == 255 && px[0].g == 0 && px[0].a == 255, "ILBM index 1 = red");
+        EXPECT(px[4].g == 255 && px[4].r == 0 && px[4].a == 255, "ILBM index 2 = green");
+        EXPECT(px[10].a == 0, "ILBM transparentColor 0 -> alpha 0");
+        EXPECT(px[16].b == 255 && px[16].a == 255, "ILBM index 3 = blue");
+        aim_doc_destroy(idx_doc);
+    }
+
+    /* 6. Single-layer scaling (Bilinear & Bicubic, centered offset + mask + undo) */
+    AimDocument *sd = aim_doc_create(64, 64, true);
+    int32_t li = aim_doc_add_layer(sd, "Badge", aim_rgba(200, 60, 40, 255));
+    aim_doc_layer_add_mask(sd, li, false, 200);
+    EXPECT(aim_transform_scale_layer(sd, li, 32, 48, false), "Scale layer bilinear");
+    EXPECT(sd->layers[li]->width == 32 && sd->layers[li]->height == 48 &&
+           sd->layers[li]->offset_x == 16 && sd->layers[li]->offset_y == 8 &&
+           sd->layers[li]->mask != NULL, "Scaled layer centered with mask");
+    EXPECT(aim_transform_scale_layer(sd, li, 40, 60, true), "Scale layer bicubic");
+    EXPECT(sd->layers[li]->width == 40 && sd->layers[li]->height == 60, "Bicubic scaled layer dims");
+    EXPECT(aim_doc_undo(sd) && sd->layers[li]->width == 32, "Undo bicubic layer scale");
+    EXPECT(aim_doc_undo(sd) && sd->layers[li]->width == 64 && sd->layers[li]->offset_x == 0,
+           "Undo bilinear layer scale restored dims and offset");
+    aim_doc_destroy(sd);
+}
+
+int main(void) {
+    printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
+    aim_math_init(AIM_MATH_AUTO);
+    test_blend_modes_int_vs_fpu();
+    test_layer_masks_and_locks();
+    test_non_rectangular_selections();
+    test_clipboard_transforms_and_structural_undo();
+    test_file_io_v2_roundtrips();
+    test_milestone3_tools();
+    test_milestone4_widgets_and_prefs();
+    test_milestone5_perf_filters_and_rle_undo();
+    test_milestone6_formats_and_compat();
+
+    if (g_failures == 0) {
+        printf("ALL TESTS PASSED!\n");
+        return 0;
+    } else {
+        fprintf(stderr, "TESTS FAILED: %d failure(s)\n", g_failures);
+        return 1;
+    }
+}

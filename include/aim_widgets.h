@@ -1,0 +1,58 @@
+#ifndef AIM_WIDGETS_H
+#define AIM_WIDGETS_H
+
+#include "aim_types.h"
+#include "aim_layer.h"
+#include "aim_document.h"
+
+#define AIM_SWATCH_COUNT 8
+
+typedef struct AimWindowGeom {
+    int32_t x, y, w, h;
+} AimWindowGeom;
+
+typedef struct AimPrefs {
+    AimWindowGeom win_canvas;
+    AimWindowGeom win_tools;
+    AimWindowGeom win_layers;
+    AimWindowGeom win_color;
+    AimMathMode math_mode;
+    AimPixel swatches[AIM_SWATCH_COUNT];
+    bool valid;
+} AimPrefs;
+
+/* Pure-integer HSV <-> RGB conversion (h: 0..359, s/v: 0..255) */
+void aim_rgb_to_hsv(AimPixel rgb, int32_t *out_h, uint8_t *out_s, uint8_t *out_v);
+AimPixel aim_hsv_to_rgb(int32_t h, uint8_t s, uint8_t v);
+
+/* 24-bit RTG HSV Color Wheel & Brightness Bar rasterizers (pure integer) */
+void aim_widget_render_color_wheel(AimPixel *buf, int32_t size, uint8_t value,
+                                   AimPixel bg_color);
+void aim_widget_render_value_bar(AimPixel *buf, int32_t w, int32_t h,
+                                 int32_t hue, uint8_t sat);
+bool aim_widget_color_wheel_pick(int32_t lx, int32_t ly, int32_t size, uint8_t value,
+                                 int32_t *out_h, uint8_t *out_s, AimPixel *out_rgb);
+void aim_widget_color_wheel_pos(int32_t hue, uint8_t sat, int32_t size,
+                                int32_t *out_x, int32_t *out_y);
+
+/* Crisp 3D-beveled RTG Tool Icon renderer (16x16 glyph centered in size x size) */
+void aim_widget_render_tool_icon(AimToolType tool, AimPixel *buf, int32_t size,
+                                 bool selected, bool hovered);
+
+/* Live RTG Layer Thumbnail renderer (checkerboard + layer RGBA preview) */
+void aim_widget_render_layer_thumb(const AimLayer *layer, AimPixel *buf,
+                                   int32_t tw, int32_t th);
+
+/* Compute 256-bin luminance histogram of active layer (clipped to selection) */
+void aim_widget_compute_histogram(const AimDocument *doc, uint32_t hist[256]);
+
+/* Gradient type/mode display names */
+const char *aim_grad_type_name(AimGradientType type);
+const char *aim_grad_mode_name(AimGradientMode mode);
+
+/* Preferences load/save (ENVARC:AIM.prefs on AmigaOS, ~/.aim.prefs on Linux) */
+void aim_prefs_defaults(AimPrefs *p);
+bool aim_prefs_save(const AimPrefs *p, const char *path);
+bool aim_prefs_load(AimPrefs *p, const char *path);
+
+#endif /* AIM_WIDGETS_H */

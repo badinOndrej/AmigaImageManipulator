@@ -1,0 +1,211 @@
+@database AIM.guide
+@master AIM.guide
+@$VER: AIM.guide 1.0 (28.12.2026)
+@author "AIM Development Team"
+@remark "AmigaGuide documentation for AIM — Amiga Image Manipulator"
+
+@node Main "AIM — Amiga Image Manipulator v1.0.0"
+
+                    @{b}AIM — Amiga Image Manipulator v1.0.0@{ub}
+       Photoshop-Class Multi-Layer 32-Bit RGBA RTG Paint & Compositor
+                  for AmigaOS 3.0+ with Optional 68881+ FPU
+
+    @{" 1. Overview & Highlights      " link Overview}
+    @{" 2. System Requirements        " link Requirements}
+    @{" 3. Installation & ToolTypes   " link Install}
+    @{" 4. Studio UI & Tools          " link Tools}
+    @{" 5. Layers, Masks & Blending   " link Layers}
+    @{" 6. Filters & Adjustments      " link Filters}
+    @{" 7. 68020 / FPU Math Engine    " link Engine}
+    @{" 8. Supported File Formats     " link Formats}
+    @{" 9. Keyboard Shortcuts         " link Shortcuts}
+    @{"10. Release Notes & Credits    " link Credits}
+
+@endnode
+
+@node Overview "1. Overview & Highlights"
+@{b}AIM (Amiga Image Manipulator)@{ub} is a native 32-bit RGBA multi-layer image
+editor designed specifically for @{b}AmigaOS 3.0+ RTG systems@{ub} using
+CyberGraphX or Picasso96, with zero external GUI library dependencies (pure
+Intuition + GadTools + CyberGraphX).
+
+@{b}Key Highlights:@{ub}
+ * Up to 64 independent 32-bit RGBA layers with per-layer 8-bit alpha masks
+ * 12 Photoshop-compatible blend modes + full Porter-Duff alpha compositing
+ * Unified Dark Studio floating UI: 4x4 RTG pixel-art tool icons, context-
+   sensitive tool options, 24-bit HSV Color Wheel + swatches, visual layer
+   thumbnails, custom dropdowns, and ASL Font & File requesters
+ * Single 68020+ executable with runtime FPU detection (68881/68882/040/060)
+   and zero FPU traps on FPU-less machines
+ * Native built-in PNG, Baseline JPEG, compressed .AIM v3, 32-bit TGA,
+   24-bit BMP, PPM, and enhanced ByteRun1 / 8-bit Indexed IFF-ILBM support
+ * RLE-compressed Undo/Redo history designed for classic Amiga Fast RAM
+@endnode
+
+@node Requirements "2. System Requirements"
+@{b}Minimum Requirements:@{ub}
+ * Motorola 68020 CPU or higher (68030, 68040, 68060, PiStorm/Emu68, Vampire)
+ * AmigaOS 3.0 (V39) or higher (tested on AmigaOS 3.1 / 3.2 / 3.9)
+ * RTG graphics card or UAEGFX running @{b}cybergraphics.library V41+@{ub}
+   (CyberGraphX or Picasso96) on a 15/16/24/32-bit screen mode
+ * 4 MB+ Fast RAM (8-32 MB Fast RAM recommended for large multi-layer projects)
+
+@{b}Recommended Hardware:@{ub}
+ * AIM is intended for @{b}accelerated Amigas@{ub} (fast 68060, PiStorm/Emu68,
+   Vampire) or @{b}emulated Amigas@{ub} (WinUAE, FS-UAE, Amiberry). Full 32-bit
+   RGBA multi-layer compositing and live filters will run noticeably slower
+   on classic 68020/030/040 accelerators, especially on larger canvases.
+
+@{b}Optional Enhancements:@{ub}
+ * Motorola 68881, 68882, 68040, or 68060 FPU (auto-detected via AttnFlags)
+ * @{b}asl.library@{ub} V38+ (File & Font requesters)
+ * @{b}diskfont.library@{ub} V36+ (2x supersampled Amiga bitmap/outline font rendering)
+ * @{b}datatypes.library@{ub} V39+ (fallback import for additional picture formats)
+ * @{b}workbench.library@{ub} V36+ (AppWindow drag-and-drop file loading)
+@endnode
+
+@node Install "3. Installation & ToolTypes"
+Copy the entire @{b}AIM@{ub} drawer anywhere on your hard drive (e.g. @{i}Work:AIM@{ui}).
+No assigns or third-party GUI toolkits (MUI/ReAction) are required.
+
+AIM automatically requests a 64 KB stack via libnix stack-swap AND sets
+@{b}Stack=65536@{ub} in @{b}AIM.info@{ub}.
+
+@{b}Workbench ToolTypes (in AIM.info):@{ub}
+  SCREEN  - Open a dedicated 24-bit RTG screen instead of using Workbench
+  NOFPU   - Force pure 68020 integer/fixed-point math engine
+  FPU     - Prefer hardware FPU backend (falls back safely if no FPU)
+
+@{b}CLI Usage:@{ub}
+  AIM [filename] [SCREEN] [NOFPU | FPU]
+
+Window positions, math engine choice, and custom color swatches can be saved
+to @{b}ENVARC:AIM.prefs@{ub} via @{i}Project -> Save Window Prefs@{ui}.
+@endnode
+
+@node Tools "4. Studio UI & Tools"
+The floating @{b}Tools & Options@{ub} palette provides 16 custom RTG pixel-art tools
+with context-sensitive options directly below the icon grid:
+
+ * @{b}Brush / Eraser@{ub}     : Soft/hard anti-aliased dab painting (Size, Hardness, Opacity)
+ * @{b}Flood Fill@{ub}         : Contiguous fill with adjustable Tolerance
+ * @{b}Eyedropper@{ub}         : Sample composite canvas color into Foreground
+ * @{b}Marquee / Ellipse@{ub}  : Rectangular & elliptical 8-bit selection masks
+ * @{b}Lasso / Magic Wand@{ub} : Freehand polygon & contiguous color selection (+Sample Merged)
+ * @{b}Move Layer@{ub}         : Drag active layer offset freely
+ * @{b}Line / Rect / Ellp@{ub} : Live rubber-band preview; Filled or Stroked border width
+ * @{b}Gradient@{ub}           : Linear, Radial, Reflected, Diamond; FG->BG or FG->Alpha,
+                        Reverse toggle, and optional 4x4 Bayer dithering
+ * @{b}Clone Stamp@{ub}        : Alt-click to set source point, paint to retouch
+ * @{b}Smudge@{ub}             : Soft pixel-pickup blending with Strength slider
+ * @{b}Text Tool@{ub}          : Type text directly, pick any Amiga font via native ASL
+                        Font Selector, adjust Size (8-96px), click canvas to stamp
+
+@{b}Color Wheel Window:@{ub}
+ * 24-bit RTG HSV Wheel + Value bar + overlapping FG/BG swatches + hex readout
+ * Click FG/BG swatch to swap colors; click any of the 8 bottom swatches to pick,
+   or @{b}Shift-click@{ub} a swatch to store the current foreground color.
+@endnode
+
+@node Layers "5. Layers, Masks & Blending"
+The @{b}Layers & Masks@{ub} panel manages up to 64 layers with live 28x20 RTG
+thumbnails and transparency checkerboards:
+
+ * @{b}Layer Name@{ub}    : Type a new name directly (commits on Enter or window unfocus)
+ * @{b}Blend Mode@{ub}    : Custom dark popup menu with 12 Photoshop blend modes:
+                   Normal, Multiply, Screen, Overlay, Darken, Lighten, Add,
+                   Subtract, Difference, Soft Light, Hard Light, Color Dodge
+ * @{b}Opacity@{ub}       : Real-time smooth opacity slider (0-100%)
+ * @{b}Vis/Lock/Alpha@{ub}: Toggle visibility, pixel lock, and alpha-channel lock
+ * @{b}Layer Masks@{ub}   : +Mask / -Mask, EdMask (highlights blue while painting on mask),
+                   AppMsk (permanently applies mask to alpha), Invert Mask
+ * @{b}Clipboard@{ub}     : Cut, Copy, Copy Merged, Paste as New Layer (with selection support)
+@endnode
+
+@node Filters "6. Filters & Adjustments"
+All parametric filters open interactive Dark Studio live-preview requesters
+with instant cancel/undo rollback (@{b}Return@{ub} = Apply, @{b}ESC@{ub} = Cancel):
+
+ * @{b}Gaussian Blur...@{ub}        : Separable H/V Gaussian blur (0.5 - 10.0 px)
+ * @{b}Brightness / Contrast...@{ub}: Live bipolar sliders (-100 .. +100)
+ * @{b}Hue / Saturation...@{ub}     : Hue shift (-180..+180 deg), Saturation, Lightness
+ * @{b}Levels & Histogram...@{ub}   : 256-bin luminance histogram with 3 draggable
+                             Photoshop triangle pointers (Black / Gamma / White)
+ * @{b}Sharpen...@{ub}              : Adjustable sharpening strength (10-200%)
+ * @{b}Unsharp Mask...@{ub}         : Radius, Amount, and Threshold controls
+ * @{b}Motion Blur...@{ub}          : Directional blur with Distance & Angle sliders
+ * @{b}Radial Blur...@{ub}          : Spin and Zoom modes with Strength slider
+ * @{b}Twirl Distortion...@{ub}     : Swirl warp (-360..+360 deg)
+ * @{b}Wave Ripple...@{ub}          : Sinusoidal wave warp with Amplitude & Wavelength
+ * @{b}Instant Filters@{ub}         : Edge Detect, Emboss, Grayscale, Invert
+ * @{b}Transforms@{ub}              : Flip H/V, Rotate Layer... (arbitrary direct
+                             angle with live preview), Rotate 90/180, Scale
+                             Layer... (+/-10% increments or arbitrary W/H),
+                             Resize Image... (arbitrary Bilinear/Bicubic),
+                             Expand Canvas
+@endnode
+
+@node Engine "7. 68020 / FPU Math Engine"
+AIM uses a strict dual-backend architecture (@{b}AimMathOps@{ub}):
+ * All core & UI modules compile with @{i}-m68020 -msoft-float@{ui} (zero FPU opcodes).
+ * Only @{i}aim_math_fpu.c@{ui} compiles with @{i}-m68020 -m68881@{ui}, emitting strictly
+   hardware-native instructions (@{i}fadd/fsub/fmul/fdiv/fsqrt@{ui} — zero 68040/060
+   FPSP transcendental traps).
+
+From the @{b}Engine@{ub} menu you can:
+ * Switch live between @{b}Auto-Detect FPU@{ub}, @{b}Force Integer (68020)@{ub}, and @{b}Force FPU@{ub}
+ * Run the built-in @{b}timer.device UNIT_ECLOCK@{ub} INT-vs-FPU benchmark
+ * Inspect CPU/FPU detection and live RLE-compressed Undo Fast RAM savings
+ * Uses CyberGraphX/Picasso96 @{b}WritePixelArray@{ub} with 16-row batched zoomed
+   strip blitting and precomputed X lookup tables for responsive panning/zooming
+@endnode
+
+@node Formats "8. Supported File Formats"
+@{b}Native Built-In Load & Save (zero external libraries required):@{ub}
+ * @{b}.AIM (v1/v2/v3)@{ub} : Lossless multi-layer project format preserving layer names,
+                     offsets, blend modes, opacity, locks, and 8-bit masks.
+                     Version 3 uses PackBits RLE layer compression (typically
+                     5x-10x smaller on Amiga partitions).
+ * @{b}PNG@{ub}             : Full 32-bit RGBA save (DEFLATE + Sub filter) and full load
+                     (1/2/4/8/16-bit Gray/RGB/Indexed+tRNS/GA/RGBA + Adam7).
+ * @{b}JPEG@{ub}            : Pure-integer Baseline JFIF load & save (no third-party
+                     JPEG datatype required!).
+ * @{b}IFF-ILBM@{ub}        : 24-bit deep planar save with @{b}ByteRun1@{ub} compression;
+                     imports both 24-bit AND classic Amiga 1..8-bit Indexed
+                     Palette (CMAP / EHB / transparent & stencil masking) ILBMs!
+ * @{b}TGA / BMP / PPM@{ub} : 32-bit RGBA TGA, 24-bit BMP, binary P6 PPM.
+ * @{b}DataTypes@{ub}       : Safe V43+ picture.datatype fallback for additional formats.
+@endnode
+
+@node Shortcuts "9. Keyboard & Mouse Shortcuts"
+  @{b}Right-Amiga + N@{ub}    : New Document...
+  @{b}Right-Amiga + O@{ub}    : Open Image / .AIM Project...
+  @{b}Right-Amiga + S@{ub}    : Save .AIM Project...
+  @{b}Right-Amiga + Z / Y@{ub}: Undo / Redo
+  @{b}Right-Amiga + X/C/V@{ub}: Cut / Copy / Paste as Layer
+  @{b}Right-Amiga + A / D@{ub}: Select All / Clear Selection
+  @{b}Right-Amiga + L / M@{ub}: New Layer / Merge Down
+  @{b}Right-Amiga + B / U@{ub}: Gaussian Blur... / Hue & Saturation...
+  @{b}Right-Amiga + I@{ub}    : Invert Colors
+  @{b}Right-Amiga + +/-/1@{ub}: Zoom In / Zoom Out / Reset 100%
+  @{b}Right-Amiga + Q@{ub}    : Quit AIM
+
+  @{b}[ / ]@{ub}              : Decrease / Increase Brush Size
+  @{b}X@{ub}                  : Swap Foreground / Background Colors
+  @{b}ESC@{ub}                : Clear Selection (or Cancel active filter dialog)
+  @{b}Space + Left-Drag@{ub}  : Pan Canvas smoothly
+  @{b}Mouse Wheel@{ub}        : Zoom In / Out (NewMouse 0x7A/0x7B)
+  @{b}Alt + Click@{ub}        : Set Clone Stamp source point
+  @{b}Shift + Click@{ub}      : Store Foreground color into a Color Wheel swatch
+@endnode
+
+@node Credits "10. Release Notes & Credits"
+@{b}AIM v1.0.0 (28.12.2026)@{ub}
+ * Complete Milestones 1-6: Multi-layer RGBA engine, Masks, Selections,
+   Gradients, Clone/Smudge/Text, Unified Dark Studio RTG UI, Interactive
+   live-preview filter dialogs, 68020/FPU dual backend, RLE Undo, compressed
+   .AIM v3, native PNG & JPEG load/save, and enhanced IFF-ILBM.
+ * Sample artwork @{i}Samples/aimLogo.aim@{ui} created natively inside AIM on AmigaOS 3!
+
+Includes @{b}AIM_Test@{ub} CLI self-test & EClock benchmark utility.
+@endnode
