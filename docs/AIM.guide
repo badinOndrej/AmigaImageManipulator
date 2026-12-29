@@ -1,12 +1,12 @@
 @database AIM.guide
 @master AIM.guide
-@$VER: AIM.guide 1.0 (28.12.2026)
+@$VER: AIM.guide 1.1 (29.12.2026)
 @author "AIM Development Team"
 @remark "AmigaGuide documentation for AIM — Amiga Image Manipulator"
 
-@node Main "AIM — Amiga Image Manipulator v1.0.0"
+@node Main "AIM — Amiga Image Manipulator v1.1.0"
 
-                    @{b}AIM — Amiga Image Manipulator v1.0.0@{ub}
+                    @{b}AIM — Amiga Image Manipulator v1.1.0@{ub}
        Photoshop-Class Multi-Layer 32-Bit RGBA RTG Paint & Compositor
                   for AmigaOS 3.0+ with Optional 68881+ FPU
 
@@ -32,7 +32,7 @@ Intuition + GadTools + CyberGraphX).
 @{b}Key Highlights:@{ub}
  * Up to 64 independent 32-bit RGBA layers with per-layer 8-bit alpha masks
  * 12 Photoshop-compatible blend modes + full Porter-Duff alpha compositing
- * Unified Dark Studio floating UI: 4x4 RTG pixel-art tool icons, context-
+ * Unified Dark Studio floating UI: 4x5 RTG pixel-art tool icons, context-
    sensitive tool options, 24-bit HSV Color Wheel + swatches, visual layer
    thumbnails, custom dropdowns, and ASL Font & File requesters
  * Single 68020+ executable with runtime FPU detection (68881/68882/040/060)
@@ -72,12 +72,14 @@ AIM automatically requests a 64 KB stack via libnix stack-swap AND sets
 @{b}Stack=65536@{ub} in @{b}AIM.info@{ub}.
 
 @{b}Workbench ToolTypes (in AIM.info):@{ub}
-  SCREEN  - Open a dedicated 24-bit RTG screen instead of using Workbench
-  NOFPU   - Force pure 68020 integer/fixed-point math engine
-  FPU     - Prefer hardware FPU backend (falls back safely if no FPU)
+  SCREEN   - Open a dedicated 24-bit RTG screen instead of using Workbench
+  NOFPU    - Force pure 68020 integer/fixed-point math engine
+  FPU      - Prefer hardware FPU backend (falls back safely if no FPU)
+  NOTABLET - Disable Intuition WA_TabletMessages stylus pressure reporting
+  NOAREXX  - Disable public ARexx scripting port (AIM.1)
 
 @{b}CLI Usage:@{ub}
-  AIM [filename] [SCREEN] [NOFPU | FPU]
+  AIM [filename] [SCREEN] [NOFPU | FPU] [NOTABLET] [NOAREXX] [DEBUG]
 
 Window positions, math engine choice, and custom color swatches can be saved
 to @{b}ENVARC:AIM.prefs@{ub} via @{i}Project -> Save Window Prefs@{ui}.
@@ -104,8 +106,6 @@ with context-sensitive options directly below the icon grid:
                         Reverse toggle, and optional 4x4 Bayer dithering
  * @{b}Clone Stamp@{ub}        : Alt-click to set source point, paint to retouch
  * @{b}Smudge@{ub}             : Soft pixel-pickup blending with Strength slider
- * @{b}Text Tool@{ub}          : Type text directly, pick any Amiga font via native ASL
-                        Font Selector, adjust Size (8-96px), click canvas to stamp
  * @{b}Crop Tool@{ub}          : Drag crop box with rule-of-thirds guides; Canvas or
                         Layer-only crop + Delete Cropped toggle (Ret=Crop, Esc=Cancel)
 
@@ -217,13 +217,23 @@ From the @{b}Engine@{ub} menu you can:
 @endnode
 
 @node Credits "10. Release Notes & Credits"
+@{b}AIM v1.1.0 (29.12.2026)@{ub}
+ * Milestone 7 ("GIMP-ify"): Color to Alpha, Interactive Crop (Canvas/Layer
+   + Crop Layer to Image/Selection), Polygon Selection, Add Noise, Lens Flare,
+   Drop Shadow, Bevel & Chamfer, Pinch/Spherize, Concentric Ripple, Shear
+   (68020 Int + FPU), and Pixelate/Mosaic.
+ * Multi-Document MDI (up to 8 open canvas windows + drag-and-drop layer
+   transfer), Custom Brush Presets & .abr/bitmap tips (+ Scatter & Angle
+   Jitter), AGA HAM8 / OCS HAM6 / EHB IFF-ILBM export & import, live Text
+   cursor preview, Intuition Tablet pressure, and ARexx scripting port (AIM.1).
+ * Redesigned & reordered 18 RTG tool icons, Black/White default colors with
+   B/W reset button (D key), and 4 additional multi-layer sample projects.
+
 @{b}AIM v1.0.0 (28.12.2026)@{ub}
- * Complete Milestones 1-6: Multi-layer RGBA engine, Masks, Selections,
-   Gradients, Clone/Smudge/Text, Unified Dark Studio RTG UI, Interactive
-   live-preview filter dialogs, 68020/FPU dual backend, RLE Undo, compressed
-   .AIM v3, native PNG & JPEG load/save, and enhanced IFF-ILBM.
- * Multi-layer sample projects in @{i}Samples/@{ui} (aimLogo, aimSampleImage,
-   aimAhead, aimForward, aimSkyHigh, aimToTheFuture) created natively in AIM!
+ * Initial Aminet release (Milestones 1-6): Multi-layer RGBA engine, Masks,
+   Selections, Gradients, Clone/Smudge/Text, Unified Dark Studio RTG UI,
+   Interactive live-preview filter dialogs, 68020/FPU dual backend, RLE Undo,
+   compressed .AIM v3, native PNG & JPEG load/save, and enhanced IFF-ILBM.
 
 Includes @{b}AIM_Test@{ub} CLI self-test & EClock benchmark utility.
 @endnode

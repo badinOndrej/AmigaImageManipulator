@@ -1,4 +1,4 @@
-# AIM — Amiga Image Manipulator v1.0.0
+# AIM — Amiga Image Manipulator v1.1.0
 
 A Photoshop-style multi-layer 32-bit RGBA image editor built natively for **AmigaOS 3.0+ with RTG graphics** (`cybergraphics.library` V41+, compatible with both CyberGraphX and Picasso96) and **optional Motorola 68881/68882/68040/68060 math co-processor (FPU) acceleration**.
 

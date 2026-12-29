@@ -2,7 +2,7 @@ Short:        Multi-layer 32-bit RTG image editor
 Author:       AIM Contributors
 Uploader:     AIM Contributors
 Type:         gfx/edit
-Version:      1.0.0
+Version:      1.1.0
 Architecture: m68k-amigaos >= 3.0.0
 Requires:     68020+, OS 3.0+, CGFX V41+/P96, 4MB+ Fast RAM (accel/emu rec.)
 
@@ -10,6 +10,23 @@ AIM (Amiga Image Manipulator) is a freeware Photoshop-style multi-layer
 32-bit RGBA image editor written in C99 natively for AmigaOS 3.0+ RTG systems
 with zero external GUI dependencies (pure Intuition + GadTools + CyberGraphX).
 This is the full, unrestricted release.
+
+Changes in 1.1.0 (since 1.0.0):
+- New tools: Interactive Crop (Canvas/Layer + rule-of-thirds guides, Crop
+  Layer to Image/Selection) and Polygon Selection (click-vertex, Bksp/Ret/Esc)
+- New live-preview filters: Color to Alpha, Add Noise, Lens Flare, Drop
+  Shadow, Bevel & Chamfer, Pinch/Spherize, Concentric Ripple, Shear, Pixelate
+- Multi-Document MDI: up to 8 open canvas windows with drag-and-drop layer
+  transfer across windows (Move tool or Layer -> Send Layer to Next Doc)
+- Custom Brush Presets (Round/Calligraphy/Square/Chalk/Star/Splatter),
+  loadable .abr/image brush tips, Scatter & Angle Jitter
+- Classic Amiga planar IFF-ILBM export & import: AGA HAM8, OCS/ECS HAM6, and
+  EHB (64-color) with median-cut quantization and Floyd-Steinberg dithering
+- Live true-color anti-aliased Text cursor preview before stamping
+- AmigaOS 3.x Intuition Tablet pressure support (TABLETA_Pressure)
+- Public ARexx scripting port (AIM.1) for batch image automation
+- Redesigned & reordered 18 RTG tool icons, default Black/White FG/BG colors
+  with B/W reset button (and D key), plus 4 new multi-layer sample projects
 
 Performance Note:
 Although AIM runs on any 68020+ RTG Amiga, full 32-bit RGBA multi-layer
