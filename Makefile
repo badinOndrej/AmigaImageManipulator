@@ -117,7 +117,7 @@ package: amiga
 	rm -rf dist/stage dist/AIM.lha dist/AIM.readme
 	mkdir -p dist/stage/AIM/Samples
 	cp build/amiga/AIM build/amiga/AIM_Test dist/stage/AIM/
-	cp docs/AIM.guide docs/AIM.readme dist/stage/AIM/
+	cp docs/AIM.guide docs/AIM.readme LICENSE dist/stage/AIM/
 	cp docs/AIM.readme dist/AIM.readme
 	cp img/*.aim img/*.tga img/*.jpg dist/stage/AIM/Samples/
 	python3 scripts/make_amiga_icon.py img/aimLogo.tga dist/stage

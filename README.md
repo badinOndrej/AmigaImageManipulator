@@ -49,3 +49,7 @@ AIM [filename] [SCREEN] [NOFPU | FPU]
 - `SCREEN` — Force opening a dedicated 24-bit CyberGraphX RTG public screen instead of reusing an RTG Workbench screen.
 - `NOFPU` — Force the 68020 integer/fixed-point backend even if an FPU is present.
 - `FPU` — Request hardware FPU backend (falls back safely to integer if no FPU exists).
+
+## License
+
+MIT License — see [LICENSE](LICENSE) for full software terms and sample image attributions.

@@ -66,6 +66,7 @@ Contents:
   AIM/AIM.guide                  - AmigaGuide hypertext manual
   AIM/AIM.guide.info             - MultiView guide icon
   AIM/AIM.readme                 - This readme
+  AIM/LICENSE                    - MIT License & sample image credits
   AIM/Samples/                   - Multi-layer .AIM projects & exports made
                                    in AIM (aimLogo, aimSampleImage, aimAhead,
                                    aimForward, aimSkyHigh, aimToTheFuture)
