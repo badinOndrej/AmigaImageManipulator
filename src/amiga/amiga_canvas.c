@@ -384,10 +384,167 @@ void amiga_canvas_handle_scrollbar(AmigaApp *app, UWORD gid) {
     amiga_canvas_redraw_all(app);
 }
 
+static void draw_clipped_line(struct RastPort *rp, int32_t x0, int32_t y0,
+                              int32_t x1, int32_t y1,
+                              int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y) {
+    if (x0 < min_x) x0 = min_x; else if (x0 > max_x) x0 = max_x;
+    if (y0 < min_y) y0 = min_y; else if (y0 > max_y) y0 = max_y;
+    if (x1 < min_x) x1 = min_x; else if (x1 > max_x) x1 = max_x;
+    if (y1 < min_y) y1 = min_y; else if (y1 > max_y) y1 = max_y;
+    Move(rp, (WORD)x0, (WORD)y0);
+    Draw(rp, (WORD)x1, (WORD)y1);
+}
+
+static void draw_symmetry_guides(AmigaApp *app) {
+    AimDocument *doc = app->editor.doc;
+    struct Window *win = app->win_canvas;
+    if (!doc || !win || app->editor.sym_mode == AIM_SYM_NONE) return;
+
+    int32_t ox = win->BorderLeft, oy = win->BorderTop;
+    int32_t max_x = win->Width - win->BorderRight - 1;
+    int32_t max_y = win->Height - win->BorderBottom - 1;
+    if (max_x <= ox || max_y <= oy) return;
+
+    int32_t cx = (app->editor.sym_cx >= 0) ? app->editor.sym_cx : (doc->width / 2);
+    int32_t cy = (app->editor.sym_cy >= 0) ? app->editor.sym_cy : (doc->height / 2);
+    int32_t vcx, vcy, vx0, vy0, vx1, vy1;
+    aim_editor_doc_to_view(&app->editor, cx, cy, &vcx, &vcy);
+    aim_editor_doc_to_view(&app->editor, 0, 0, &vx0, &vy0);
+    aim_editor_doc_to_view(&app->editor, doc->width, doc->height, &vx1, &vy1);
+
+    struct RastPort *rp = win->RPort;
+    SetDrMd(rp, COMPLEMENT);
+    SetDrPt(rp, 0xCCCC);
+
+    AimSymmetryMode sm = app->editor.sym_mode;
+    if (sm == AIM_SYM_HORIZ || sm == AIM_SYM_QUAD) {
+        draw_clipped_line(rp, ox + vcx, oy + vy0, ox + vcx, oy + vy1, ox, oy, max_x, max_y);
+    }
+    if (sm == AIM_SYM_VERT || sm == AIM_SYM_QUAD) {
+        draw_clipped_line(rp, ox + vx0, oy + vcy, ox + vx1, oy + vcy, ox, oy, max_x, max_y);
+    }
+    if (sm == AIM_SYM_RADIAL6 || sm == AIM_SYM_RADIAL8) {
+        int32_t rad = (doc->width > doc->height ? doc->width : doc->height) / 2;
+        int32_t n = (sm == AIM_SYM_RADIAL6) ? 6 : 8;
+        static const int32_t C6[6] = { 256, 128, -128, -256, -128,  128 };
+        static const int32_t S6[6] = {   0, 222,  222,    0, -222, -222 };
+        static const int32_t C8[8] = { 256, 181,   0, -181, -256, -181,    0,  181 };
+        static const int32_t S8[8] = {   0, 181, 256,  181,    0, -181, -256, -181 };
+        for (int32_t i = 0; i < n; i++) {
+            int32_t ex = cx + ((rad * (n == 6 ? C6[i] : C8[i])) >> 8);
+            int32_t ey = cy + ((rad * (n == 6 ? S6[i] : S8[i])) >> 8);
+            int32_t vex, vey;
+            aim_editor_doc_to_view(&app->editor, ex, ey, &vex, &vey);
+            draw_clipped_line(rp, ox + vcx, oy + vcy, ox + vex, oy + vey, ox, oy, max_x, max_y);
+        }
+    }
+    SetDrPt(rp, 0xFFFF);
+    SetDrMd(rp, JAM1);
+}
+
+static void draw_bezier_path_overlay(AmigaApp *app) {
+    struct Window *win = app->win_canvas;
+    if (!win || app->editor.path_count < 1) return;
+
+    int32_t ox = win->BorderLeft, oy = win->BorderTop;
+    int32_t max_x = win->Width - win->BorderRight - 1;
+    int32_t max_y = win->Height - win->BorderBottom - 1;
+    if (max_x <= ox || max_y <= oy) return;
+
+    struct RastPort *rp = win->RPort;
+    SetDrMd(rp, COMPLEMENT);
+
+    /* Draw flattened cubic Bezier curve */
+    if (app->editor.path_count >= 2) {
+        static AimPoint flat_pts[1040];
+        int32_t n = aim_tool_bezier_flatten(app->editor.path_nodes, app->editor.path_count,
+                                            app->editor.path_closed, flat_pts, 1040);
+        if (n >= 2) {
+            SetDrPt(rp, 0xFFFF);
+            for (int32_t i = 0; i < n - 1; i++) {
+                int32_t vx0, vy0, vx1, vy1;
+                aim_editor_doc_to_view(&app->editor, flat_pts[i].x, flat_pts[i].y, &vx0, &vy0);
+                aim_editor_doc_to_view(&app->editor, flat_pts[i + 1].x, flat_pts[i + 1].y, &vx1, &vy1);
+                draw_clipped_line(rp, ox + vx0, oy + vy0, ox + vx1, oy + vy1, ox, oy, max_x, max_y);
+            }
+        }
+    }
+
+    /* Draw anchor squares & tangent control handle lines/dots */
+    for (int32_t i = 0; i < app->editor.path_count; i++) {
+        const AimBezierNode *nd = &app->editor.path_nodes[i];
+        int32_t vx, vy;
+        aim_editor_doc_to_view(&app->editor, nd->x, nd->y, &vx, &vy);
+        int32_t sx = ox + vx, sy = oy + vy;
+        if (sx >= ox + 3 && sy >= oy + 3 && sx <= max_x - 3 && sy <= max_y - 3) {
+            int32_t hs = (i == 0) ? 3 : 2;
+            SetDrPt(rp, 0xFFFF);
+            Move(rp, (WORD)(sx - hs), (WORD)(sy - hs));
+            Draw(rp, (WORD)(sx + hs), (WORD)(sy - hs));
+            Draw(rp, (WORD)(sx + hs), (WORD)(sy + hs));
+            Draw(rp, (WORD)(sx - hs), (WORD)(sy + hs));
+            Draw(rp, (WORD)(sx - hs), (WORD)(sy - hs));
+        }
+        if (nd->has_handles) {
+            int32_t ix, iy, oux, ouy;
+            aim_editor_doc_to_view(&app->editor, nd->in_x, nd->in_y, &ix, &iy);
+            aim_editor_doc_to_view(&app->editor, nd->out_x, nd->out_y, &oux, &ouy);
+            SetDrPt(rp, 0xAAAA);
+            draw_clipped_line(rp, ox + ix, oy + iy, ox + oux, oy + ouy, ox, oy, max_x, max_y);
+            SetDrPt(rp, 0xFFFF);
+            int32_t hpts[2][2] = { { ox + ix, oy + iy }, { ox + oux, oy + ouy } };
+            for (int k = 0; k < 2; k++) {
+                int32_t hx = hpts[k][0], hy = hpts[k][1];
+                if (hx >= ox + 2 && hy >= oy + 2 && hx <= max_x - 2 && hy <= max_y - 2) {
+                    RectFill(rp, (WORD)(hx - 1), (WORD)(hy - 1), (WORD)(hx + 1), (WORD)(hy + 1));
+                }
+            }
+        }
+    }
+    SetDrPt(rp, 0xFFFF);
+    SetDrMd(rp, JAM1);
+}
+
+static void draw_active_text_box(AmigaApp *app) {
+    AimDocument *doc = app->editor.doc;
+    struct Window *win = app->win_canvas;
+    if (!doc || !win || app->editor.active_tool != AIM_TOOL_TEXT || app->text_place_new) return;
+    AimLayer *act = aim_doc_active_layer(doc);
+    if (!act || !act->is_text_layer || !act->visible) return;
+    AimRect r;
+    if (!aim_text_layer_bounds(act, &r)) return;
+
+    int32_t ox = win->BorderLeft, oy = win->BorderTop;
+    int32_t max_x = win->Width - win->BorderRight - 1;
+    int32_t max_y = win->Height - win->BorderBottom - 1;
+    int32_t vx0, vy0, vx1, vy1;
+    aim_editor_doc_to_view(&app->editor, r.x - 3, r.y - 3, &vx0, &vy0);
+    aim_editor_doc_to_view(&app->editor, r.x + r.w + 3, r.y + r.h + 3, &vx1, &vy1);
+    int32_t x0 = ox + vx0, y0 = oy + vy0, x1 = ox + vx1, y1 = oy + vy1;
+    if (x0 < ox) x0 = ox; else if (x0 > max_x) x0 = max_x;
+    if (y0 < oy) y0 = oy; else if (y0 > max_y) y0 = max_y;
+    if (x1 < ox) x1 = ox; else if (x1 > max_x) x1 = max_x;
+    if (y1 < oy) y1 = oy; else if (y1 > max_y) y1 = max_y;
+    if (x1 <= x0 || y1 <= y0) return;
+
+    struct RastPort *rp = win->RPort;
+    SetDrMd(rp, COMPLEMENT);
+    SetDrPt(rp, 0xAAAA);
+    Move(rp, (WORD)x0, (WORD)y0); Draw(rp, (WORD)x1, (WORD)y0);
+    Draw(rp, (WORD)x1, (WORD)y1); Draw(rp, (WORD)x0, (WORD)y1);
+    Draw(rp, (WORD)x0, (WORD)y0);
+    SetDrPt(rp, 0xFFFF);
+    SetDrMd(rp, JAM1);
+}
+
 static void draw_selection_overlay(AmigaApp *app) {
     AimDocument *doc = app->editor.doc;
     struct Window *win = app->win_canvas;
     if (!doc || !win) return;
+
+    draw_symmetry_guides(app);
+    draw_bezier_path_overlay(app);
+    draw_active_text_box(app);
 
     int32_t ox = win->BorderLeft;
     int32_t oy = win->BorderTop;
@@ -842,9 +999,13 @@ static void draw_text_cursor_preview(AmigaApp *app) {
     int32_t max_y = win->Height - win->BorderBottom - 1;
     int32_t zoom  = app->editor.zoom_pct > 0 ? app->editor.zoom_pct : 100;
 
+    int32_t align_dx = app->editor.hover_doc_x;
+    if (app->editor.text_align == AIM_TEXT_ALIGN_CENTER)      align_dx -= app->text_prev_w / 2;
+    else if (app->editor.text_align == AIM_TEXT_ALIGN_RIGHT)  align_dx -= app->text_prev_w;
+
     int32_t vx0, vy0, vx1, vy1;
-    aim_editor_doc_to_view(&app->editor, app->editor.hover_doc_x, app->editor.hover_doc_y, &vx0, &vy0);
-    aim_editor_doc_to_view(&app->editor, app->editor.hover_doc_x + app->text_prev_w,
+    aim_editor_doc_to_view(&app->editor, align_dx, app->editor.hover_doc_y, &vx0, &vy0);
+    aim_editor_doc_to_view(&app->editor, align_dx + app->text_prev_w,
                            app->editor.hover_doc_y + app->text_prev_h, &vx1, &vy1);
 
     int32_t wx0 = min_x + vx0, wy0 = min_y + vy0;
@@ -877,7 +1038,7 @@ static void draw_text_cursor_preview(AmigaApp *app) {
         for (int32_t x = 0; x < bw; x++) {
             int32_t vx = (wx0 + x) - min_x;
             int32_t dx = ((vx - app->editor.pan_x) * 100) / zoom;
-            int32_t tx = dx - app->editor.hover_doc_x;
+            int32_t tx = dx - align_dx;
 
             AimPixel bg = (dx >= 0 && dx < doc->width && dy >= 0 && dy < doc->height)
                           ? doc->display[(size_t)dy * (size_t)doc->width + (size_t)dx] : well;
@@ -913,7 +1074,8 @@ static void erase_overlay(AmigaApp *app) {
         app->ov_has_text = FALSE;
     }
     if (!app->overlay_drawn) return;
-    if (!app->ov_has_rb && app->editor.doc && !app->editor.doc->has_selection) {
+    if (!app->ov_has_rb && app->editor.doc && !app->editor.doc->has_selection &&
+        app->editor.sym_mode == AIM_SYM_NONE && app->editor.path_count == 0) {
         if (app->ov_rad > 0) {
             int32_t pad = app->ov_rad + 1;
             restore_win_patch(app, app->ov_cx - pad, app->ov_cy - pad,
@@ -940,9 +1102,16 @@ void amiga_canvas_update_overlay(AmigaApp *app) {
     app->ov_has_rb = FALSE;
     app->ov_has_clone = FALSE;
 
-    /* Live true-color anti-aliased Text cursor preview! */
+    /* Live true-color anti-aliased Text cursor preview when placing new text
+     * (suppressed while hovering inside an existing editable text layer you can click to edit) */
     if (app->editor.active_tool == AIM_TOOL_TEXT && app->editor.hover_valid) {
-        draw_text_cursor_preview(app);
+        BOOL over_existing = (!app->text_place_new && app->editor.doc &&
+                              aim_text_hit_test(app->editor.doc,
+                                                app->editor.hover_doc_x,
+                                                app->editor.hover_doc_y) >= 0);
+        if (!over_existing) {
+            draw_text_cursor_preview(app);
+        }
         return;
     }
 
@@ -955,7 +1124,8 @@ void amiga_canvas_update_overlay(AmigaApp *app) {
         if (app->ov_rad < 2) app->ov_rad = 2;
     }
 
-    if (app->editor.active_tool == AIM_TOOL_CLONE && app->editor.clone_has_src) {
+    if ((app->editor.active_tool == AIM_TOOL_CLONE || app->editor.active_tool == AIM_TOOL_HEAL) &&
+        app->editor.clone_has_src) {
         int32_t sx = app->editor.dragging
                      ? (app->editor.last_doc_x + app->editor.clone_offset_x)
                      : app->editor.clone_src_x;

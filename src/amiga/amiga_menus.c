@@ -83,6 +83,7 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  NM_BARLABEL,                     NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Crop Layer to Image",   NULL, 0, 0, (APTR)MID_LAYER_CROP_IMG },
     { NM_ITEM,  (STRPTR)"Crop Layer to Sel",     NULL, 0, 0, (APTR)MID_LAYER_CROP_SEL },
+    { NM_ITEM,  (STRPTR)"Rasterize Text Layer",  NULL, 0, 0, (APTR)MID_LAYER_RASTERIZE_TEXT },
     { NM_ITEM,  (STRPTR)"Send Layer to Next Doc",NULL, 0, 0, (APTR)MID_LAYER_SEND_DOC },
 
     { NM_TITLE, (STRPTR)"Transform",      NULL, 0, 0, NULL },
@@ -142,6 +143,14 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Zoom Out",       (STRPTR)"-", 0, 0, (APTR)MID_ZOOM_OUT },
     { NM_ITEM,  (STRPTR)"Zoom 100%",      (STRPTR)"1", 0, 0, (APTR)MID_ZOOM_RESET },
     { NM_ITEM,  (STRPTR)"Toggle Checkerboard", NULL, 0, 0, (APTR)MID_TOGGLE_CHECKER },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Symmetry",       NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Off",            NULL, 0, 0, (APTR)MID_SYM_NONE },
+    { NM_SUB,   (STRPTR)"Horizontal",     NULL, 0, 0, (APTR)MID_SYM_HORIZ },
+    { NM_SUB,   (STRPTR)"Vertical",       NULL, 0, 0, (APTR)MID_SYM_VERT },
+    { NM_SUB,   (STRPTR)"Quad (4-Way)",   NULL, 0, 0, (APTR)MID_SYM_QUAD },
+    { NM_SUB,   (STRPTR)"Radial 6-Way",   NULL, 0, 0, (APTR)MID_SYM_RAD6 },
+    { NM_SUB,   (STRPTR)"Radial 8-Way",   NULL, 0, 0, (APTR)MID_SYM_RAD8 },
 
     { NM_TITLE, (STRPTR)"Engine",         NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Auto-Detect FPU",NULL, 0, 0, (APTR)MID_ENG_AUTO },
@@ -819,6 +828,24 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                 amiga_canvas_redraw_all(app);
             }
             break;
+        case MID_LAYER_RASTERIZE_TEXT:
+            if (doc) {
+                AimLayer *al = aim_doc_active_layer(doc);
+                if (al && al->is_text_layer) {
+                    aim_doc_undo_begin_snapshot(doc, "Rasterize Text");
+                    aim_layer_rasterize(al);
+                    aim_doc_undo_commit(doc);
+                    amiga_panels_sync_layers(app);
+                    amiga_panels_draw_tools(app);
+                }
+            }
+            break;
+        case MID_SYM_NONE:  app->editor.sym_mode = AIM_SYM_NONE;    amiga_canvas_redraw_all(app); break;
+        case MID_SYM_HORIZ: app->editor.sym_mode = AIM_SYM_HORIZ;   amiga_canvas_redraw_all(app); break;
+        case MID_SYM_VERT:  app->editor.sym_mode = AIM_SYM_VERT;    amiga_canvas_redraw_all(app); break;
+        case MID_SYM_QUAD:  app->editor.sym_mode = AIM_SYM_QUAD;    amiga_canvas_redraw_all(app); break;
+        case MID_SYM_RAD6:  app->editor.sym_mode = AIM_SYM_RADIAL6; amiga_canvas_redraw_all(app); break;
+        case MID_SYM_RAD8:  app->editor.sym_mode = AIM_SYM_RADIAL8; amiga_canvas_redraw_all(app); break;
 
         case MID_ENG_AUTO:
             aim_math_set_mode(AIM_MATH_AUTO);

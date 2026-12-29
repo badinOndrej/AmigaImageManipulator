@@ -48,9 +48,12 @@ void aim_widget_render_layer_thumb(const AimLayer *layer, AimPixel *buf,
 /* Compute 256-bin luminance histogram of active layer (clipped to selection) */
 void aim_widget_compute_histogram(const AimDocument *doc, uint32_t hist[256]);
 
-/* Gradient type/mode display names */
+/* Gradient, Tone, Symmetry & Text display names */
 const char *aim_grad_type_name(AimGradientType type);
 const char *aim_grad_mode_name(AimGradientMode mode);
+const char *aim_tone_range_name(AimToneRange range);
+const char *aim_symmetry_name(AimSymmetryMode mode);
+const char *aim_text_align_name(AimTextAlign align);
 
 /* Preferences load/save (ENVARC:AIM.prefs on AmigaOS, ~/.aim.prefs on Linux) */
 void aim_prefs_defaults(AimPrefs *p);

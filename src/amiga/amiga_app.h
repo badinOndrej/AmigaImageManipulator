@@ -36,12 +36,14 @@
 /* Context-sensitive tool option groups for the modal Tool Options panel */
 typedef enum AmigaOptGroup {
     AOG_NONE = -1,
-    AOG_PAINT = 0,   /* Brush, Eraser, Clone, Smudge, Line */
-    AOG_GRADIENT,    /* Gradient: Type dropdown, Mode dropdown, Reverse, Dither */
+    AOG_PAINT = 0,   /* Brush, Eraser, Clone, Heal, Smudge, Line */
+    AOG_TONE,        /* Dodge, Burn, Sponge: Range/Mode, Size, Hardness, Exposure */
+    AOG_GRADIENT,    /* Gradient: Type, Mode, Preview, Reverse, Dither, Edit Stops */
     AOG_TOLERANCE,   /* Fill, Magic Wand: Tolerance, Sample Merged */
     AOG_SHAPE,       /* Rect, Ellipse: Filled, Border Width */
-    AOG_TEXT,        /* Text: String, Font, Size */
+    AOG_TEXT,        /* Text: String, Font, Size, Align, Update/Raster */
     AOG_POLY_SEL,    /* Polygon Selection: Point count, Close, Clear */
+    AOG_PEN,         /* Bezier Pen: Node count, Closed, Stroke, To Sel, Clear */
     AOG_CROP         /* Crop: Canvas/Layer toggle, Delete Cropped, Crop/Cancel */
 } AmigaOptGroup;
 
@@ -136,6 +138,7 @@ enum {
     MID_LAYER_CROP_IMG,
     MID_LAYER_CROP_SEL,
     MID_LAYER_SEND_DOC,
+    MID_LAYER_RASTERIZE_TEXT,
 
     MID_XFM_FLIP_H,
     MID_XFM_FLIP_V,
@@ -178,6 +181,12 @@ enum {
     MID_ZOOM_OUT,
     MID_ZOOM_RESET,
     MID_TOGGLE_CHECKER,
+    MID_SYM_NONE,
+    MID_SYM_HORIZ,
+    MID_SYM_VERT,
+    MID_SYM_QUAD,
+    MID_SYM_RAD6,
+    MID_SYM_RAD8,
 
     MID_ENG_AUTO,
     MID_ENG_INT,
@@ -244,8 +253,9 @@ typedef struct AmigaApp {
     struct Gadget *glist_tools;
     AmigaOptGroup active_opt_group;
     int32_t hovered_tool;
-    int32_t tools_drag_slider; /* 0=none, 1..3=slider index */
+    int32_t tools_drag_slider; /* 0=none, 1..5=slider index */
     struct Gadget *gad_opt_text_str;
+    BOOL text_place_new;       /* TRUE = next canvas click always creates a new text layer */
 
     /* Layers window: unified dark panel + custom visual thumbnail list */
     struct Gadget *glist_layers;
@@ -352,6 +362,8 @@ void amiga_panels_draw_tools(AmigaApp *app);
 void amiga_panels_draw_layers(AmigaApp *app);
 void amiga_panels_handle_gadget(AmigaApp *app, struct Gadget *gad, UWORD code);
 void amiga_panels_commit_strings(AmigaApp *app);
+void amiga_panels_live_update_text(AmigaApp *app);
+void amiga_panels_sync_text_from_layer(AmigaApp *app, BOOL focus_gadget);
 void amiga_panels_handle_tools_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD mx, WORD my);
 void amiga_panels_handle_layers_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD mx, WORD my);
 void amiga_panels_scroll_layers(AmigaApp *app, int32_t delta);
@@ -392,6 +404,9 @@ void amiga_dialog_pinch(AmigaApp *app);
 void amiga_dialog_ripple(AmigaApp *app);
 void amiga_dialog_shear(AmigaApp *app);
 void amiga_dialog_pixelate(AmigaApp *app);
+void amiga_dialog_brush_dynamics(AmigaApp *app);
+BOOL amiga_dialog_abr_picker(AmigaApp *app, const char *path);
+void amiga_dialog_gradient_editor(AmigaApp *app);
 
 /* amiga_text.c */
 BOOL amiga_request_text_settings(AmigaApp *app);

@@ -197,15 +197,30 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
             bool alt_held = (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT)) != 0;
             if (app->editor.active_tool == AIM_TOOL_TEXT) {
                 amiga_panels_commit_strings(app);
-                aim_editor_pointer_down_ex(&app->editor, dx, dy, alt_held);
-                amiga_panels_sync_layers(app);
-                amiga_canvas_flush_dirty(app);
+                int32_t hit_txt = (!app->text_place_new && app->editor.doc)
+                                  ? aim_text_hit_test(app->editor.doc, dx, dy) : -1;
+                if (hit_txt >= 0) {
+                    /* Clicked an existing editable text layer -> select & live-edit it! */
+                    app->editor.doc->active_layer = hit_txt;
+                    amiga_panels_sync_text_from_layer(app, TRUE);
+                    amiga_panels_sync_layers(app);
+                    amiga_panels_draw_tools(app);
+                    amiga_canvas_redraw_all(app);
+                } else {
+                    /* Clicked empty canvas (or after +New) -> place a new editable text layer */
+                    app->text_place_new = FALSE;
+                    aim_editor_pointer_down_ex(&app->editor, dx, dy, alt_held);
+                    amiga_panels_sync_layers(app);
+                    amiga_panels_draw_tools(app);
+                    amiga_canvas_redraw_all(app);
+                }
                 return;
             }
             aim_editor_pointer_down_ex(&app->editor, dx, dy, alt_held);
             if (app->editor.active_tool == AIM_TOOL_EYEDROPPER) {
                 amiga_colorwheel_redraw(app);
-            } else if (app->editor.active_tool == AIM_TOOL_POLY_SEL) {
+            } else if (app->editor.active_tool == AIM_TOOL_POLY_SEL ||
+                       app->editor.active_tool == AIM_TOOL_PEN) {
                 amiga_panels_draw_tools(app);
                 amiga_canvas_redraw_all(app);
             } else if (app->editor.active_tool == AIM_TOOL_CROP) {
@@ -258,6 +273,9 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
                 amiga_panels_draw_tools(app);
                 amiga_canvas_update_title(app);
                 amiga_canvas_redraw_all(app);
+            } else if (app->editor.active_tool == AIM_TOOL_PEN) {
+                amiga_panels_draw_tools(app);
+                amiga_canvas_redraw_all(app);
             } else if (is_sel_tool) {
                 amiga_canvas_redraw_all(app);
             } else {
@@ -275,6 +293,8 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
                 amiga_canvas_update_title(app);
             } else if (app->editor.active_tool == AIM_TOOL_MOVE) {
                 amiga_canvas_flush_dirty_interactive(app, TRUE);
+            } else if (app->editor.active_tool == AIM_TOOL_PEN) {
+                amiga_canvas_redraw_all(app);
             } else if (is_sel_tool) {
                 amiga_canvas_redraw_all(app);
             } else if (aim_tool_has_rubberband(app->editor.active_tool)) {
@@ -295,11 +315,16 @@ static void handle_rawkey(AmigaApp *app, UWORD code) {
     if (code == 0xC0) { app->space_held = FALSE; app->panning = FALSE; return; }
 
     switch (code) {
-    case 0x44: /* Return: commit polygon selection or active crop */
+    case 0x44: /* Return: commit polygon selection, Bezier path stroke, or active crop */
         if (app->editor.poly_active) {
             aim_editor_poly_finish(&app->editor);
             amiga_panels_draw_tools(app);
             amiga_canvas_redraw_all(app);
+        } else if (app->editor.active_tool == AIM_TOOL_PEN && app->editor.path_count >= 2) {
+            if (aim_editor_path_stroke(&app->editor)) {
+                amiga_panels_draw_layers(app);
+                amiga_canvas_redraw_all(app);
+            }
         } else if (app->editor.active_tool == AIM_TOOL_CROP && app->editor.crop_has_rect) {
             if (aim_editor_crop_apply(&app->editor)) {
                 amiga_panels_sync_layers(app);
@@ -310,16 +335,24 @@ static void handle_rawkey(AmigaApp *app, UWORD code) {
             amiga_panels_draw_tools(app);
         }
         break;
-    case 0x41: /* Backspace: remove last polygon vertex */
+    case 0x41: /* Backspace: remove last polygon vertex or Bezier node */
         if (app->editor.poly_active) {
             aim_editor_poly_pop_vertex(&app->editor);
             amiga_panels_draw_tools(app);
             amiga_canvas_redraw_all(app);
+        } else if (app->editor.active_tool == AIM_TOOL_PEN && app->editor.path_count > 0) {
+            aim_editor_path_pop_node(&app->editor);
+            amiga_panels_draw_tools(app);
+            amiga_canvas_redraw_all(app);
         }
         break;
-    case 0x45: /* ESC: cancel active polygon/crop, or clear selection */
+    case 0x45: /* ESC: cancel active polygon/path/crop, or clear selection */
         if (app->editor.poly_active) {
             aim_editor_poly_cancel(&app->editor);
+            amiga_panels_draw_tools(app);
+            amiga_canvas_redraw_all(app);
+        } else if (app->editor.path_count > 0 && app->editor.active_tool == AIM_TOOL_PEN) {
+            aim_editor_path_clear(&app->editor);
             amiga_panels_draw_tools(app);
             amiga_canvas_redraw_all(app);
         } else if (app->editor.crop_has_rect) {
@@ -580,7 +613,11 @@ int main(int argc, char **argv) {
                                      (app.editor.active_tool == AIM_TOOL_BRUSH ||
                                       app.editor.active_tool == AIM_TOOL_ERASER ||
                                       app.editor.active_tool == AIM_TOOL_CLONE ||
+                                      app.editor.active_tool == AIM_TOOL_HEAL ||
                                       app.editor.active_tool == AIM_TOOL_SMUDGE ||
+                                      app.editor.active_tool == AIM_TOOL_DODGE ||
+                                      app.editor.active_tool == AIM_TOOL_BURN ||
+                                      app.editor.active_tool == AIM_TOOL_SPONGE ||
                                       app.editor.active_tool == AIM_TOOL_LASSO));
 
             if (cl == IDCMP_MOUSEMOVE && !is_freehand_drag) {

@@ -20,11 +20,22 @@ typedef struct AimLayer {
     uint8_t *mask;           /* NULL if no mask */
     bool mask_enabled;       /* Active during compositing when mask != NULL */
     bool editing_mask;       /* Tools/filters target mask instead of pixels */
+
+    /* Editable Text Layer metadata (Module 2, persisted in .AIM v4) */
+    bool is_text_layer;
+    char text_string[128];
+    char text_font[48];
+    int32_t text_size;
+    int32_t text_x;          /* Anchor X in layer-local coordinates */
+    int32_t text_y;          /* Anchor Y in layer-local coordinates */
+    AimPixel text_color;
+    AimTextAlign text_align;
 } AimLayer;
 
 AimLayer *aim_layer_create(const char *name, int32_t w, int32_t h, AimPixel fill);
 AimLayer *aim_layer_clone(const AimLayer *src, const char *new_name);
 void aim_layer_destroy(AimLayer *layer);
+void aim_layer_rasterize(AimLayer *layer);
 
 void aim_layer_fill(AimLayer *layer, AimPixel color);
 void aim_layer_fill_rect(AimLayer *layer, AimRect rect, AimPixel color);

@@ -2124,3 +2124,509 @@ void amiga_dialog_drop_shadow(AmigaApp *app) {
     }
     amiga_canvas_flush_dirty(app);
 }
+
+/* ==================== Brush Dynamics Dialog (Module 2) ==================== */
+
+static AimPixel g_bdyn_prev[40 * 40];
+
+static void draw_brush_dyn_dlg(struct Window *dlg, AimBrush *b,
+                               int32_t lx, int32_t sy, int32_t by) {
+    dlg_fill_bg(dlg);
+    struct RastPort *rp = dlg->RPort;
+
+    /* Live 40x40 brush preview + summary */
+    aim_brush_render_preview(b, g_bdyn_prev, 40, aim_rgba(232, 236, 246, 255));
+    WritePixelArray((APTR)g_bdyn_prev, 0, 0, (UWORD)(40 * sizeof(AimPixel)),
+                    rp, (UWORD)lx, (UWORD)(dlg->BorderTop + 8), 40, 40, RECTFMT_RGBA);
+
+    char hdr[48];
+    const char *sname = (b->shape == AIM_BRUSH_CUSTOM && b->custom_name[0])
+                        ? b->custom_name : aim_brush_shape_name(b->shape);
+    snprintf(hdr, sizeof(hdr), "Tip: %.20s", sname);
+    dlg_label(rp, lx + 48, dlg->BorderTop + 22, hdr);
+    snprintf(hdr, sizeof(hdr), "Size %ldpx | Rot %ld deg", (long)b->diameter, (long)b->rotation_deg);
+    dlg_label(rp, lx + 48, dlg->BorderTop + 38, hdr);
+
+    char lbl[48];
+    snprintf(lbl, sizeof(lbl), "Spacing: %ld%%", (long)b->spacing_pct);
+    dlg_slider(rp, lx, sy +   0, 240, lbl, b->spacing_pct, 10, 200);
+    snprintf(lbl, sizeof(lbl), "Rotation: %ld deg", (long)b->rotation_deg);
+    dlg_slider(rp, lx, sy +  34, 240, lbl, b->rotation_deg, 0, 359);
+    snprintf(lbl, sizeof(lbl), "Scatter: %ld%%", (long)b->scatter_pct);
+    dlg_slider(rp, lx, sy +  68, 240, lbl, b->scatter_pct, 0, 100);
+    snprintf(lbl, sizeof(lbl), "Angle Jitter: %ld%%", (long)b->angle_jitter);
+    dlg_slider(rp, lx, sy + 102, 240, lbl, b->angle_jitter, 0, 100);
+    snprintf(lbl, sizeof(lbl), "Size Jitter: %ld%%", (long)b->size_jitter);
+    dlg_slider(rp, lx, sy + 136, 240, lbl, b->size_jitter, 0, 100);
+    snprintf(lbl, sizeof(lbl), "Opacity Jitter: %ld%%", (long)b->opacity_jitter);
+    dlg_slider(rp, lx, sy + 170, 240, lbl, b->opacity_jitter, 0, 100);
+
+    dlg_button(rp, lx,       by, 74, 22, "Reset",  FALSE);
+    dlg_button(rp, lx + 83,  by, 74, 22, "OK",     TRUE);
+    dlg_button(rp, lx + 166, by, 74, 22, "Cancel", FALSE);
+}
+
+void amiga_dialog_brush_dynamics(AmigaApp *app) {
+    if (!app) return;
+    AimBrush *b = &app->editor.brush;
+    int32_t orig_sp = b->spacing_pct, orig_rot = b->rotation_deg;
+    uint8_t orig_sc = b->scatter_pct, orig_aj = b->angle_jitter;
+    uint8_t orig_sj = b->size_jitter, orig_oj = b->opacity_jitter;
+
+    int32_t ww = 268;
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 6;
+    int32_t wh = top_off + 306;
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,   (app->screen->Width - ww) / 2,
+        WA_Top,    (app->screen->Height - wh) / 2,
+        WA_Width,  ww,
+        WA_Height, wh,
+        WA_Title,  (ULONG)"Brush Dynamics",
+        WA_Flags,  WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                   WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
+        WA_IDCMP,  IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
+                   IDCMP_MOUSEMOVE | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) return;
+
+    int32_t lx = dlg->BorderLeft + 10;
+    int32_t sy = dlg->BorderTop + 68;
+    int32_t by = sy + 202;
+    draw_brush_dyn_dlg(dlg, b, lx, sy, by);
+
+    BOOL ok = FALSE, done = FALSE;
+    int32_t drag_idx = -1;
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_brush_dyn_dlg(dlg, b, lx, sy, by);
+            } else if (cl == IDCMP_MOUSEBUTTONS) {
+                if (code == SELECTDOWN) {
+                    static const int32_t smin[6] = {  10,   0,   0,   0,   0,   0 };
+                    static const int32_t smax[6] = { 200, 359, 100, 100, 100, 100 };
+                    for (int i = 0; i < 6; i++) {
+                        int32_t y0 = sy + i * 34;
+                        if (mx >= lx && mx < lx + 240 && my >= y0 - 4 && my <= y0 + 18) {
+                            drag_idx = i;
+                            int32_t v = dlg_slider_at(mx, lx, 240, smin[i], smax[i]);
+                            if (i == 0) b->spacing_pct    = v;
+                            else if (i == 1) b->rotation_deg   = v;
+                            else if (i == 2) b->scatter_pct    = (uint8_t)v;
+                            else if (i == 3) b->angle_jitter   = (uint8_t)v;
+                            else if (i == 4) b->size_jitter    = (uint8_t)v;
+                            else if (i == 5) b->opacity_jitter = (uint8_t)v;
+                            draw_brush_dyn_dlg(dlg, b, lx, sy, by);
+                            break;
+                        }
+                    }
+                    if (my >= by && my < by + 22) {
+                        if (mx >= lx && mx < lx + 74) {
+                            b->spacing_pct = 20; b->rotation_deg = 0;
+                            b->scatter_pct = 0; b->angle_jitter = 0;
+                            b->size_jitter = 0; b->opacity_jitter = 0;
+                            draw_brush_dyn_dlg(dlg, b, lx, sy, by);
+                        } else if (mx >= lx + 83 && mx < lx + 157) {
+                            ok = TRUE; done = TRUE;
+                        } else if (mx >= lx + 166 && mx < lx + 240) {
+                            done = TRUE;
+                        }
+                    }
+                } else if (code == SELECTUP) {
+                    drag_idx = -1;
+                }
+            } else if (cl == IDCMP_MOUSEMOVE && drag_idx >= 0) {
+                static const int32_t smin[6] = {  10,   0,   0,   0,   0,   0 };
+                static const int32_t smax[6] = { 200, 359, 100, 100, 100, 100 };
+                int32_t v = dlg_slider_at(mx, lx, 240, smin[drag_idx], smax[drag_idx]);
+                if (drag_idx == 0) b->spacing_pct    = v;
+                else if (drag_idx == 1) b->rotation_deg   = v;
+                else if (drag_idx == 2) b->scatter_pct    = (uint8_t)v;
+                else if (drag_idx == 3) b->angle_jitter   = (uint8_t)v;
+                else if (drag_idx == 4) b->size_jitter    = (uint8_t)v;
+                else if (drag_idx == 5) b->opacity_jitter = (uint8_t)v;
+                draw_brush_dyn_dlg(dlg, b, lx, sy, by);
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    if (!ok) {
+        b->spacing_pct = orig_sp; b->rotation_deg = orig_rot;
+        b->scatter_pct = orig_sc; b->angle_jitter = orig_aj;
+        b->size_jitter = orig_sj; b->opacity_jitter = orig_oj;
+    }
+}
+
+/* ==================== Multi-Tip .abr Brush Picker Dialog (Module 2) ==================== */
+
+static AimAbrCatalog g_abr_cat;
+static AimPixel g_abr_prev[48 * 48];
+
+static void draw_abr_picker_dlg(struct Window *dlg, const AimAbrCatalog *cat,
+                                AimBrush *preview_brush, int32_t sel, int32_t scroll,
+                                int32_t lx, int32_t list_y, int32_t vis_rows, int32_t by) {
+    dlg_fill_bg(dlg);
+    struct RastPort *rp = dlg->RPort;
+    char hdr[48];
+    snprintf(hdr, sizeof(hdr), "ABR v%u (%ld tips)", (unsigned)cat->version, (long)cat->count);
+    dlg_label(rp, lx, dlg->BorderTop + 14, hdr);
+
+    /* List of tips */
+    const int32_t row_h = 20;
+    const int32_t list_w = 186;
+    FillPixelArray(rp, (UWORD)lx, (UWORD)list_y, (UWORD)list_w, (UWORD)(vis_rows * row_h), AIM_UI_WELL);
+    for (int32_t r = 0; r < vis_rows; r++) {
+        int32_t idx = scroll + r;
+        if (idx >= cat->count) break;
+        int32_t ry = list_y + r * row_h;
+        ULONG bg = (idx == sel) ? AIM_UI_ACCENT : ((r & 1) ? AIM_UI_ROW_ALT : AIM_UI_ROW_EVEN);
+        FillPixelArray(rp, (UWORD)(lx + 1), (UWORD)(ry + 1), (UWORD)(list_w - 2), row_h - 2, bg);
+        char line[36];
+        snprintf(line, sizeof(line), "%2ld. %-17.17s", (long)(idx + 1), cat->entries[idx].name);
+        dlg_label(rp, lx + 4, ry + 13, line);
+    }
+
+    /* Up/Down paging buttons */
+    int32_t px = lx + list_w + 6;
+    dlg_button(rp, px, list_y,       52, 20, "Up",   FALSE);
+    dlg_button(rp, px, list_y + 24,  52, 20, "Down", FALSE);
+
+    /* Live 48x48 preview of selected tip */
+    aim_brush_render_preview(preview_brush, g_abr_prev, 48, aim_rgba(232, 236, 246, 255));
+    WritePixelArray((APTR)g_abr_prev, 0, 0, (UWORD)(48 * sizeof(AimPixel)),
+                    rp, (UWORD)(px + 2), (UWORD)(list_y + 52), 48, 48, RECTFMT_RGBA);
+    if (sel >= 0 && sel < cat->count) {
+        snprintf(hdr, sizeof(hdr), "%ldx%ld", (long)cat->entries[sel].width, (long)cat->entries[sel].height);
+        dlg_label(rp, px, list_y + 114, hdr);
+    }
+
+    dlg_button(rp, lx,       by, 118, 22, "Select Tip", TRUE);
+    dlg_button(rp, lx + 126, by, 118, 22, "Cancel",     FALSE);
+}
+
+BOOL amiga_dialog_abr_picker(AmigaApp *app, const char *path) {
+    if (!app || !path || !path[0]) return FALSE;
+    if (!aim_brush_abr_list(path, &g_abr_cat) || g_abr_cat.count <= 0) return FALSE;
+
+    AimBrush preview_brush;
+    aim_brush_init(&preview_brush);
+    preview_brush.diameter = 44;
+    aim_brush_load_abr_index(&preview_brush, path, 0);
+
+    const int32_t vis_rows = 8;
+    int32_t ww = 272;
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 6;
+    int32_t wh = top_off + 236;
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,   (app->screen->Width - ww) / 2,
+        WA_Top,    (app->screen->Height - wh) / 2,
+        WA_Width,  ww,
+        WA_Height, wh,
+        WA_Title,  (ULONG)"Select .ABR Brush Tip",
+        WA_Flags,  WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SMART_REFRESH,
+        WA_IDCMP,  IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) {
+        aim_brush_free(&preview_brush);
+        return FALSE;
+    }
+
+    int32_t lx = dlg->BorderLeft + 10;
+    int32_t list_y = dlg->BorderTop + 22;
+    int32_t by = list_y + vis_rows * 20 + 10;
+    int32_t sel = 0, scroll = 0;
+    draw_abr_picker_dlg(dlg, &g_abr_cat, &preview_brush, sel, scroll, lx, list_y, vis_rows, by);
+
+    BOOL ok = FALSE, done = FALSE;
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_abr_picker_dlg(dlg, &g_abr_cat, &preview_brush, sel, scroll, lx, list_y, vis_rows, by);
+            } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                int32_t px = lx + 186 + 6;
+                if (mx >= lx && mx < lx + 186 && my >= list_y && my < list_y + vis_rows * 20) {
+                    int32_t idx = scroll + (my - list_y) / 20;
+                    if (idx >= 0 && idx < g_abr_cat.count && idx != sel) {
+                        sel = idx;
+                        aim_brush_load_abr_index(&preview_brush, path, sel);
+                        draw_abr_picker_dlg(dlg, &g_abr_cat, &preview_brush, sel, scroll, lx, list_y, vis_rows, by);
+                    }
+                } else if (mx >= px && mx < px + 52) {
+                    if (my >= list_y && my < list_y + 20 && scroll > 0) {
+                        scroll--;
+                        draw_abr_picker_dlg(dlg, &g_abr_cat, &preview_brush, sel, scroll, lx, list_y, vis_rows, by);
+                    } else if (my >= list_y + 24 && my < list_y + 44 && scroll + vis_rows < g_abr_cat.count) {
+                        scroll++;
+                        draw_abr_picker_dlg(dlg, &g_abr_cat, &preview_brush, sel, scroll, lx, list_y, vis_rows, by);
+                    }
+                } else if (my >= by && my < by + 22) {
+                    if (mx >= lx && mx < lx + 118) { ok = TRUE; done = TRUE; }
+                    else if (mx >= lx + 126 && mx < lx + 244) { done = TRUE; }
+                }
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    aim_brush_free(&preview_brush);
+    if (ok) {
+        return aim_brush_load_abr_index(&app->editor.brush, path, sel) ? TRUE : FALSE;
+    }
+    return FALSE;
+}
+
+/* ==================== Multi-Stop Gradient Editor Dialog (Module 2) ==================== */
+
+#define GEDIT_BAR_W 256
+#define GEDIT_BAR_H 24
+static AimPixel g_gedit_bar[GEDIT_BAR_W * GEDIT_BAR_H];
+
+static void draw_grad_editor_dlg(struct Window *dlg, const AimGradientRamp *ramp, int32_t sel,
+                                 int32_t lx, int32_t pre_y, int32_t bar_y,
+                                 int32_t sy, int32_t act_y, int32_t by) {
+    dlg_fill_bg(dlg);
+    struct RastPort *rp = dlg->RPort;
+
+    dlg_label(rp, lx, pre_y - 3, "Preset");
+    amiga_dropdown_draw(dlg, lx, pre_y, 256, 20, ramp->name[0] ? ramp->name : "Custom");
+
+    /* Render 256x24 multi-stop preview bar over checkerboard (shows opacity stops!) */
+    AimGradientRamp sorted = *ramp;
+    aim_grad_ramp_sort(&sorted);
+    for (int32_t py = 0; py < GEDIT_BAR_H; py++) {
+        AimPixel *row = g_gedit_bar + (size_t)py * (size_t)GEDIT_BAR_W;
+        for (int32_t px = 0; px < GEDIT_BAR_W; px++) {
+            if (px == 0 || py == 0 || px == GEDIT_BAR_W - 1 || py == GEDIT_BAR_H - 1) {
+                row[px] = aim_rgba(29, 32, 41, 255);
+                continue;
+            }
+            AimPixel gp = aim_grad_ramp_sample(&sorted, (uint8_t)px);
+            uint8_t chk = (((px >> 2) ^ (py >> 2)) & 1) ? 184 : 228;
+            uint32_t a = gp.a, inv = 255U - a;
+            row[px] = aim_rgba((uint8_t)((gp.r * a + chk * inv) / 255U),
+                               (uint8_t)((gp.g * a + chk * inv) / 255U),
+                               (uint8_t)((gp.b * a + chk * inv) / 255U), 255);
+        }
+    }
+    WritePixelArray((APTR)g_gedit_bar, 0, 0, (UWORD)(GEDIT_BAR_W * sizeof(AimPixel)),
+                    rp, (UWORD)lx, (UWORD)bar_y, GEDIT_BAR_W, GEDIT_BAR_H, RECTFMT_RGBA);
+
+    /* Draggable triangular stop markers directly below preview bar */
+    int32_t ptr_y = bar_y + GEDIT_BAR_H + 2;
+    FillPixelArray(rp, (UWORD)(lx - 6), (UWORD)ptr_y, GEDIT_BAR_W + 12, 16, AIM_UI_BG);
+    for (int32_t i = 0; i < ramp->count; i++) {
+        int32_t cx = lx + (int32_t)ramp->stops[i].pos;
+        AimPixel c = ramp->stops[i].color;
+        ULONG col32 = 0xFF000000UL | ((ULONG)c.r << 16) | ((ULONG)c.g << 8) | (ULONG)c.b;
+        ULONG rim   = (i == sel) ? 0xFFFFFFFFUL : AIM_UI_CTRL_LO;
+        /* Pointing-up triangle tip */
+        FillPixelArray(rp, (UWORD)cx, (UWORD)ptr_y, 1, 2, rim);
+        FillPixelArray(rp, (UWORD)(cx - 2), (UWORD)(ptr_y + 2), 5, 2, rim);
+        FillPixelArray(rp, (UWORD)(cx - 4), (UWORD)(ptr_y + 4), 9, 9, rim);
+        FillPixelArray(rp, (UWORD)(cx - 3), (UWORD)(ptr_y + 5), 7, 7, col32);
+    }
+
+    if (sel >= 0 && sel < ramp->count) {
+        const AimGradStop *st = &ramp->stops[sel];
+        char lbl[48];
+        snprintf(lbl, sizeof(lbl), "Stop #%ld Pos: %ld%%  Red: %ld",
+                 (long)(sel + 1), (long)((st->pos * 100 + 127) / 255), (long)st->color.r);
+        dlg_slider(rp, lx, sy +  0, 256, lbl, st->color.r, 0, 255);
+        snprintf(lbl, sizeof(lbl), "Green: %ld", (long)st->color.g);
+        dlg_slider(rp, lx, sy + 32, 256, lbl, st->color.g, 0, 255);
+        snprintf(lbl, sizeof(lbl), "Blue: %ld", (long)st->color.b);
+        dlg_slider(rp, lx, sy + 64, 256, lbl, st->color.b, 0, 255);
+        snprintf(lbl, sizeof(lbl), "Opacity: %ld%%", (long)((st->color.a * 100 + 127) / 255));
+        dlg_slider(rp, lx, sy + 96, 256, lbl, st->color.a, 0, 255);
+    }
+
+    dlg_button(rp, lx,       act_y, 82, 20, "Use FG", FALSE);
+    dlg_button(rp, lx + 87,  act_y, 82, 20, "+ Add",  ramp->count < AIM_MAX_GRAD_STOPS);
+    dlg_button(rp, lx + 174, act_y, 82, 20, "- Del",  ramp->count > 2);
+
+    dlg_button(rp, lx,       by, 124, 22, "OK",     TRUE);
+    dlg_button(rp, lx + 132, by, 124, 22, "Cancel", FALSE);
+}
+
+void amiga_dialog_gradient_editor(AmigaApp *app) {
+    if (!app) return;
+    AimGradientRamp edit = app->editor.grad_ramp;
+    if (edit.count < 2) {
+        aim_grad_ramp_preset(&edit, 1, app->editor.fg_color, app->editor.bg_color);
+    }
+    int32_t sel = 0;
+
+    int32_t ww = 284;
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 6;
+    int32_t wh = top_off + 286;
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,   (app->screen->Width - ww) / 2,
+        WA_Top,    (app->screen->Height - wh) / 2,
+        WA_Width,  ww,
+        WA_Height, wh,
+        WA_Title,  (ULONG)"Multi-Stop Gradient Editor",
+        WA_Flags,  WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                   WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
+        WA_IDCMP,  IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
+                   IDCMP_MOUSEMOVE | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) return;
+
+    int32_t lx    = dlg->BorderLeft + 10;
+    int32_t pre_y = dlg->BorderTop + 16;
+    int32_t bar_y = pre_y + 28;
+    int32_t sy    = bar_y + GEDIT_BAR_H + 34;
+    int32_t act_y = sy + 124;
+    int32_t by    = act_y + 28;
+    draw_grad_editor_dlg(dlg, &edit, sel, lx, pre_y, bar_y, sy, act_y, by);
+
+    BOOL ok = FALSE, done = FALSE;
+    int32_t drag_kind = 0; /* 0=none, 1=stop pointer, 2..5=R,G,B,A slider */
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_grad_editor_dlg(dlg, &edit, sel, lx, pre_y, bar_y, sy, act_y, by);
+            } else if (cl == IDCMP_MOUSEBUTTONS) {
+                if (code == SELECTDOWN) {
+                    if (mx >= lx && mx < lx + 256 && my >= pre_y && my < pre_y + 20) {
+                        const char *presets[AIM_GRAD_PRESET_COUNT];
+                        for (int i = 0; i < AIM_GRAD_PRESET_COUNT; i++) presets[i] = aim_grad_preset_name(i);
+                        int32_t ps = amiga_dropdown_popup(app, dlg, lx, pre_y + 20, 256,
+                                                          presets, AIM_GRAD_PRESET_COUNT, 0);
+                        if (ps >= 0) {
+                            aim_grad_ramp_preset(&edit, ps, app->editor.fg_color, app->editor.bg_color);
+                            sel = 0;
+                            draw_grad_editor_dlg(dlg, &edit, sel, lx, pre_y, bar_y, sy, act_y, by);
+                        }
+                    } else if (mx >= lx - 6 && mx <= lx + 262 &&
+                               my >= bar_y && my <= bar_y + GEDIT_BAR_H + 18) {
+                        /* Find closest stop pointer */
+                        int32_t best = 0, best_d = 9999;
+                        for (int32_t i = 0; i < edit.count; i++) {
+                            int32_t d = (lx + (int32_t)edit.stops[i].pos) - mx;
+                            if (d < 0) d = -d;
+                            if (d < best_d) { best_d = d; best = i; }
+                        }
+                        sel = best;
+                        drag_kind = 1;
+                        int32_t np = mx - lx;
+                        if (np < 0) np = 0;
+                        if (np > 255) np = 255;
+                        edit.stops[sel].pos = (uint8_t)np;
+                        draw_grad_editor_dlg(dlg, &edit, sel, lx, pre_y, bar_y, sy, act_y, by);
+                    } else if (mx >= lx && mx < lx + 256 && my >= sy - 4 && my <= sy + 114) {
+                        for (int i = 0; i < 4; i++) {
+                            int32_t y0 = sy + i * 32;
+                            if (my >= y0 - 4 && my <= y0 + 18) {
+                                drag_kind = 2 + i;
+                                uint8_t v = (uint8_t)dlg_slider_at(mx, lx, 256, 0, 255);
+                                if (i == 0) edit.stops[sel].color.r = v;
+                                else if (i == 1) edit.stops[sel].color.g = v;
+                                else if (i == 2) edit.stops[sel].color.b = v;
+                                else             edit.stops[sel].color.a = v;
+                                snprintf(edit.name, sizeof(edit.name), "Custom");
+                                draw_grad_editor_dlg(dlg, &edit, sel, lx, pre_y, bar_y, sy, act_y, by);
+                                break;
+                            }
+                        }
+                    } else if (my >= act_y && my < act_y + 20) {
+                        if (mx >= lx && mx < lx + 82) {
+                            edit.stops[sel].color = app->editor.fg_color;
+                            snprintf(edit.name, sizeof(edit.name), "Custom");
+                            draw_grad_editor_dlg(dlg, &edit, sel, lx, pre_y, bar_y, sy, act_y, by);
+                        } else if (mx >= lx + 87 && mx < lx + 169 && edit.count < AIM_MAX_GRAD_STOPS) {
+                            uint8_t np = 128;
+                            if (sel + 1 < edit.count) {
+                                np = (uint8_t)(((int32_t)edit.stops[sel].pos + (int32_t)edit.stops[sel + 1].pos) / 2);
+                            } else if (sel > 0) {
+                                np = (uint8_t)(((int32_t)edit.stops[sel - 1].pos + (int32_t)edit.stops[sel].pos) / 2);
+                            }
+                            AimPixel nc = aim_grad_ramp_sample(&edit, np);
+                            edit.stops[edit.count] = (AimGradStop){ np, nc };
+                            sel = edit.count;
+                            edit.count++;
+                            snprintf(edit.name, sizeof(edit.name), "Custom");
+                            draw_grad_editor_dlg(dlg, &edit, sel, lx, pre_y, bar_y, sy, act_y, by);
+                        } else if (mx >= lx + 174 && mx < lx + 256 && edit.count > 2) {
+                            for (int32_t i = sel; i < edit.count - 1; i++) edit.stops[i] = edit.stops[i + 1];
+                            edit.count--;
+                            if (sel >= edit.count) sel = edit.count - 1;
+                            snprintf(edit.name, sizeof(edit.name), "Custom");
+                            draw_grad_editor_dlg(dlg, &edit, sel, lx, pre_y, bar_y, sy, act_y, by);
+                        }
+                    } else if (my >= by && my < by + 22) {
+                        if (mx >= lx && mx < lx + 124) { ok = TRUE; done = TRUE; }
+                        else if (mx >= lx + 132 && mx < lx + 256) { done = TRUE; }
+                    }
+                } else if (code == SELECTUP) {
+                    drag_kind = 0;
+                }
+            } else if (cl == IDCMP_MOUSEMOVE && drag_kind > 0) {
+                if (drag_kind == 1) {
+                    int32_t np = mx - lx;
+                    if (np < 0) np = 0;
+                    if (np > 255) np = 255;
+                    edit.stops[sel].pos = (uint8_t)np;
+                    snprintf(edit.name, sizeof(edit.name), "Custom");
+                } else {
+                    uint8_t v = (uint8_t)dlg_slider_at(mx, lx, 256, 0, 255);
+                    if (drag_kind == 2)      edit.stops[sel].color.r = v;
+                    else if (drag_kind == 3) edit.stops[sel].color.g = v;
+                    else if (drag_kind == 4) edit.stops[sel].color.b = v;
+                    else                     edit.stops[sel].color.a = v;
+                    snprintf(edit.name, sizeof(edit.name), "Custom");
+                }
+                draw_grad_editor_dlg(dlg, &edit, sel, lx, pre_y, bar_y, sy, act_y, by);
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    if (ok) {
+        aim_grad_ramp_sort(&edit);
+        app->editor.grad_ramp = edit;
+        app->editor.grad_mode = AIM_GRAD_MULTI_STOP;
+    }
+}

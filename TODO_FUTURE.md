@@ -13,14 +13,14 @@ Everything from Milestones 1–7 and the original Nice-to-Haves is shipped in **
 
 ---
 
-## 2. Painting, Retouching & Typography
-- [ ] **Editable Text Layers (`.AIM` v4)**: Preserve text string, font name, size, alignment, and color as layer metadata so text layers can be edited or re-styled later without re-creating them (with automatic rasterization fallback).
-- [ ] **Dodge, Burn & Sponge Tools**: Local highlight/midtone/shadow exposure and saturation brush tools.
-- [ ] **Healing Brush**: Poisson/seamless texture-matching clone retouching.
-- [ ] **Symmetry Painting**: Toggleable Horizontal, Vertical, and Radial (mandala) live mirror painting guides.
-- [ ] **Bezier Pen / Paths Tool**: Draw smooth cubic Bézier curves with editable control handles; stroke path with active brush or convert path to anti-aliased selection.
-- [ ] **Extended Brush Engine**: Spacing %, Rotation angle, Size/Opacity jitter, live brush tip thumbnail preview in Tools & Options, and multi-tip `.abr` picker (choose any brush from an `.abr` pack instead of only the first).
-- [ ] **Multi-Stop Gradient Editor**: Custom color stops and opacity stops for gradients + saveable presets.
+## 2. Painting, Retouching & Typography (Completed)
+- [x] **Editable Text Layers (`.AIM` v4)**: Preserve text string, font name, size, alignment (Left/Center/Right), anchor, and color as layer metadata so text layers can be edited or re-styled later in-place with full Undo/Redo and automatic rasterization fallback (backward-compatible with `.AIM` v1–v3).
+- [x] **Dodge, Burn & Sponge Tools**: Local Shadows/Midtones/Highlights exposure (`Dodge` / `Burn`) and saturation (`Sponge` Saturate/Desaturate) brush tools.
+- [x] **Healing Brush**: Seamless texture-matching clone retouching (Alt-click source anchor; transfers high-frequency source detail while matching destination local tone).
+- [x] **Symmetry Painting**: Toggleable Horizontal, Vertical, Quad (4-Way), Radial 6-Way, and Radial 8-Way live mirror painting guides & mirrored strokes (`View -> Symmetry`).
+- [x] **Bezier Pen / Paths Tool**: Draw smooth cubic Bézier curves with editable tangent handles; stroke path with active brush or convert path to anti-aliased selection (`Stroke` / `To Sel` / `Clear`).
+- [x] **Extended Brush Engine**: Spacing %, Rotation angle, Size/Opacity jitter (`Brush Dynamics` dialog), live 22×22 brush tip thumbnail preview in Tools & Options, and multi-tip `.abr` v1/v2 picker dialog with live tip previews.
+- [x] **Multi-Stop Gradient Editor**: Custom color stops and opacity stops for gradients (`Multi-Stop` mode + `Edit Stops...` dialog with draggable stop pointers, RGBA/Alpha sliders, `Use FG`, `+ Add` / `- Del`, and 6 built-in presets).
 
 ---
 

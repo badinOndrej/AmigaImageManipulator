@@ -268,7 +268,8 @@ static void fpu_build_brush_dab(uint8_t *alpha_buf, int32_t diameter,
 
     float radius = (float)diameter * 0.5f;
     float center = radius - 0.5f;
-    float hard_r = radius * ((float)hardness / 255.0f);
+    float h = (float)hardness / 255.0f;
+    float hard_r = radius * (h * h);
     float inv_span = (radius > hard_r) ? (1.0f / (radius - hard_r)) : 0.0f;
     float flow_f = (float)flow;
 
@@ -286,8 +287,12 @@ static void fpu_build_brush_dab(uint8_t *alpha_buf, int32_t diameter,
             } else {
                 float t = (dist - hard_r) * inv_span;
                 if (t > 1.0f) t = 1.0f;
-                /* Smoothstep falloff */
-                alpha = 1.0f - (t * t * (3.0f - 2.0f * t));
+                float u = 1.0f - t;
+                float u2 = u * u;
+                float u3 = u2 * u;
+                float s_soft = u3;
+                float s_hard = u2 * (3.0f - 2.0f * u);
+                alpha = s_soft * (1.0f - h) + s_hard * h;
             }
             alpha_buf[y * diameter + x] = fpu_to_u8(alpha * flow_f);
         }

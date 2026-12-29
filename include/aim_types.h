@@ -57,22 +57,28 @@ typedef enum AimToolType {
     AIM_TOOL_MARQUEE,
     AIM_TOOL_ELLIPSE_SEL,
     AIM_TOOL_LASSO,
-    /* Row 2: Advanced Selections, Crop & Paint start */
+    /* Row 2: Advanced Selections, Crop & Bezier Pen */
     AIM_TOOL_POLY_SEL,
     AIM_TOOL_WAND,
     AIM_TOOL_CROP,
+    AIM_TOOL_PEN,
+    /* Row 3: Core Paint, Fill & Gradient */
     AIM_TOOL_BRUSH,
-    /* Row 3: Paint, Fill, Gradient & Eyedropper */
     AIM_TOOL_ERASER,
     AIM_TOOL_FILL,
     AIM_TOOL_GRADIENT,
+    /* Row 4: Sample & Retouch */
     AIM_TOOL_EYEDROPPER,
-    /* Row 4: Retouch & Vector Shapes */
     AIM_TOOL_CLONE,
+    AIM_TOOL_HEAL,
     AIM_TOOL_SMUDGE,
+    /* Row 5: Tone Tools & Line */
+    AIM_TOOL_DODGE,
+    AIM_TOOL_BURN,
+    AIM_TOOL_SPONGE,
     AIM_TOOL_LINE,
+    /* Row 6: Shapes & Text */
     AIM_TOOL_RECT,
-    /* Row 5: Ellipse & Text */
     AIM_TOOL_ELLIPSE,
     AIM_TOOL_TEXT,
     AIM_TOOL_COUNT
@@ -89,8 +95,40 @@ typedef enum AimGradientType {
 typedef enum AimGradientMode {
     AIM_GRAD_FG_BG = 0,
     AIM_GRAD_FG_TRANSPARENT,
+    AIM_GRAD_MULTI_STOP,
     AIM_GRAD_MODE_COUNT
 } AimGradientMode;
+
+typedef enum AimTextAlign {
+    AIM_TEXT_ALIGN_LEFT = 0,
+    AIM_TEXT_ALIGN_CENTER,
+    AIM_TEXT_ALIGN_RIGHT,
+    AIM_TEXT_ALIGN_COUNT
+} AimTextAlign;
+
+typedef enum AimToneRange {
+    AIM_TONE_SHADOWS = 0,
+    AIM_TONE_MIDTONES,
+    AIM_TONE_HIGHLIGHTS,
+    AIM_TONE_RANGE_COUNT
+} AimToneRange;
+
+typedef enum AimToneMode {
+    AIM_TONE_DODGE = 0,
+    AIM_TONE_BURN,
+    AIM_TONE_SPONGE_SAT,
+    AIM_TONE_SPONGE_DESAT
+} AimToneMode;
+
+typedef enum AimSymmetryMode {
+    AIM_SYM_NONE = 0,
+    AIM_SYM_HORIZ,
+    AIM_SYM_VERT,
+    AIM_SYM_QUAD,
+    AIM_SYM_RADIAL6,
+    AIM_SYM_RADIAL8,
+    AIM_SYM_COUNT
+} AimSymmetryMode;
 
 typedef enum AimMathMode {
     AIM_MATH_AUTO = 0,

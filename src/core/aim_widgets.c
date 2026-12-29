@@ -185,8 +185,8 @@ void aim_widget_color_wheel_pos(int32_t hue, uint8_t sat, int32_t size,
 }
 
 /*
- * 18 crisp 16x16 pixel-art tool icons (1-bit foreground glyph + automatic 1px shadow).
- * Ordered logically: Move -> Selections -> Crop -> Paint / Fill / Retouch / Shapes / Text.
+ * 23 crisp 16x16 pixel-art tool icons (1-bit foreground glyph + automatic 1px shadow).
+ * Ordered logically: Move -> Selections/Crop/Pen -> Paint/Fill/Grad -> Retouch/Tone -> Shapes/Text.
  */
 static const uint16_t TOOL_GLYPHS[AIM_TOOL_COUNT][16] = {
     /* 0: MOVE (4-way compass arrows) */
@@ -210,37 +210,52 @@ static const uint16_t TOOL_GLYPHS[AIM_TOOL_COUNT][16] = {
     /* 6: CROP (clean interlocking L-brackets with overhanging tails) */
     { 0x0000,0x1800,0x1800,0x7FF8,0x7FF8,0x1818,0x1818,0x1818,
       0x1818,0x1818,0x1818,0x1FFE,0x1FFE,0x0018,0x0018,0x0000 },
-    /* 7: BRUSH (classic artist paintbrush: slim handle, ferrule gap, S-curved wet bristles) */
+    /* 7: BEZIER PEN (crisp Bezier arch with apex/base anchor nodes & tangent handles) */
+    { 0x0000,0x03C0,0xC243,0xFE7F,0xC3C3,0x0420,0x0810,0x1008,
+      0x2004,0x2004,0x2004,0x700E,0x500A,0x700E,0x0000,0x0000 },
+    /* 8: BRUSH (classic artist paintbrush: slim handle, ferrule gap, S-curved wet bristles) */
     { 0x0000,0x0006,0x000E,0x001C,0x0038,0x0070,0x00E0,0x0180,
       0x0000,0x0780,0x0FC0,0x0FC0,0x0F80,0x3F00,0xFC00,0x7000 },
-    /* 8: ERASER (angled block eraser) */
+    /* 9: ERASER (angled block eraser) */
     { 0x0000,0x0000,0x00F0,0x01F8,0x03FC,0x07FE,0x0FFE,0x1FFC,
       0x3FF8,0x7FF0,0x7FE0,0x3FC0,0x1F80,0x0F00,0x3FFF,0x0000 },
-    /* 9: FILL (paint bucket pouring droplet) */
+    /* 10: FILL (paint bucket pouring droplet) */
     { 0x0180,0x0240,0x0420,0x0FF0,0x1FF8,0x3FFC,0x3FF6,0x1FE3,
       0x0FC3,0x0783,0x0303,0x0007,0x0007,0x0007,0x0002,0x0000 },
-    /* 10: GRADIENT (dithered fade ramp; overridden with true-color ramp below) */
+    /* 11: GRADIENT (dithered fade ramp; overridden with true-color ramp below) */
     { 0x0000,0x7FFE,0x7FE2,0x7FEE,0x7FE2,0x7FEA,0x7FC2,0x7FEA,
       0x7FC2,0x7FEA,0x7FC2,0x7FEA,0x7FC2,0x7FFE,0x0000,0x0000 },
-    /* 11: EYEDROPPER (rubber squeeze bulb + cross-flange + hollow glass pipette) */
+    /* 12: EYEDROPPER (rubber squeeze bulb + cross-flange + hollow glass pipette) */
     { 0x0000,0x000E,0x001E,0x003E,0x00BC,0x0078,0x00FC,0x0194,
       0x0320,0x0640,0x0C80,0x1900,0x3200,0x3C00,0x7000,0xC000 },
-    /* 12: CLONE STAMP (rubber stamp silhouette) */
+    /* 13: CLONE STAMP (rubber stamp silhouette) */
     { 0x0000,0x03C0,0x07E0,0x07E0,0x03C0,0x0180,0x0180,0x03C0,
       0x07E0,0x1FF8,0x3FFC,0x3FFC,0x0000,0x7FFE,0x7FFE,0x0000 },
-    /* 13: SMUDGE (slim pointing finger + curled hand) */
+    /* 14: HEALING BRUSH (horizontal Band-Aid with rounded ends, gauze pad & wing dots) */
+    { 0x0000,0x0000,0x0000,0x0000,0x3FFC,0x4242,0x9249,0x8241,
+      0x8241,0x9249,0x4242,0x3FFC,0x0000,0x0000,0x0000,0x0000 },
+    /* 15: SMUDGE (slim pointing finger + curled hand) */
     { 0x0000,0x0600,0x0600,0x0600,0x0600,0x0600,0x0640,0x07D0,
       0x27F0,0x6FF0,0x3FF0,0x1FF0,0x0FF0,0x07F0,0x03E0,0x0000 },
-    /* 14: LINE (exact 45-degree diagonal aligned with centered 3x3 endpoint nodes) */
+    /* 16: DODGE (classic darkroom lollipop wand) */
+    { 0x0000,0x0FC0,0x1FE0,0x3FF0,0x3FF0,0x3FF0,0x1FE0,0x0FC0,
+      0x01E0,0x00F0,0x0078,0x003C,0x001E,0x000E,0x0004,0x0000 },
+    /* 17: BURN (multi-tongue dynamic flame with inner flame cutout) */
+    { 0x0000,0x0080,0x0180,0x0380,0x03C8,0x23D8,0x37F8,0x7FF8,
+      0x7CFC,0x787C,0x7878,0x7338,0x3B70,0x1FE0,0x0FC0,0x0000 },
+    /* 18: SPONGE (3D isometric kitchen sponge with porous top & outlined base pad) */
+    { 0x0000,0x0000,0x03FC,0x0EF6,0x3DEE,0x6F7A,0x7DEC,0x77B8,
+      0x7FE8,0x4028,0x4030,0x7FE0,0x0000,0x0000,0x0000,0x0000 },
+    /* 19: LINE (exact 45-degree diagonal aligned with centered 3x3 endpoint nodes) */
     { 0x0000,0x7000,0x7000,0x7000,0x0800,0x0400,0x0200,0x0100,
       0x0080,0x0040,0x0020,0x0010,0x000E,0x000E,0x000E,0x0000 },
-    /* 15: RECT (solid-border rectangle) */
+    /* 20: RECT (solid-border rectangle) */
     { 0x0000,0x0000,0x7FFE,0x7FFE,0x6006,0x6006,0x6006,0x6006,
       0x6006,0x6006,0x6006,0x6006,0x7FFE,0x7FFE,0x0000,0x0000 },
-    /* 16: ELLIPSE (solid-border oval) */
+    /* 21: ELLIPSE (solid-border oval) */
     { 0x0000,0x0000,0x0FF0,0x3FFC,0x781E,0x6006,0xC003,0xC003,
       0xC003,0xC003,0x6006,0x781E,0x3FFC,0x0FF0,0x0000,0x0000 },
-    /* 17: TEXT (serif T) */
+    /* 22: TEXT (serif T) */
     { 0x0000,0x7FFE,0x7FFE,0x6186,0x4182,0x0180,0x0180,0x0180,
       0x0180,0x0180,0x0180,0x0180,0x0180,0x07E0,0x0FF0,0x0000 }
 };
@@ -378,10 +393,34 @@ const char *aim_grad_type_name(AimGradientType type) {
 
 const char *aim_grad_mode_name(AimGradientMode mode) {
     static const char *names[AIM_GRAD_MODE_COUNT] = {
-        "FG -> BG", "FG -> Alpha"
+        "FG -> BG", "FG -> Alpha", "Multi-Stop"
     };
     if ((int)mode < 0 || mode >= AIM_GRAD_MODE_COUNT) return "FG -> BG";
     return names[mode];
+}
+
+const char *aim_tone_range_name(AimToneRange range) {
+    static const char *names[AIM_TONE_RANGE_COUNT] = {
+        "Shadows", "Midtones", "Highlights"
+    };
+    if ((int)range < 0 || range >= AIM_TONE_RANGE_COUNT) return "Midtones";
+    return names[range];
+}
+
+const char *aim_symmetry_name(AimSymmetryMode mode) {
+    static const char *names[AIM_SYM_COUNT] = {
+        "Off", "Horizontal", "Vertical", "Quad (4-Way)", "Radial 6-Way", "Radial 8-Way"
+    };
+    if ((int)mode < 0 || mode >= AIM_SYM_COUNT) return "Off";
+    return names[mode];
+}
+
+const char *aim_text_align_name(AimTextAlign align) {
+    static const char *names[AIM_TEXT_ALIGN_COUNT] = {
+        "Left", "Center", "Right"
+    };
+    if ((int)align < 0 || align >= AIM_TEXT_ALIGN_COUNT) return "Left";
+    return names[align];
 }
 
 /* ---------- Preferences Persistence ---------- */

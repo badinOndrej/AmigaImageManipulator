@@ -181,10 +181,37 @@ bool aim_text_render_bitmap(const char *text, const char *font_name,
     return ok && *out_pixels != NULL && *out_w > 0 && *out_h > 0;
 }
 
-int32_t aim_text_render_layer(AimDocument *doc, const char *text,
-                              const char *font_name, int32_t font_size,
-                              int32_t doc_x, int32_t doc_y, AimPixel color) {
+static void stamp_text_pixels_into_layer(AimLayer *layer, const AimPixel *pix,
+                                         int32_t tw, int32_t th,
+                                         int32_t anchor_x, int32_t anchor_y,
+                                         AimTextAlign align) {
+    if (!layer || !layer->pixels || !pix) return;
+    int32_t draw_x = anchor_x;
+    if (align == AIM_TEXT_ALIGN_CENTER)     draw_x = anchor_x - tw / 2;
+    else if (align == AIM_TEXT_ALIGN_RIGHT) draw_x = anchor_x - tw;
+
+    for (int32_t y = 0; y < th; y++) {
+        int32_t dy = anchor_y + y;
+        if (dy < 0 || dy >= layer->height) continue;
+        for (int32_t x = 0; x < tw; x++) {
+            int32_t dx = draw_x + x;
+            if (dx < 0 || dx >= layer->width) continue;
+            AimPixel sp = pix[(size_t)y * (size_t)tw + (size_t)x];
+            if (sp.a > 0) {
+                layer->pixels[(size_t)dy * (size_t)layer->width + (size_t)dx] = sp;
+            }
+        }
+    }
+}
+
+int32_t aim_text_render_layer_ex(AimDocument *doc, const char *text,
+                                 const char *font_name, int32_t font_size,
+                                 int32_t doc_x, int32_t doc_y, AimPixel color,
+                                 AimTextAlign align) {
     if (!doc || !text || !text[0] || doc->layer_count >= AIM_MAX_LAYERS) return -1;
+    if (font_size < 8) font_size = 8;
+    if (font_size > 128) font_size = 128;
+    if ((int)align < 0 || align >= AIM_TEXT_ALIGN_COUNT) align = AIM_TEXT_ALIGN_LEFT;
 
     AimPixel *pix = NULL;
     int32_t tw = 0, th = 0;
@@ -201,21 +228,113 @@ int32_t aim_text_render_layer(AimDocument *doc, const char *text,
         return -1;
     }
 
-    for (int32_t y = 0; y < th; y++) {
-        int32_t dy = doc_y + y;
-        if (dy < 0 || dy >= doc->height) continue;
-        for (int32_t x = 0; x < tw; x++) {
-            int32_t dx = doc_x + x;
-            if (dx < 0 || dx >= doc->width) continue;
-            AimPixel sp = pix[(size_t)y * (size_t)tw + (size_t)x];
-            if (sp.a > 0) {
-                layer->pixels[(size_t)dy * (size_t)doc->width + (size_t)dx] = sp;
-            }
-        }
-    }
+    layer->is_text_layer = true;
+    snprintf(layer->text_string, sizeof(layer->text_string), "%s", text);
+    snprintf(layer->text_font, sizeof(layer->text_font), "%s",
+             (font_name && font_name[0]) ? font_name : "helvetica.font");
+    layer->text_size  = font_size;
+    layer->text_x     = doc_x;
+    layer->text_y     = doc_y;
+    layer->text_color = color;
+    layer->text_align = align;
+
+    stamp_text_pixels_into_layer(layer, pix, tw, th, doc_x, doc_y, align);
     free(pix);
 
     int32_t idx = aim_doc_insert_layer(doc, doc->active_layer + 1, layer);
     if (idx < 0) aim_layer_destroy(layer);
     return idx;
+}
+
+int32_t aim_text_render_layer(AimDocument *doc, const char *text,
+                              const char *font_name, int32_t font_size,
+                              int32_t doc_x, int32_t doc_y, AimPixel color) {
+    return aim_text_render_layer_ex(doc, text, font_name, font_size,
+                                    doc_x, doc_y, color, AIM_TEXT_ALIGN_LEFT);
+}
+
+bool aim_text_update_layer(AimDocument *doc, int32_t layer_index,
+                           const char *text, const char *font_name,
+                           int32_t font_size, AimPixel color, AimTextAlign align) {
+    if (!doc || layer_index < 0 || layer_index >= doc->layer_count) return false;
+    AimLayer *layer = doc->layers[layer_index];
+    if (!layer || layer->locked || !layer->is_text_layer || !text || !text[0]) return false;
+
+    if (font_size < 8) font_size = 8;
+    if (font_size > 128) font_size = 128;
+    if ((int)align < 0 || align >= AIM_TEXT_ALIGN_COUNT) align = AIM_TEXT_ALIGN_LEFT;
+
+    AimPixel *pix = NULL;
+    int32_t tw = 0, th = 0;
+    if (!aim_text_render_bitmap(text, font_name, font_size, color, &pix, &tw, &th)) {
+        free(pix);
+        return false;
+    }
+
+    aim_doc_undo_begin_snapshot(doc, "Edit Text");
+
+    aim_layer_clear(layer);
+    snprintf(layer->text_string, sizeof(layer->text_string), "%s", text);
+    snprintf(layer->text_font, sizeof(layer->text_font), "%s",
+             (font_name && font_name[0]) ? font_name : "helvetica.font");
+    layer->text_size  = font_size;
+    layer->text_color = color;
+    layer->text_align = align;
+    if (strncmp(layer->name, "Text: ", 6) == 0) {
+        snprintf(layer->name, sizeof(layer->name), "Text: %.36s", text);
+    }
+
+    stamp_text_pixels_into_layer(layer, pix, tw, th, layer->text_x, layer->text_y, align);
+    free(pix);
+
+    aim_doc_mark_all_dirty(doc);
+    doc->modified = true;
+    aim_doc_undo_commit(doc);
+    return true;
+}
+
+bool aim_text_layer_bounds(const AimLayer *layer, AimRect *out_doc_rect) {
+    if (!layer || !layer->is_text_layer || !layer->pixels || !out_doc_rect) return false;
+    int32_t min_x = layer->width, min_y = layer->height;
+    int32_t max_x = -1, max_y = -1;
+    for (int32_t y = 0; y < layer->height; y++) {
+        const AimPixel *row = layer->pixels + (size_t)y * (size_t)layer->width;
+        for (int32_t x = 0; x < layer->width; x++) {
+            if (row[x].a > 8U) {
+                if (x < min_x) min_x = x;
+                if (x > max_x) max_x = x;
+                if (y < min_y) min_y = y;
+                if (y > max_y) max_y = y;
+            }
+        }
+    }
+    if (max_x < min_x || max_y < min_y) {
+        int32_t est_h = layer->text_size > 8 ? layer->text_size : 16;
+        int32_t est_w = (int32_t)strlen(layer->text_string) * (est_h * 2 / 3);
+        if (est_w < 16) est_w = 16;
+        int32_t ax = layer->text_x;
+        if (layer->text_align == AIM_TEXT_ALIGN_CENTER)     ax -= est_w / 2;
+        else if (layer->text_align == AIM_TEXT_ALIGN_RIGHT) ax -= est_w;
+        *out_doc_rect = aim_rect_make(layer->offset_x + ax, layer->offset_y + layer->text_y, est_w, est_h);
+        return true;
+    }
+    *out_doc_rect = aim_rect_make(layer->offset_x + min_x, layer->offset_y + min_y,
+                                  max_x - min_x + 1, max_y - min_y + 1);
+    return true;
+}
+
+int32_t aim_text_hit_test(const AimDocument *doc, int32_t doc_x, int32_t doc_y) {
+    if (!doc) return -1;
+    for (int32_t i = doc->layer_count - 1; i >= 0; i--) {
+        const AimLayer *l = doc->layers[i];
+        if (!l || !l->visible || l->locked || !l->is_text_layer) continue;
+        AimRect r;
+        if (!aim_text_layer_bounds(l, &r)) continue;
+        int32_t pad = 6;
+        if (doc_x >= r.x - pad && doc_x < r.x + r.w + pad &&
+            doc_y >= r.y - pad && doc_y < r.y + r.h + pad) {
+            return i;
+        }
+    }
+    return -1;
 }

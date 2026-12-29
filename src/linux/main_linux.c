@@ -27,7 +27,7 @@
 #define TOP_BAR_H 34
 #define LEFT_W 212
 #define RIGHT_W 276
-#define ICON_SZ 32
+#define ICON_SZ 26
 #define CW_SIZE 136
 #define VB_W    18
 #define THUMB_W 28
@@ -180,8 +180,8 @@ int main(int argc, char **argv) {
     ed.pan_x = (canvas_area.w - ed.doc->width) / 2;
     ed.pan_y = (canvas_area.h - ed.doc->height) / 2;
 
-    /* Left panel: 4x4 icons + modal options + HSV wheel */
-    int opt_y = 224;
+    /* Left panel: 4x6 icons + modal options + HSV wheel */
+    int opt_y = 264;
     SDL_Rect sl_opt1 = { 12, opt_y + 18, 186, 13 };
     SDL_Rect sl_opt2 = { 12, opt_y + 52, 186, 13 };
     SDL_Rect sl_opt3 = { 12, opt_y + 86, 186, 13 };
@@ -190,9 +190,9 @@ int main(int argc, char **argv) {
     SDL_Rect btn_grev = { 12, opt_y + 70, 90, 22 };
     SDL_Rect btn_gdth = { 108, opt_y + 70, 90, 22 };
 
-    SDL_Rect rc_wheel = { 12, 356, CW_SIZE, CW_SIZE };
-    SDL_Rect rc_vbar  = { 158, 356, VB_W, CW_SIZE };
-    SDL_Rect rc_swap  = { 118, 504, 78, 22 };
+    SDL_Rect rc_wheel = { 12, 392, CW_SIZE, CW_SIZE };
+    SDL_Rect rc_vbar  = { 158, 392, VB_W, CW_SIZE };
+    SDL_Rect rc_swap  = { 118, 540, 78, 22 };
 
     int rx = WIN_W - RIGHT_W + 12;
     SDL_Rect dd_blend   = { rx, 56, 250, 22 };
@@ -570,7 +570,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 11; i++) draw_button(ren, top_btns[i], top_labels[i], i == 10 && aim_math_get()->is_fpu);
         draw_text(ren, WIN_W - 224, 13, aim_math_get()->is_fpu ? "ENGINE: FPU" : "ENGINE: INT68020", (SDL_Color){160,224,180,255});
 
-        /* Left: 4x4 RTG Icon Palette + Tooltip */
+        /* Left: 4x6 RTG Icon Palette + Tooltip */
         SDL_Color hdr = { 230, 234, 245, 255 };
         draw_text(ren, 12, 38, "TOOLS", hdr);
         for (int i = 0; i < AIM_TOOL_COUNT; i++) {
@@ -580,8 +580,8 @@ int main(int argc, char **argv) {
             blit_rgba(ren, icon_tex, icon_buf, ICON_SZ, ICON_SZ, ir);
         }
         SDL_SetRenderDrawColor(ren, 34, 37, 46, 255);
-        SDL_RenderFillRect(ren, &(SDL_Rect){ 12, 202, 186, 16 });
-        draw_text(ren, 18, 207, aim_tool_name(hovered_tool >= 0 ? (AimToolType)hovered_tool : ed.active_tool), hdr);
+        SDL_RenderFillRect(ren, &(SDL_Rect){ 12, 244, 186, 16 });
+        draw_text(ren, 18, 249, aim_tool_name(hovered_tool >= 0 ? (AimToolType)hovered_tool : ed.active_tool), hdr);
 
         /* Context-Sensitive Modal Tool Options */
         if (ed.active_tool == AIM_TOOL_GRADIENT) {
@@ -607,7 +607,7 @@ int main(int argc, char **argv) {
         }
 
         /* 24-bit HSV Color Wheel + Value Bar + Swatches */
-        draw_text(ren, 12, 342, "COLOR WHEEL", hdr);
+        draw_text(ren, 12, 378, "COLOR WHEEL", hdr);
         if (cached_val != 255) {
             aim_widget_render_color_wheel(wheel_buf, CW_SIZE, 255, aim_rgba(46, 49, 60, 255));
             cached_val = 255;
@@ -628,14 +628,14 @@ int main(int argc, char **argv) {
         SDL_RenderDrawRect(ren, &(SDL_Rect){ rc_vbar.x - 2, vmy - 2, VB_W + 4, 5 });
 
         SDL_SetRenderDrawColor(ren, ed.bg_color.r, ed.bg_color.g, ed.bg_color.b, 255);
-        SDL_RenderFillRect(ren, &(SDL_Rect){ 52, 508, 44, 20 });
+        SDL_RenderFillRect(ren, &(SDL_Rect){ 52, 544, 44, 20 });
         SDL_SetRenderDrawColor(ren, ed.fg_color.r, ed.fg_color.g, ed.fg_color.b, 255);
-        SDL_RenderFillRect(ren, &(SDL_Rect){ 12, 500, 44, 24 });
+        SDL_RenderFillRect(ren, &(SDL_Rect){ 12, 536, 44, 24 });
         SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
-        SDL_RenderDrawRect(ren, &(SDL_Rect){ 12, 500, 44, 24 });
+        SDL_RenderDrawRect(ren, &(SDL_Rect){ 12, 536, 44, 24 });
         draw_button(ren, rc_swap, "SWAP", false);
         for (int i = 0; i < AIM_SWATCH_COUNT; i++) {
-            SDL_Rect sr = { 12 + i * 23, 538, 20, 18 };
+            SDL_Rect sr = { 12 + i * 23, 574, 20, 18 };
             SDL_SetRenderDrawColor(ren, ed.swatches[i].r, ed.swatches[i].g, ed.swatches[i].b, 255);
             SDL_RenderFillRect(ren, &sr);
             SDL_SetRenderDrawColor(ren, 24, 26, 34, 255);

@@ -130,14 +130,14 @@ static bool io_rle_decompress(const uint8_t *src, size_t src_len,
     return o == units;
 }
 
-/* ---------- Native .aim layered project format (v3 with RLE layer compression) ---------- */
+/* ---------- Native .aim layered project format (v4: RLE + editable text metadata) ---------- */
 static AimError save_aim(AimDocument *doc, const char *path) {
     FILE *fp = fopen(path, "wb");
     if (!fp) return AIM_ERR_IO;
 
     uint8_t hdr[24];
     memcpy(hdr, "AIM1", 4);
-    put_be16(hdr + 4, 3); /* format version 3: v2 features + optional RLE layer compression */
+    put_be16(hdr + 4, 4); /* format version 4: v3 RLE + optional editable text metadata */
     put_be16(hdr + 6, 0);
     put_be32(hdr + 8,  (uint32_t)doc->width);
     put_be32(hdr + 12, (uint32_t)doc->height);
@@ -174,13 +174,14 @@ static AimError save_aim(AimDocument *doc, const char *path) {
         lhdr[64] = l->opacity;
         lhdr[65] = (uint8_t)l->blend_mode;
         lhdr[66] = l->visible ? 1 : 0;
-        /* flags: bit0=locked, bit1=alpha_locked, bit2=has_mask, bit3=mask_enabled, bit4=rle */
+        /* flags: bit0=locked, bit1=alpha_locked, bit2=has_mask, bit3=mask_enabled, bit4=rle, bit5=text */
         uint8_t flags = 0;
-        if (l->locked)       flags |= 0x01;
-        if (l->alpha_locked) flags |= 0x02;
-        if (l->mask)         flags |= 0x04;
-        if (l->mask_enabled) flags |= 0x08;
-        if (use_rle)         flags |= 0x10;
+        if (l->locked)        flags |= 0x01;
+        if (l->alpha_locked)  flags |= 0x02;
+        if (l->mask)          flags |= 0x04;
+        if (l->mask_enabled)  flags |= 0x08;
+        if (use_rle)          flags |= 0x10;
+        if (l->is_text_layer) flags |= 0x20;
         lhdr[67] = flags;
 
         bool ok = (fwrite(lhdr, 1, sizeof(lhdr), fp) == sizeof(lhdr));
@@ -201,6 +202,26 @@ static AimError save_aim(AimDocument *doc, const char *path) {
             } else {
                 ok = (fwrite(l->mask, 1, units, fp) == units);
             }
+        }
+        if (ok && l->is_text_layer) {
+            size_t flen = strlen(l->text_font);
+            size_t tlen = strlen(l->text_string);
+            if (flen > 255U) flen = 255U;
+            if (tlen > 1024U) tlen = 1024U;
+            uint8_t thdr[20];
+            put_be32(thdr + 0,  (uint32_t)l->text_x);
+            put_be32(thdr + 4,  (uint32_t)l->text_y);
+            put_be32(thdr + 8,  (uint32_t)l->text_size);
+            thdr[12] = l->text_color.r;
+            thdr[13] = l->text_color.g;
+            thdr[14] = l->text_color.b;
+            thdr[15] = l->text_color.a;
+            thdr[16] = (uint8_t)l->text_align;
+            thdr[17] = (uint8_t)flen;
+            put_be16(thdr + 18, (uint16_t)tlen);
+            ok = (fwrite(thdr, 1, sizeof(thdr), fp) == sizeof(thdr));
+            if (ok && flen > 0) ok = (fwrite(l->text_font, 1, flen, fp) == flen);
+            if (ok && tlen > 0) ok = (fwrite(l->text_string, 1, tlen, fp) == tlen);
         }
         free(p_comp);
         free(m_comp);
@@ -232,7 +253,7 @@ static AimDocument *load_aim(const char *path, AimError *err_out) {
     int32_t h = (int32_t)get_be32(hdr + 12);
     int32_t lcount = (int32_t)get_be32(hdr + 16);
     int32_t active = (int32_t)get_be32(hdr + 20);
-    if ((ver < 1 || ver > 3) || w <= 0 || h <= 0 || lcount <= 0 || lcount > AIM_MAX_LAYERS) {
+    if ((ver < 1 || ver > 4) || w <= 0 || h <= 0 || lcount <= 0 || lcount > AIM_MAX_LAYERS) {
         fclose(fp);
         if (err_out) *err_out = AIM_ERR_INVALID;
         return NULL;
@@ -337,6 +358,44 @@ static AimDocument *load_aim(const char *path, AimError *err_out) {
                 return NULL;
             }
             layer->mask_enabled = (flags & 0x08) != 0;
+        }
+        if (ver >= 4 && (flags & 0x20)) {
+            uint8_t thdr[20];
+            if (fread(thdr, 1, sizeof(thdr), fp) != sizeof(thdr)) {
+                aim_layer_destroy(layer);
+                fclose(fp);
+                aim_doc_destroy(doc);
+                if (err_out) *err_out = AIM_ERR_IO;
+                return NULL;
+            }
+            layer->is_text_layer = true;
+            layer->text_x     = (int32_t)get_be32(thdr + 0);
+            layer->text_y     = (int32_t)get_be32(thdr + 4);
+            layer->text_size  = (int32_t)get_be32(thdr + 8);
+            layer->text_color = aim_rgba(thdr[12], thdr[13], thdr[14], thdr[15]);
+            layer->text_align = (AimTextAlign)(thdr[16] < AIM_TEXT_ALIGN_COUNT ? thdr[16] : 0);
+            uint32_t flen = thdr[17];
+            uint32_t tlen = get_be16(thdr + 18);
+            memset(layer->text_font, 0, sizeof(layer->text_font));
+            memset(layer->text_string, 0, sizeof(layer->text_string));
+            if (flen > 0) {
+                uint32_t keep = flen < (sizeof(layer->text_font) - 1) ? flen : (uint32_t)(sizeof(layer->text_font) - 1);
+                if (fread(layer->text_font, 1, keep, fp) != keep) {
+                    aim_layer_destroy(layer); fclose(fp); aim_doc_destroy(doc);
+                    if (err_out) *err_out = AIM_ERR_IO;
+                    return NULL;
+                }
+                if (flen > keep) fseek(fp, (long)(flen - keep), SEEK_CUR);
+            }
+            if (tlen > 0) {
+                uint32_t keep = tlen < (sizeof(layer->text_string) - 1) ? tlen : (uint32_t)(sizeof(layer->text_string) - 1);
+                if (fread(layer->text_string, 1, keep, fp) != keep) {
+                    aim_layer_destroy(layer); fclose(fp); aim_doc_destroy(doc);
+                    if (err_out) *err_out = AIM_ERR_IO;
+                    return NULL;
+                }
+                if (tlen > keep) fseek(fp, (long)(tlen - keep), SEEK_CUR);
+            }
         }
         doc->layers[doc->layer_count++] = layer;
     }

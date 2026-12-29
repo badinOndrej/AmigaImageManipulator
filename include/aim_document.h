@@ -26,6 +26,12 @@ typedef struct AimCompressedLayer {
     AimBlendMode blend_mode;
     bool visible, locked, alpha_locked;
     bool has_mask, mask_enabled, editing_mask;
+    bool is_text_layer;
+    char text_string[128];
+    char text_font[48];
+    int32_t text_size, text_x, text_y;
+    AimPixel text_color;
+    AimTextAlign text_align;
     AimRleBuf pixels_rle;
     AimRleBuf mask_rle;
 } AimCompressedLayer;

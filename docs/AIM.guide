@@ -32,14 +32,15 @@ Intuition + GadTools + CyberGraphX).
 @{b}Key Highlights:@{ub}
  * Up to 64 independent 32-bit RGBA layers with per-layer 8-bit alpha masks
  * 12 Photoshop-compatible blend modes + full Porter-Duff alpha compositing
- * Unified Dark Studio floating UI: 4x5 RTG pixel-art tool icons, context-
+ * Unified Dark Studio floating UI: 4x6 RTG pixel-art tool icons, context-
    sensitive tool options, 24-bit HSV Color Wheel + swatches, visual layer
    thumbnails, custom dropdowns, and ASL Font & File requesters
  * Single 68020+ executable with runtime FPU detection (68881/68882/040/060)
    and zero FPU traps on FPU-less machines
- * Native built-in PNG, Baseline JPEG, compressed .AIM v3, 32-bit TGA,
-   24-bit BMP, PPM, and enhanced ByteRun1 / 8-bit Indexed IFF-ILBM support
- * RLE-compressed Undo/Redo history designed for classic Amiga Fast RAM
+ * Native built-in PNG, Baseline JPEG, compressed .AIM v4 (with editable text
+   layers), 32-bit TGA, 24-bit BMP, PPM, and enhanced ByteRun1 / 8-bit Indexed
+   IFF-ILBM support
+ * RLE-compressed Undo/Redo history with configurable Fast RAM budget & T: swap
 @endnode
 
 @node Requirements "2. System Requirements"
@@ -86,15 +87,28 @@ to @{b}ENVARC:AIM.prefs@{ub} via @{i}Project -> Save Window Prefs@{ui}.
 @endnode
 
 @node Tools "4. Studio UI & Tools"
-The floating @{b}Tools & Options@{ub} palette provides 18 custom RTG pixel-art tools
+The floating @{b}Tools & Options@{ub} palette provides 23 custom RTG pixel-art tools
 with context-sensitive options directly below the icon grid:
 
  * @{b}Brush / Eraser@{ub}     : Round, Calligraphy, Square, Chalk, Star, Splatter &
-                        loadable .abr/image tips; Size, Hardness, Opacity,
-                        Scatter, Angle Jitter + Intuition Tablet pressure!
- * @{b}Text Tool@{ub}          : Type text directly, pick any Amiga font via native ASL
-                        Font Selector, adjust Size (8-96px), with live true-
-                        color preview attached to cursor before stamping!
+                        loadable .abr/image tips (with multi-tip .abr picker!),
+                        live 22x22 tip thumbnail, Brush Dynamics dialog
+                        (Spacing, Rotation, Scatter, Angle/Size/Opacity jitter)
+                        + Intuition Tablet pressure!
+ * @{b}Symmetry Painting@{ub}  : View -> Symmetry enables live Horizontal, Vertical,
+                        Quad (4-Way), Radial 6-Way, and Radial 8-Way mirror
+                        painting guides across Brush, Eraser, Tone, and Line!
+ * @{b}Bezier Pen / Paths@{ub} : Click to place nodes, drag to pull cubic Bezier
+                        tangent handles; Stroke with active brush, convert To
+                        Sel, toggle Closed, Bksp=Pop, Ret=Stroke, Esc=Clear!
+ * @{b}Text Tool (.AIM v4)@{ub}: Editable Text Layers! Type text, pick any Amiga font
+                        via native ASL Font Selector, set Left/Center/Right
+                        align & Size (8-96px), with live cursor preview. Select
+                        any text layer ('T' badge) to Update or Rasterize!
+ * @{b}Dodge / Burn / Spg@{ub} : Local Shadows/Midtones/Highlights exposure (Dodge &
+                        Burn) and Saturate/Desaturate (Sponge) retouch tools
+ * @{b}Healing Brush@{ub}      : Alt-click source anchor; transfers source texture
+                        while seamlessly matching destination local tone
  * @{b}Flood Fill@{ub}         : Contiguous fill with adjustable Tolerance
  * @{b}Eyedropper@{ub}         : Sample composite canvas color into Foreground
  * @{b}Marquee / Ellipse@{ub}  : Rectangular & elliptical 8-bit selection masks
@@ -102,8 +116,9 @@ with context-sensitive options directly below the icon grid:
  * @{b}Magic Wand@{ub}         : Contiguous color selection (+Sample Merged)
  * @{b}Move Layer@{ub}         : Drag active layer offset freely
  * @{b}Line / Rect / Ellp@{ub} : Live rubber-band preview; Filled or Stroked border width
- * @{b}Gradient@{ub}           : Linear, Radial, Reflected, Diamond; FG->BG or FG->Alpha,
-                        Reverse toggle, and optional 4x4 Bayer dithering
+ * @{b}Gradient@{ub}           : Linear, Radial, Reflected, Diamond; FG->BG, FG->Alpha,
+                        or Multi-Stop Editor (custom color & opacity stops,
+                        6 built-in presets), Reverse toggle & 4x4 Bayer dither
  * @{b}Clone Stamp@{ub}        : Alt-click to set source point, paint to retouch
  * @{b}Smudge@{ub}             : Soft pixel-pickup blending with Strength slider
  * @{b}Crop Tool@{ub}          : Drag crop box with rule-of-thirds guides; Canvas or
@@ -171,10 +186,10 @@ From the @{b}Engine@{ub} menu you can:
 
 @node Formats "8. Supported File Formats"
 @{b}Native Built-In Load & Save (zero external libraries required):@{ub}
- * @{b}.AIM (v1/v2/v3)@{ub} : Lossless multi-layer project format preserving layer names,
-                     offsets, blend modes, opacity, locks, and 8-bit masks.
-                     Version 3 uses PackBits RLE layer compression (typically
-                     5x-10x smaller on Amiga partitions).
+ * @{b}.AIM (v1-v4)@{ub}    : Lossless multi-layer project format preserving layer names,
+                     offsets, blend modes, opacity, locks, 8-bit masks, and
+                     editable text layer metadata (v4). Uses PackBits RLE
+                     compression (typically 5x-10x smaller on Amiga partitions).
  * @{b}PNG@{ub}             : Full 32-bit RGBA save (DEFLATE + Sub filter) and full load
                      (1/2/4/8/16-bit Gray/RGB/Indexed+tRNS/GA/RGBA + Adam7).
  * @{b}JPEG@{ub}            : Pure-integer Baseline JFIF load & save (no third-party

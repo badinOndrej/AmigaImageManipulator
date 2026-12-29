@@ -226,9 +226,11 @@ void amiga_colorwheel_handle_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qu
             } else if (mx >= fgx + 60 && mx < fgx + 84 && my >= fgy && my < fgy + 22) {
                 aim_editor_reset_colors(&app->editor);
                 amiga_colorwheel_redraw(app);
+                amiga_panels_live_update_text(app);
             } else if (mx >= fgx && mx < fgx + 152 && my >= fgy && my < fgy + 26) {
                 aim_editor_swap_colors(&app->editor);
                 amiga_colorwheel_redraw(app);
+                amiga_panels_live_update_text(app);
             } else if (mx >= swx && my >= swy && my < swy + SW_H) {
                 int32_t idx = (mx - swx) / 19;
                 if (idx >= 0 && idx < AIM_SWATCH_COUNT) {
@@ -240,12 +242,16 @@ void amiga_colorwheel_handle_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qu
                         app->editor.fg_color = app->editor.swatches[idx];
                         aim_rgb_to_hsv(app->editor.fg_color, &app->editor.fg_hue,
                                        &app->editor.fg_sat, &app->editor.fg_val);
+                        amiga_panels_live_update_text(app);
                     }
                     amiga_colorwheel_redraw(app);
                 }
             }
         } else if (code == SELECTUP) {
-            app->color_drag_part = 0;
+            if (app->color_drag_part) {
+                app->color_drag_part = 0;
+                amiga_panels_live_update_text(app);
+            }
         }
     } else if (cl == IDCMP_MOUSEMOVE && app->color_drag_part) {
         if (app->color_drag_part == 1) apply_wheel_pick(app, mx, my, wx, wy);

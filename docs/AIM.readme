@@ -39,12 +39,15 @@ Features:
 - Up to 64 independent 32-bit RGBA layers with 12 Photoshop blend modes,
   per-layer 8-bit alpha masks, alpha-lock, rename, and live RTG thumbnails
 - Unified Dark Studio MDI UI: up to 8 open document windows with drag-and-drop
-  layer transfer, 4x5 RTG tool icons, live Text cursor preview, 24-bit HSV
+  layer transfer, 4x6 RTG tool icons, live Text cursor preview, 24-bit HSV
   Color Wheel + B/W reset, resizable/scrollable Layers, Tablet pressure, ARexx
-- 18 Tools: Move, Marquee, Ellipse Sel, Lasso, Polygon Sel, Magic Wand, Crop,
-  Brush (Round/Calligraphy/Square/Chalk/Star/Splatter + .abr/bitmap tips +
-  Scatter/Angle Jitter), Eraser, Fill, Gradient, Eyedropper, Clone, Smudge,
-  Line, Rectangle, Ellipse, and anti-aliased Text (diskfont + ASL Font)
+- 23 Tools: Move, Marquee, Ellipse Sel, Lasso, Polygon Sel, Magic Wand, Crop,
+  Bezier Pen (cubic curves + Stroke/To Sel), Brush (6 shapes, Spacing/Rotation
+  /Jitter dynamics, live tip preview, multi-tip .abr picker), Eraser, Fill,
+  Gradient (FG/BG, Alpha, Multi-Stop editor + 6 presets), Eyedropper, Clone,
+  Healing Brush, Smudge, Dodge, Burn, Sponge, Line, Rectangle, Ellipse, and
+  Editable Text Layers (.AIM v4, diskfont + ASL Font, Left/Center/Right align)
+- Symmetry Painting: Horizontal, Vertical, Quad, Radial 6-Way & 8-Way guides
 - Interactive live-preview Dark Studio filters: Gaussian/Motion/Radial Blur,
   Brightness/Contrast, HSL, 3-pointer Levels + Histogram, Color to Alpha,
   Sharpen, Unsharp Mask, Twirl, Wave, Pinch/Spherize, Concentric Ripple,
@@ -54,9 +57,9 @@ Features:
 - Single 68020+ binary with runtime FPU detection (68881/68882/040/060),
   zero FPU traps on FPU-less machines, and built-in EClock benchmarking
 - RLE-compressed Undo/Redo history & ARexx scripting port (AIM.1)
-- Native Load & Save: .AIM v3 (RLE multi-layer), 32-bit PNG, Baseline JPEG,
-  IFF-ILBM (24-bit, AGA HAM8, OCS/ECS HAM6, EHB 64-color, 1..8-bit Indexed),
-  TGA, BMP, PPM, plus Amiga DataTypes fallback
+- Native Load & Save: .AIM v4 (RLE multi-layer + editable text), 32-bit PNG,
+  Baseline JPEG, IFF-ILBM (24-bit, AGA HAM8, OCS/ECS HAM6, EHB 64-color,
+  1..8-bit Indexed), TGA, BMP, PPM, plus Amiga DataTypes fallback
 
 Contents:
   AIM.info                       - Workbench drawer icon (Planar + GlowIcon)

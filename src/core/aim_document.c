@@ -160,6 +160,14 @@ static AimCompressedLayer *comp_layer_capture(const AimLayer *src) {
     cl->has_mask = (src->mask != NULL);
     cl->mask_enabled = src->mask_enabled;
     cl->editing_mask = src->editing_mask;
+    cl->is_text_layer = src->is_text_layer;
+    memcpy(cl->text_string, src->text_string, sizeof(cl->text_string));
+    memcpy(cl->text_font, src->text_font, sizeof(cl->text_font));
+    cl->text_size  = src->text_size;
+    cl->text_x     = src->text_x;
+    cl->text_y     = src->text_y;
+    cl->text_color = src->text_color;
+    cl->text_align = src->text_align;
 
     size_t cnt = (size_t)src->width * (size_t)src->height;
     if (!rle_compress((const uint8_t *)src->pixels, cnt, sizeof(AimPixel), &cl->pixels_rle)) {
@@ -185,6 +193,14 @@ static AimLayer *comp_layer_restore(const AimCompressedLayer *cl) {
     l->visible = cl->visible;
     l->locked = cl->locked;
     l->alpha_locked = cl->alpha_locked;
+    l->is_text_layer = cl->is_text_layer;
+    memcpy(l->text_string, cl->text_string, sizeof(l->text_string));
+    memcpy(l->text_font, cl->text_font, sizeof(l->text_font));
+    l->text_size  = cl->text_size;
+    l->text_x     = cl->text_x;
+    l->text_y     = cl->text_y;
+    l->text_color = cl->text_color;
+    l->text_align = cl->text_align;
     if (!rle_decompress(&cl->pixels_rle, (uint8_t *)l->pixels, sizeof(AimPixel))) {
         aim_layer_destroy(l);
         return NULL;
@@ -276,12 +292,20 @@ static bool write_snap_fp(FILE *fp, const AimDocSnapshot *s) {
         if (fwrite(cl->name, 1, sizeof(cl->name), fp) != sizeof(cl->name)) return false;
         int32_t dims[4] = { cl->width, cl->height, cl->offset_x, cl->offset_y };
         if (fwrite(dims, sizeof(int32_t), 4, fp) != 4) return false;
-        uint8_t meta[8] = {
+        uint8_t meta[10] = {
             cl->opacity, (uint8_t)cl->blend_mode,
             cl->visible ? 1 : 0, cl->locked ? 1 : 0, cl->alpha_locked ? 1 : 0,
-            cl->has_mask ? 1 : 0, cl->mask_enabled ? 1 : 0, cl->editing_mask ? 1 : 0
+            cl->has_mask ? 1 : 0, cl->mask_enabled ? 1 : 0, cl->editing_mask ? 1 : 0,
+            cl->is_text_layer ? 1 : 0, (uint8_t)cl->text_align
         };
-        if (fwrite(meta, 1, 8, fp) != 8) return false;
+        if (fwrite(meta, 1, 10, fp) != 10) return false;
+        if (cl->is_text_layer) {
+            int32_t tdims[3] = { cl->text_size, cl->text_x, cl->text_y };
+            if (fwrite(tdims, sizeof(int32_t), 3, fp) != 3) return false;
+            if (fwrite(&cl->text_color, sizeof(AimPixel), 1, fp) != 1) return false;
+            if (fwrite(cl->text_font, 1, sizeof(cl->text_font), fp) != sizeof(cl->text_font)) return false;
+            if (fwrite(cl->text_string, 1, sizeof(cl->text_string), fp) != sizeof(cl->text_string)) return false;
+        }
         if (!write_rle_fp(fp, &cl->pixels_rle)) return false;
         if (cl->has_mask && !write_rle_fp(fp, &cl->mask_rle)) return false;
     }
@@ -307,11 +331,21 @@ static bool read_snap_fp(FILE *fp, AimDocSnapshot **out_s) {
         int32_t dims[4];
         if (fread(dims, sizeof(int32_t), 4, fp) != 4) { snapshot_free(s); return false; }
         cl->width = dims[0]; cl->height = dims[1]; cl->offset_x = dims[2]; cl->offset_y = dims[3];
-        uint8_t meta[8];
-        if (fread(meta, 1, 8, fp) != 8) { snapshot_free(s); return false; }
+        uint8_t meta[10];
+        if (fread(meta, 1, 10, fp) != 10) { snapshot_free(s); return false; }
         cl->opacity = meta[0]; cl->blend_mode = (AimBlendMode)meta[1];
         cl->visible = meta[2] != 0; cl->locked = meta[3] != 0; cl->alpha_locked = meta[4] != 0;
         cl->has_mask = meta[5] != 0; cl->mask_enabled = meta[6] != 0; cl->editing_mask = meta[7] != 0;
+        cl->is_text_layer = meta[8] != 0;
+        cl->text_align = (AimTextAlign)(meta[9] < AIM_TEXT_ALIGN_COUNT ? meta[9] : 0);
+        if (cl->is_text_layer) {
+            int32_t tdims[3];
+            if (fread(tdims, sizeof(int32_t), 3, fp) != 3) { snapshot_free(s); return false; }
+            cl->text_size = tdims[0]; cl->text_x = tdims[1]; cl->text_y = tdims[2];
+            if (fread(&cl->text_color, sizeof(AimPixel), 1, fp) != 1) { snapshot_free(s); return false; }
+            if (fread(cl->text_font, 1, sizeof(cl->text_font), fp) != sizeof(cl->text_font)) { snapshot_free(s); return false; }
+            if (fread(cl->text_string, 1, sizeof(cl->text_string), fp) != sizeof(cl->text_string)) { snapshot_free(s); return false; }
+        }
         if (!read_rle_fp(fp, &cl->pixels_rle)) { snapshot_free(s); return false; }
         if (cl->has_mask && !read_rle_fp(fp, &cl->mask_rle)) { snapshot_free(s); return false; }
     }

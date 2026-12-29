@@ -404,12 +404,18 @@ static void int_build_brush_dab(uint8_t *alpha_buf, int32_t diameter,
     }
 
     /* Coordinates in half-pixel fixed point (x2) to avoid fractions */
-    int32_t radius_x2 = diameter; /* radius = diameter/2 -> 2*r = diameter */
     int32_t center_x2 = diameter - 1;
-    /* Scale radius up by 256 for smooth falloff */
+    /* Scale radius up by 256 for smooth falloff.
+     * Quadratic hardness curve (h^2) matches Photoshop/GIMP feel:
+     *   0% hardness -> pure cubic airbrush falloff (1-t)^3 from center to rim
+     *  50% hardness -> 25% solid core + medium-soft feather
+     * 100% hardness -> crisp solid edge */
     uint32_t rad_fp8 = (uint32_t)diameter * 128U;
-    uint32_t hard_fp8 = (rad_fp8 * (uint32_t)hardness) / 255U;
+    uint32_t h_sq = ((uint32_t)hardness * (uint32_t)hardness + 127U) / 255U;
+    uint32_t hard_fp8 = (rad_fp8 * h_sq) / 255U;
     uint32_t span = rad_fp8 > hard_fp8 ? (rad_fp8 - hard_fp8) : 1U;
+    uint32_t h_mix = (uint32_t)hardness;
+    uint32_t inv_h = 255U - h_mix;
 
     for (int32_t y = 0; y < diameter; y++) {
         int32_t dy = (y * 2) - center_x2;
@@ -428,15 +434,17 @@ static void int_build_brush_dab(uint8_t *alpha_buf, int32_t diameter,
                 /* t in [0..256] where 0 = inner hard edge, 256 = outer edge */
                 uint32_t t = ((dist_fp8 - hard_fp8) << 8) / span;
                 if (t > 256U) t = 256U;
-                /* Smoothstep: 1 - (3t^2 - 2t^3) */
-                uint32_t t2 = (t * t) >> 8;
-                uint32_t t3 = (t2 * t) >> 8;
-                int32_t s = 256 - (int32_t)(3U * t2 - 2U * t3);
-                if (s < 0) s = 0;
-                if (s > 256) s = 256;
-                alpha = ((uint32_t)s * 255U) >> 8;
+                uint32_t u = 256U - t;
+                uint32_t u2 = (u * u) >> 8;
+                uint32_t u3 = (u2 * u) >> 8;
+                /* Soft airbrush profile u^3 blended with smoothstep 3u^2 - 2u^3 */
+                uint32_t s_soft = u3;
+                uint32_t s_hard = (3U * u2 > 2U * u3) ? (3U * u2 - 2U * u3) : 0U;
+                if (s_hard > 256U) s_hard = 256U;
+                uint32_t s = (s_soft * inv_h + s_hard * h_mix + 127U) / 255U;
+                alpha = (s * 255U) >> 8;
+                if (alpha > 255U) alpha = 255U;
             }
-            (void)radius_x2;
             alpha_buf[y * diameter + x] = (uint8_t)div255_u32(alpha * (uint32_t)flow);
         }
     }

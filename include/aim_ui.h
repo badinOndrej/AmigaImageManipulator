@@ -36,8 +36,9 @@ typedef struct AimEditorState {
     AimGradientMode grad_mode;
     bool grad_reverse;
     bool grad_dither;
+    AimGradientRamp grad_ramp;
 
-    /* Clone Stamp anchor & Smudge settings */
+    /* Clone Stamp / Healing anchor & Smudge settings */
     bool clone_has_src;
     int32_t clone_src_x;
     int32_t clone_src_y;
@@ -47,10 +48,27 @@ typedef struct AimEditorState {
     uint8_t smudge_strength;
     AimSmudgeState smudge;
 
+    /* Dodge / Burn / Sponge tone settings */
+    AimToneRange tone_range;
+    uint8_t tone_exposure;     /* 10..255 */
+    bool sponge_saturate;      /* true=Saturate, false=Desaturate */
+
+    /* Symmetry painting */
+    AimSymmetryMode sym_mode;
+    int32_t sym_cx;            /* <0 means auto canvas center */
+    int32_t sym_cy;
+
+    /* Bezier Pen / Paths state */
+    AimBezierNode path_nodes[AIM_MAX_PATH_NODES];
+    int32_t path_count;
+    bool path_closed;
+    int32_t path_active_node;
+
     /* Text tool defaults */
     char text_string[128];
     char font_name[48];
     int32_t font_size;
+    AimTextAlign text_align;
 
     /* Viewport zoom (100 = 1:1, 50 = 50%, 200 = 200%, 400 = 400%) & pan */
     int32_t zoom_pct;
@@ -115,13 +133,19 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y);
 void aim_editor_pointer_hover(AimEditorState *ed, int32_t doc_x, int32_t doc_y, bool inside);
 void aim_editor_set_pressure(AimEditorState *ed, uint8_t pressure, bool is_tablet);
 
-/* Polygon selection & interactive crop helpers */
+/* Polygon selection, Bezier path & interactive crop helpers */
 bool aim_editor_poly_add_vertex(AimEditorState *ed, int32_t doc_x, int32_t doc_y);
 bool aim_editor_poly_finish(AimEditorState *ed);
 void aim_editor_poly_pop_vertex(AimEditorState *ed);
 void aim_editor_poly_cancel(AimEditorState *ed);
 bool aim_editor_crop_apply(AimEditorState *ed);
 void aim_editor_crop_cancel(AimEditorState *ed);
+bool aim_editor_path_stroke(AimEditorState *ed);
+bool aim_editor_path_to_selection(AimEditorState *ed);
+void aim_editor_path_pop_node(AimEditorState *ed);
+void aim_editor_path_clear(AimEditorState *ed);
+int32_t aim_editor_symmetry_points(const AimEditorState *ed, int32_t x, int32_t y,
+                                   AimPoint out[8]);
 
 /* Helper: does active tool show a circular brush cursor? */
 bool aim_tool_uses_brush_cursor(AimToolType tool);

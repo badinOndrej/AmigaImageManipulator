@@ -1164,6 +1164,229 @@ static void test_module1_perf_cache_tiles_and_undo_budget(void) {
            hits1, top_delta, max_delta);
 }
 
+static void write_be16_t(FILE *fp, uint16_t v) {
+    uint8_t b[2] = { (uint8_t)(v >> 8), (uint8_t)(v & 0xFF) };
+    fwrite(b, 1, 2, fp);
+}
+static void write_be32_t(FILE *fp, uint32_t v) {
+    uint8_t b[4] = { (uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)(v & 0xFF) };
+    fwrite(b, 1, 4, fp);
+}
+
+static bool write_test_abr_v2(const char *path) {
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return false;
+    write_be16_t(fp, 2); /* ABR version 2 */
+    write_be16_t(fp, 2); /* 2 sampled brush tips */
+    const char *names[2] = { "StarNib", "BlockNib" };
+    for (int t = 0; t < 2; t++) {
+        uint32_t nlen = (uint32_t)strlen(names[t]) + 1U;
+        uint32_t bw = 8, bh = 8;
+        uint32_t bsize = 6U + 4U + nlen * 2U + 1U + 8U + 16U + 3U + bw * bh;
+        write_be16_t(fp, 2);     /* type 2 = sampled */
+        write_be32_t(fp, bsize);
+        write_be32_t(fp, 0);     /* misc */
+        write_be16_t(fp, 25);    /* spacing */
+        write_be32_t(fp, nlen);
+        for (uint32_t k = 0; k < nlen; k++) write_be16_t(fp, (uint16_t)(unsigned char)names[t][k]);
+        uint8_t aa = 1; fwrite(&aa, 1, 1, fp);
+        uint8_t sb[8] = {0}; fwrite(sb, 1, 8, fp);
+        write_be32_t(fp, 0); write_be32_t(fp, 0); write_be32_t(fp, bh); write_be32_t(fp, bw);
+        write_be16_t(fp, 8); /* 8-bit depth */
+        uint8_t comp = 0; fwrite(&comp, 1, 1, fp); /* uncompressed */
+        uint8_t pix[64];
+        memset(pix, t == 0 ? 120 : 240, sizeof(pix));
+        fwrite(pix, 1, sizeof(pix), fp);
+    }
+    fclose(fp);
+    return true;
+}
+
+static void test_module2_painting_retouch_typography(void) {
+    /* 1. Editable Text Layers + .AIM v4 roundtrip + Undo + Auto-Rasterize */
+    AimDocument *doc = aim_doc_create(160, 80, true);
+    int32_t tidx = aim_text_render_layer_ex(doc, "AMIGA", "topaz.font", 16, 80, 20,
+                                            aim_rgba(220, 30, 40, 255), AIM_TEXT_ALIGN_CENTER);
+    EXPECT(tidx == 1, "Created centered editable text layer");
+    AimLayer *tl = doc->layers[tidx];
+    EXPECT(tl->is_text_layer && strcmp(tl->text_string, "AMIGA") == 0 &&
+           strcmp(tl->text_font, "topaz.font") == 0 && tl->text_size == 16 &&
+           tl->text_align == AIM_TEXT_ALIGN_CENTER,
+           "Text layer preserved metadata");
+    EXPECT(aim_text_hit_test(doc, 80, 26) == tidx, "Text hit-test locates editable text layer");
+    EXPECT(aim_text_hit_test(doc, 4, 4) == -1, "Text hit-test misses empty canvas");
+
+    /* Verify 0% hardness brush is genuinely airbrush-soft at half-radius & matches INT vs FPU */
+    {
+        uint8_t dab_i[64 * 64], dab_f[64 * 64];
+        aim_math_get_int()->build_brush_dab(dab_i, 64, 0, 255);
+        aim_math_get_fpu()->build_brush_dab(dab_f, 64, 0, 255);
+        int max_dab_err = 0;
+        for (int k = 0; k < 64 * 64; k++) {
+            int e = abs_diff(dab_i[k], dab_f[k]);
+            if (e > max_dab_err) max_dab_err = e;
+        }
+        /* Half-radius pixel (x=48, y=32 -> t ~= 0.52) should be feathery (< 48/255, not 128!) */
+        EXPECT(dab_i[32 * 64 + 32] > 235 && dab_i[32 * 64 + 48] < 48 && dab_i[32 * 64 + 48] > 10,
+               "0% hardness brush has true soft airbrush falloff at half-radius");
+        EXPECT(max_dab_err <= 2, "0% hardness brush INT-vs-FPU parity <= 2");
+    }
+
+    EXPECT(aim_io_save(doc, "/tmp/aim_test_m2_v4.aim", AIM_FMT_AIM) == AIM_OK, "Save .AIM v4");
+    AimError err = AIM_OK;
+    AimDocument *reloaded = aim_io_load("/tmp/aim_test_m2_v4.aim", &err);
+    remove("/tmp/aim_test_m2_v4.aim");
+    EXPECT(reloaded != NULL && err == AIM_OK && reloaded->layer_count == 2, "Reload .AIM v4");
+    AimLayer *rtl = reloaded->layers[1];
+    EXPECT(rtl->is_text_layer && strcmp(rtl->text_string, "AMIGA") == 0 &&
+           strcmp(rtl->text_font, "topaz.font") == 0 && rtl->text_size == 16 &&
+           rtl->text_align == AIM_TEXT_ALIGN_CENTER && rtl->text_color.r == 220,
+           ".AIM v4 preserved full editable text metadata");
+
+    EXPECT(aim_text_update_layer(reloaded, 1, "RTG!", "helvetica.font", 20,
+                                 aim_rgba(20, 80, 240, 255), AIM_TEXT_ALIGN_LEFT),
+           "Update editable text layer in-place");
+    EXPECT(strcmp(reloaded->layers[1]->text_string, "RTG!") == 0 &&
+           reloaded->layers[1]->text_color.b == 240, "Updated text string & color");
+    EXPECT(aim_doc_undo(reloaded), "Undo text layer update");
+    EXPECT(strcmp(reloaded->layers[1]->text_string, "AMIGA") == 0 &&
+           reloaded->layers[1]->text_color.r == 220, "Undo restored original text metadata");
+
+    /* Painting on editable text layer triggers automatic rasterization */
+    AimBrush br;
+    aim_brush_init(&br);
+    reloaded->active_layer = 1;
+    aim_tool_stamp_dab(reloaded, &br, 20, 20, aim_rgba(0, 0, 0, 255), false);
+    EXPECT(!reloaded->layers[1]->is_text_layer, "Painting on text layer auto-rasterizes");
+    aim_doc_destroy(reloaded);
+    aim_doc_destroy(doc);
+
+    /* 2. Dodge, Burn & Sponge tools */
+    AimDocument *tdoc = aim_doc_create(64, 64, false);
+    aim_layer_fill(tdoc->layers[0], aim_rgba(160, 100, 80, 255));
+    br.diameter = 16; br.hardness = 255; br.opacity = 255;
+    aim_tool_tone_dab(tdoc, &br, 16, 16, AIM_TONE_DODGE, AIM_TONE_MIDTONES, 200);
+    aim_tool_tone_dab(tdoc, &br, 48, 16, AIM_TONE_BURN,  AIM_TONE_MIDTONES, 200);
+    aim_tool_tone_dab(tdoc, &br, 16, 48, AIM_TONE_SPONGE_DESAT, AIM_TONE_MIDTONES, 220);
+    aim_tool_tone_dab(tdoc, &br, 48, 48, AIM_TONE_SPONGE_SAT,   AIM_TONE_MIDTONES, 220);
+    AimPixel p_ddg, p_brn, p_des, p_sat;
+    aim_layer_get_pixel(tdoc->layers[0], 16, 16, &p_ddg);
+    aim_layer_get_pixel(tdoc->layers[0], 48, 16, &p_brn);
+    aim_layer_get_pixel(tdoc->layers[0], 16, 48, &p_des);
+    aim_layer_get_pixel(tdoc->layers[0], 48, 48, &p_sat);
+    EXPECT(p_ddg.r > 160 && p_ddg.g > 100, "Dodge lightened pixels");
+    EXPECT(p_brn.r < 160 && p_brn.g < 100, "Burn darkened pixels");
+    EXPECT((p_des.r - p_des.b) < (160 - 80), "Sponge desaturate reduced chroma");
+    EXPECT((p_sat.r - p_sat.b) > (160 - 80), "Sponge saturate boosted chroma");
+    aim_doc_destroy(tdoc);
+
+    /* 3. Healing Brush (transfers texture while matching target local tone) */
+    AimDocument *hdoc = aim_doc_create(64, 64, false);
+    for (int32_t y = 0; y < 64; y++) {
+        for (int32_t x = 0; x < 64; x++) {
+            if (x < 32) {
+                /* Bright textured left half (mean ~190, checker +/-20) */
+                uint8_t v = ((x + y) & 1) ? 210 : 170;
+                hdoc->layers[0]->pixels[(size_t)y * 64 + x] = aim_rgba(v, v, v, 255);
+            } else {
+                /* Dark flat right half (mean 60) */
+                hdoc->layers[0]->pixels[(size_t)y * 64 + x] = aim_rgba(60, 60, 60, 255);
+            }
+        }
+    }
+    br.diameter = 12; br.hardness = 255; br.opacity = 255;
+    aim_tool_heal_dab(hdoc, &br, 48, 32, 16, 32);
+    AimPixel hp0, hp1;
+    aim_layer_get_pixel(hdoc->layers[0], 48, 32, &hp0);
+    aim_layer_get_pixel(hdoc->layers[0], 49, 32, &hp1);
+    EXPECT(hp0.r >= 35 && hp0.r <= 90, "Healing brush matched dark target tone (~60)");
+    EXPECT(abs((int)hp0.r - (int)hp1.r) >= 20, "Healing brush transferred high-frequency texture");
+    aim_doc_destroy(hdoc);
+
+    /* 4. Symmetry Painting (Quad & Radial 8-Way) + Bezier Pen Tool */
+    AimEditorState ed;
+    aim_editor_init(&ed, 100, 100);
+    aim_layer_clear(ed.doc->layers[0]);
+    ed.active_tool = AIM_TOOL_BRUSH;
+    ed.brush.diameter = 4; ed.brush.hardness = 255; ed.brush.opacity = 255;
+    ed.fg_color = aim_rgba(255, 0, 0, 255);
+    ed.sym_mode = AIM_SYM_QUAD;
+    aim_editor_pointer_down(&ed, 20, 25);
+    aim_editor_pointer_up(&ed, 20, 25);
+    AimPixel q0, q1, q2, q3;
+    aim_layer_get_pixel(ed.doc->layers[0], 20, 25, &q0);
+    aim_layer_get_pixel(ed.doc->layers[0], 80, 25, &q1);
+    aim_layer_get_pixel(ed.doc->layers[0], 20, 75, &q2);
+    aim_layer_get_pixel(ed.doc->layers[0], 80, 75, &q3);
+    EXPECT(q0.a > 200 && q1.a > 200 && q2.a > 200 && q3.a > 200,
+           "Quad symmetry painted all 4 mirrored quadrants");
+    ed.sym_mode = AIM_SYM_RADIAL8;
+    AimPoint rpts[8];
+    EXPECT(aim_editor_symmetry_points(&ed, 80, 50, rpts) == 8, "Radial 8-way emits 8 points");
+    ed.sym_mode = AIM_SYM_NONE;
+
+    /* Bezier Pen: curve with tangent handle -> stroke + to selection */
+    aim_layer_clear(ed.doc->layers[0]);
+    ed.active_tool = AIM_TOOL_PEN;
+    aim_editor_pointer_down(&ed, 15, 50);
+    aim_editor_pointer_move(&ed, 15, 20); /* pull vertical tangent */
+    aim_editor_pointer_up(&ed, 15, 20);
+    aim_editor_pointer_down(&ed, 85, 50);
+    aim_editor_pointer_up(&ed, 85, 50);
+    aim_editor_pointer_down(&ed, 50, 85);
+    aim_editor_pointer_up(&ed, 50, 85);
+    EXPECT(ed.path_count == 3 && ed.path_nodes[0].has_handles, "Bezier path nodes + tangent handles recorded");
+    AimPoint flat[128];
+    int32_t fn = aim_tool_bezier_flatten(ed.path_nodes, ed.path_count, true, flat, 128);
+    EXPECT(fn > 16, "Cubic Bezier flattened smoothly");
+    ed.path_closed = true;
+    EXPECT(aim_editor_path_stroke(&ed), "Stroke Bezier path succeeded");
+    AimPixel bp = aim_rgba(0,0,0,0);
+    aim_layer_get_pixel(ed.doc->layers[0], 15, 50, &bp);
+    EXPECT(bp.a > 200 && bp.r > 200, "Stroked Bezier path painted pixels");
+    EXPECT(aim_editor_path_to_selection(&ed) && ed.doc->has_selection, "Bezier path converted to selection");
+    EXPECT(aim_doc_sel_alpha_at(ed.doc, 50, 55) == 255, "Bezier selection interior active");
+    aim_editor_shutdown(&ed);
+
+    /* 5. Extended Brush Engine + Multi-Tip .abr v2 Catalog/Picker */
+    EXPECT(write_test_abr_v2("/tmp/aim_test_m2.abr"), "Synthesized 2-tip .abr v2 file");
+    AimAbrCatalog cat;
+    EXPECT(aim_brush_abr_list("/tmp/aim_test_m2.abr", &cat), "Parsed .abr catalog");
+    EXPECT(cat.count == 2 && strcmp(cat.entries[0].name, "StarNib") == 0 &&
+           strcmp(cat.entries[1].name, "BlockNib") == 0 &&
+           cat.entries[1].width == 8 && cat.entries[1].height == 8,
+           "Catalog extracted both UTF-16BE brush names & dimensions");
+    EXPECT(aim_brush_load_abr_index(&br, "/tmp/aim_test_m2.abr", 1), "Loaded .abr tip index 1");
+    remove("/tmp/aim_test_m2.abr");
+    EXPECT(br.shape == AIM_BRUSH_CUSTOM && strcmp(br.custom_name, "BlockNib") == 0 &&
+           br.custom_tip[0] == 240, "Loaded tip #2 grayscale data");
+    br.rotation_deg = 45; br.size_jitter = 30; br.opacity_jitter = 25;
+    AimPixel prev[24 * 24];
+    aim_brush_render_preview(&br, prev, 24, aim_rgba(255, 255, 255, 255));
+    EXPECT(prev[12 * 24 + 12].r > 180, "Live brush tip thumbnail rendered center ink");
+    aim_brush_free(&br);
+
+    /* 6. Multi-Stop Gradient Presets, Sorting, Alpha Stops & Rendering */
+    AimGradientRamp ramp;
+    aim_grad_ramp_preset(&ramp, 5, aim_rgba(255, 0, 0, 255), aim_rgba(0, 0, 255, 255)); /* Fade Out */
+    AimPixel gs0 = aim_grad_ramp_sample(&ramp, 0);
+    AimPixel gs1 = aim_grad_ramp_sample(&ramp, 255);
+    EXPECT(gs0.r == 255 && gs0.a == 255 && gs1.b == 255 && gs1.a == 0,
+           "Multi-stop gradient samples RGBA color & opacity stops accurately");
+
+    AimDocument *gdoc = aim_doc_create(64, 32, false);
+    aim_grad_ramp_preset(&ramp, 0, aim_rgba(0,0,0,255), aim_rgba(255,255,255,255)); /* Rainbow */
+    aim_tool_gradient_ramp(gdoc, 0, 16, 63, 16, &ramp, AIM_GRAD_LINEAR, false, true);
+    AimPixel gl, gm, gr;
+    aim_layer_get_pixel(gdoc->layers[0], 1, 16, &gl);
+    aim_layer_get_pixel(gdoc->layers[0], 26, 16, &gm);
+    aim_layer_get_pixel(gdoc->layers[0], 62, 16, &gr);
+    EXPECT(gl.r > 200 && gm.g > 150 && gr.b > 180, "Multi-stop Rainbow gradient rendered smoothly");
+    aim_doc_destroy(gdoc);
+
+    printf("  [PASS] Module 2: Editable Text (.AIM v4), Dodge/Burn/Sponge, Healing Brush, Symmetry, Bezier Path, .abr Picker & Multi-Stop Gradient\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -1179,6 +1402,7 @@ int main(void) {
     test_milestone7_gimpify();
     test_nice_to_haves();
     test_module1_perf_cache_tiles_and_undo_budget();
+    test_module2_painting_retouch_typography();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

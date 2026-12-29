@@ -51,6 +51,14 @@ AimLayer *aim_layer_clone(const AimLayer *src, const char *new_name) {
     copy->alpha_locked = src->alpha_locked;
     copy->mask_enabled = src->mask_enabled;
     copy->editing_mask = src->editing_mask;
+    copy->is_text_layer = src->is_text_layer;
+    memcpy(copy->text_string, src->text_string, sizeof(copy->text_string));
+    memcpy(copy->text_font, src->text_font, sizeof(copy->text_font));
+    copy->text_size  = src->text_size;
+    copy->text_x     = src->text_x;
+    copy->text_y     = src->text_y;
+    copy->text_color = src->text_color;
+    copy->text_align = src->text_align;
     size_t count = (size_t)src->width * (size_t)src->height;
     memcpy(copy->pixels, src->pixels, count * sizeof(AimPixel));
     if (src->mask) {
@@ -69,6 +77,11 @@ void aim_layer_destroy(AimLayer *layer) {
     free(layer->pixels);
     free(layer->mask);
     free(layer);
+}
+
+void aim_layer_rasterize(AimLayer *layer) {
+    if (!layer) return;
+    layer->is_text_layer = false;
 }
 
 void aim_layer_fill(AimLayer *layer, AimPixel color) {

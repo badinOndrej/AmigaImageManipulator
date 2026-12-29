@@ -51,8 +51,11 @@ void aim_brush_init(AimBrush *brush) {
     brush->flow = 255;
     brush->spacing_pct = 20;
     brush->shape = AIM_BRUSH_ROUND;
+    brush->rotation_deg = 0;
     brush->scatter_pct = 0;
     brush->angle_jitter = 0;
+    brush->size_jitter = 0;
+    brush->opacity_jitter = 0;
     brush->rng_state = 0x12345678U;
 }
 
@@ -93,13 +96,89 @@ static uint32_t abr_be32(const uint8_t *p) {
            ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
 }
 
-/* Decode Photoshop .abr v1/v2 sampled brush tip (raw or PackBits RLE) */
-static bool try_load_abr_tip(AimBrush *brush, const char *path) {
+/* Decode a single Photoshop .abr v1/v2 sampled brush block into grayscale tip */
+static bool decode_abr_block(const uint8_t *data, size_t fsz, uint16_t ver,
+                             size_t pos, uint32_t bsize,
+                             uint8_t **out_tip, int32_t *out_w, int32_t *out_h,
+                             char *out_name, size_t name_sz) {
+    if (pos + bsize > fsz || bsize <= 32) return false;
+    size_t p = pos + 6; /* misc(4) + spacing(2) */
+    if (out_name && name_sz > 0) out_name[0] = '\0';
+    if (ver == 2 && p + 4 <= pos + bsize) {
+        uint32_t nlen = abr_be32(data + p);
+        p += 4;
+        if (p + (size_t)nlen * 2U > pos + bsize) return false;
+        if (out_name && name_sz > 1 && nlen > 0) {
+            size_t o = 0;
+            for (uint32_t k = 0; k < nlen && o + 1 < name_sz; k++) {
+                uint16_t ch = abr_be16(data + p + (size_t)k * 2U);
+                if (ch == 0) break;
+                out_name[o++] = (ch >= 32 && ch < 127) ? (char)ch : '_';
+            }
+            out_name[o] = '\0';
+        }
+        p += (size_t)nlen * 2U;
+    }
+    if (p + 1 + 8 + 16 + 3 > pos + bsize) return false;
+    p += 1 + 8; /* antialias + short bounds */
+    int32_t top    = (int32_t)abr_be32(data + p + 0);
+    int32_t left   = (int32_t)abr_be32(data + p + 4);
+    int32_t bottom = (int32_t)abr_be32(data + p + 8);
+    int32_t right  = (int32_t)abr_be32(data + p + 12);
+    p += 16;
+    uint16_t depth = abr_be16(data + p);
+    uint8_t  comp  = data[p + 2];
+    p += 3;
+    int32_t bw = right - left, bh = bottom - top;
+    if (depth != 8 || bw < 2 || bh < 2 || bw > 512 || bh > 512) return false;
+
+    if (out_w) *out_w = bw;
+    if (out_h) *out_h = bh;
+    if (!out_tip) return true; /* Header probe only */
+
+    uint8_t *tip = (uint8_t *)calloc((size_t)bw * (size_t)bh, 1);
+    if (!tip) return false;
+    bool ok = false;
+    if (comp == 0 && p + (size_t)bw * (size_t)bh <= pos + bsize) {
+        memcpy(tip, data + p, (size_t)bw * (size_t)bh);
+        ok = true;
+    } else if (comp == 1 && p + (size_t)bh * 2U <= pos + bsize) {
+        size_t rpos = p + (size_t)bh * 2U;
+        ok = true;
+        for (int32_t y = 0; y < bh && ok; y++) {
+            int32_t x = 0;
+            uint8_t *row = tip + (size_t)y * (size_t)bw;
+            while (x < bw && rpos < pos + bsize) {
+                int8_t n = (int8_t)data[rpos++];
+                if (n >= 0) {
+                    int32_t cnt = (int32_t)n + 1;
+                    if (rpos + (size_t)cnt > pos + bsize) { ok = false; break; }
+                    for (int32_t k = 0; k < cnt && x < bw; k++) row[x++] = data[rpos++];
+                } else if (n != -128) {
+                    int32_t cnt = 1 - (int32_t)n;
+                    if (rpos >= pos + bsize) { ok = false; break; }
+                    uint8_t v = data[rpos++];
+                    for (int32_t k = 0; k < cnt && x < bw; k++) row[x++] = v;
+                }
+            }
+        }
+    }
+    if (!ok) {
+        free(tip);
+        return false;
+    }
+    *out_tip = tip;
+    return true;
+}
+
+bool aim_brush_abr_list(const char *path, AimAbrCatalog *out) {
+    if (!path || !path[0] || !out) return false;
+    memset(out, 0, sizeof(*out));
     FILE *fp = fopen(path, "rb");
     if (!fp) return false;
     fseek(fp, 0, SEEK_END);
     long fsz = ftell(fp);
-    if (fsz < 32 || fsz > 2 * 1024 * 1024) { fclose(fp); return false; }
+    if (fsz < 32 || fsz > 4 * 1024 * 1024) { fclose(fp); return false; }
     fseek(fp, 0, SEEK_SET);
     uint8_t *data = (uint8_t *)malloc((size_t)fsz);
     if (!data || fread(data, 1, (size_t)fsz, fp) != (size_t)fsz) {
@@ -113,74 +192,69 @@ static bool try_load_abr_tip(AimBrush *brush, const char *path) {
         free(data);
         return false;
     }
+    out->version = ver;
 
     size_t pos = 4;
-    for (uint16_t bi = 0; bi < count && pos + 6 <= (size_t)fsz; bi++) {
+    for (uint16_t bi = 0; bi < count && pos + 6 <= (size_t)fsz && out->count < AIM_MAX_ABR_TIPS; bi++) {
         uint16_t btype = abr_be16(data + pos);
         uint32_t bsize = abr_be32(data + pos + 2);
         pos += 6;
         if (pos + bsize > (size_t)fsz) break;
-        if (btype == 2 && bsize > 32) {
-            /* Sampled brush: skip misc(4), spacing(2), optional name(v2), antialias(1), short bounds(8), long bounds(16), depth(2), comp(1) */
-            size_t p = pos + 6;
-            if (ver == 2 && p + 4 <= pos + bsize) {
-                uint32_t nlen = abr_be32(data + p);
-                p += 4 + (size_t)nlen * 2U;
-            }
-            if (p + 1 + 8 + 16 + 3 > pos + bsize) { pos += bsize; continue; }
-            p += 1 + 8; /* antialias + short bounds */
-            int32_t top    = (int32_t)abr_be32(data + p + 0);
-            int32_t left   = (int32_t)abr_be32(data + p + 4);
-            int32_t bottom = (int32_t)abr_be32(data + p + 8);
-            int32_t right  = (int32_t)abr_be32(data + p + 12);
-            p += 16;
-            uint16_t depth = abr_be16(data + p);
-            uint8_t  comp  = data[p + 2];
-            p += 3;
-            int32_t bw = right - left, bh = bottom - top;
-            if (depth == 8 && bw >= 2 && bh >= 2 && bw <= 512 && bh <= 512) {
-                uint8_t *tip = (uint8_t *)calloc((size_t)bw * (size_t)bh, 1);
-                if (!tip) { free(data); return false; }
-                bool ok = false;
-                if (comp == 0 && p + (size_t)bw * (size_t)bh <= pos + bsize) {
-                    memcpy(tip, data + p, (size_t)bw * (size_t)bh);
-                    ok = true;
-                } else if (comp == 1 && p + (size_t)bh * 2U <= pos + bsize) {
-                    size_t rpos = p + (size_t)bh * 2U;
-                    ok = true;
-                    for (int32_t y = 0; y < bh && ok; y++) {
-                        int32_t x = 0;
-                        uint8_t *row = tip + (size_t)y * (size_t)bw;
-                        while (x < bw && rpos < pos + bsize) {
-                            int8_t n = (int8_t)data[rpos++];
-                            if (n >= 0) {
-                                int32_t cnt = (int32_t)n + 1;
-                                if (rpos + (size_t)cnt > pos + bsize) { ok = false; break; }
-                                for (int32_t k = 0; k < cnt && x < bw; k++) row[x++] = data[rpos++];
-                            } else if (n != -128) {
-                                int32_t cnt = 1 - (int32_t)n;
-                                if (rpos >= pos + bsize) { ok = false; break; }
-                                uint8_t v = data[rpos++];
-                                for (int32_t k = 0; k < cnt && x < bw; k++) row[x++] = v;
-                            }
-                        }
-                    }
-                }
-                if (ok) {
-                    const char *base = strrchr(path, '/');
-                    if (!base) base = strrchr(path, ':');
-                    bool set_ok = aim_brush_set_custom_tip(brush, tip, bw, bh, base ? base + 1 : path);
-                    free(tip);
-                    free(data);
-                    return set_ok;
-                }
-                free(tip);
+        if (btype == 2) {
+            int32_t bw = 0, bh = 0;
+            char bname[32];
+            if (decode_abr_block(data, (size_t)fsz, ver, pos, bsize, NULL, &bw, &bh, bname, sizeof(bname))) {
+                AimAbrEntry *e = &out->entries[out->count];
+                if (bname[0]) snprintf(e->name, sizeof(e->name), "%s", bname);
+                else          snprintf(e->name, sizeof(e->name), "Tip #%u (%ux%u)",
+                                       (unsigned)(out->count + 1) & 0xFFU,
+                                       (unsigned)bw & 0x3FFU, (unsigned)bh & 0x3FFU);
+                e->width = bw;
+                e->height = bh;
+                e->block_offset = (uint32_t)pos;
+                e->block_size = bsize;
+                out->count++;
             }
         }
         pos += bsize;
     }
     free(data);
-    return false;
+    return out->count > 0;
+}
+
+bool aim_brush_load_abr_index(AimBrush *brush, const char *path, int32_t index) {
+    if (!brush || !path || !path[0] || index < 0) return false;
+    AimAbrCatalog cat;
+    if (!aim_brush_abr_list(path, &cat) || index >= cat.count) return false;
+
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return false;
+    fseek(fp, 0, SEEK_END);
+    long fsz = ftell(fp);
+    if (fsz < 32 || fsz > 4 * 1024 * 1024) { fclose(fp); return false; }
+    fseek(fp, 0, SEEK_SET);
+    uint8_t *data = (uint8_t *)malloc((size_t)fsz);
+    if (!data || fread(data, 1, (size_t)fsz, fp) != (size_t)fsz) {
+        free(data); fclose(fp); return false;
+    }
+    fclose(fp);
+
+    const AimAbrEntry *e = &cat.entries[index];
+    uint8_t *tip = NULL;
+    int32_t bw = 0, bh = 0;
+    bool ok = decode_abr_block(data, (size_t)fsz, cat.version,
+                               e->block_offset, e->block_size,
+                               &tip, &bw, &bh, NULL, 0);
+    free(data);
+    if (!ok || !tip) return false;
+
+    bool set_ok = aim_brush_set_custom_tip(brush, tip, bw, bh, e->name);
+    free(tip);
+    return set_ok;
+}
+
+static bool try_load_abr_tip(AimBrush *brush, const char *path) {
+    return aim_brush_load_abr_index(brush, path, 0);
 }
 
 bool aim_brush_load_tip_file(AimBrush *brush, const char *path) {
@@ -372,11 +446,71 @@ void aim_brush_ensure_cache(AimBrush *brush) {
     brush->cached_custom_gen = brush->custom_gen;
 }
 
+void aim_brush_render_preview(AimBrush *brush, AimPixel *buf, int32_t size, AimPixel fg_color) {
+    if (!brush || !buf || size < 8) return;
+    int32_t orig_d = brush->diameter;
+    int32_t prev_d = size - 4;
+    if (prev_d < 4) prev_d = 4;
+    /* Scale small brushes proportionally, clamp large ones to fit preview box */
+    int32_t draw_d = orig_d < prev_d ? orig_d : prev_d;
+    if (draw_d < 3) draw_d = 3;
+
+    brush->diameter = draw_d;
+    aim_brush_ensure_cache(brush);
+    uint8_t *dab = brush->dab_cache;
+    int32_t half = draw_d / 2;
+    int32_t ox = (size - draw_d) / 2;
+    int32_t oy = (size - draw_d) / 2;
+
+    bool do_rot = (brush->rotation_deg != 0 && brush->shape != AIM_BRUSH_ROUND);
+    int32_t sn = do_rot ? brush_sin_q8(brush->rotation_deg) : 0;
+    int32_t cs = do_rot ? brush_sin_q8(brush->rotation_deg + 90) : 256;
+
+    AimPixel bg = aim_rgba(36, 39, 49, 255);
+    AimPixel brd = aim_rgba(29, 32, 41, 255);
+    for (int32_t y = 0; y < size; y++) {
+        AimPixel *row = buf + (size_t)y * (size_t)size;
+        for (int32_t x = 0; x < size; x++) {
+            if (x == 0 || y == 0 || x == size - 1 || y == size - 1) {
+                row[x] = brd;
+                continue;
+            }
+            uint32_t a = 0;
+            int32_t lx = x - ox;
+            int32_t ly = y - oy;
+            if (dab && lx >= 0 && ly >= 0 && lx < draw_d && ly < draw_d) {
+                if (!do_rot) {
+                    a = dab[(size_t)ly * (size_t)draw_d + (size_t)lx];
+                } else {
+                    int32_t rdx = lx - half;
+                    int32_t rdy = ly - half;
+                    int32_t sx = half + ((rdx * cs + rdy * sn) >> 8);
+                    int32_t sy = half + ((-rdx * sn + rdy * cs) >> 8);
+                    if (sx >= 0 && sy >= 0 && sx < draw_d && sy < draw_d) {
+                        a = dab[(size_t)sy * (size_t)draw_d + (size_t)sx];
+                    }
+                }
+            }
+            if (a == 0U) {
+                row[x] = bg;
+            } else {
+                uint32_t inv = 255U - a;
+                row[x] = aim_rgba((uint8_t)div255(fg_color.r * a + bg.r * inv),
+                                  (uint8_t)div255(fg_color.g * a + bg.g * inv),
+                                  (uint8_t)div255(fg_color.b * a + bg.b * inv), 255);
+            }
+        }
+    }
+
+    brush->diameter = orig_d;
+}
+
 static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
                                  int32_t cx, int32_t cy, AimPixel color,
                                  bool erase, int32_t angle_deg) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked || !brush) return aim_rect_make(0, 0, 0, 0);
+    if (layer->is_text_layer) aim_layer_rasterize(layer);
 
     aim_brush_ensure_cache(brush);
     if (!brush->dab_cache) return aim_rect_make(0, 0, 0, 0);
@@ -395,6 +529,7 @@ static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
     if (eff_op == 0) return aim_rect_make(0, 0, 0, 0);
 
     bool edit_mask = layer->editing_mask && (layer->mask != NULL);
+    if (!edit_mask && layer->is_text_layer) aim_layer_rasterize(layer);
     uint8_t mask_target = erase ? 0 : color_luma(color);
     bool do_rot = (angle_deg != 0 && brush->shape != AIM_BRUSH_ROUND);
     int32_t sn = do_rot ? brush_sin_q8(angle_deg) : 0;
@@ -486,7 +621,7 @@ static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
 AimRect aim_tool_stamp_dab(AimDocument *doc, AimBrush *brush,
                            int32_t cx, int32_t cy, AimPixel color, bool erase) {
     if (!brush) return aim_rect_make(0, 0, 0, 0);
-    int32_t sx = cx, sy = cy, ang = 0;
+    int32_t sx = cx, sy = cy, ang = brush->rotation_deg;
     if (brush->scatter_pct > 0) {
         int32_t max_off = (brush->diameter * (int32_t)brush->scatter_pct) / 100;
         if (max_off > 0) {
@@ -499,10 +634,29 @@ AimRect aim_tool_stamp_dab(AimDocument *doc, AimBrush *brush,
         int32_t max_a = ((int32_t)brush->angle_jitter * 180) / 100;
         if (max_a > 0) {
             int32_t span = max_a * 2 + 1;
-            ang = (int32_t)(brush_rand(&brush->rng_state) % (uint32_t)span) - max_a;
+            ang += (int32_t)(brush_rand(&brush->rng_state) % (uint32_t)span) - max_a;
         }
     }
-    return stamp_dab_rotated(doc, brush, sx, sy, color, erase, ang);
+    int32_t orig_d = brush->diameter;
+    uint8_t orig_op = brush->opacity;
+    if (brush->size_jitter > 0 && orig_d > 2) {
+        uint32_t r = brush_rand(&brush->rng_state) % 101U;
+        uint32_t scale = 100U - ((uint32_t)brush->size_jitter * r) / 100U;
+        int32_t nd = (orig_d * (int32_t)scale) / 100;
+        if (nd < 1) nd = 1;
+        brush->diameter = nd;
+    }
+    if (brush->opacity_jitter > 0 && orig_op > 8) {
+        uint32_t r = brush_rand(&brush->rng_state) % 101U;
+        uint32_t scale = 100U - ((uint32_t)brush->opacity_jitter * r) / 100U;
+        uint32_t nop = ((uint32_t)orig_op * scale) / 100U;
+        if (nop < 4U) nop = 4U;
+        brush->opacity = (uint8_t)nop;
+    }
+    AimRect dirty = stamp_dab_rotated(doc, brush, sx, sy, color, erase, ang);
+    brush->diameter = orig_d;
+    brush->opacity = orig_op;
+    return dirty;
 }
 
 AimRect aim_tool_stroke_line(AimDocument *doc, AimBrush *brush,
@@ -554,6 +708,7 @@ AimRect aim_tool_flood_fill(AimDocument *doc, int32_t x, int32_t y,
     if (aim_doc_sel_alpha_at(doc, x, y) == 0) return aim_rect_make(0, 0, 0, 0);
 
     bool edit_mask = layer->editing_mask && (layer->mask != NULL);
+    if (!edit_mask && layer->is_text_layer) aim_layer_rasterize(layer);
     uint8_t mask_fill = color_luma(color);
     uint8_t seed_mask = 0;
     AimPixel seed = aim_rgba(0, 0, 0, 0);
@@ -669,6 +824,7 @@ AimRect aim_tool_draw_rect_shape(AimDocument *doc, AimRect rect,
     if (border_px < 1) border_px = 1;
 
     bool edit_mask = layer->editing_mask && (layer->mask != NULL);
+    if (!edit_mask && layer->is_text_layer) aim_layer_rasterize(layer);
     uint8_t mv = color_luma(color);
 
     for (int32_t y = target.y; y < target.y + target.h; y++) {
@@ -713,6 +869,7 @@ AimRect aim_tool_draw_ellipse_shape(AimDocument *doc, AimRect rect,
     int64_t irhs = irw2 * irh2;
 
     bool edit_mask = layer->editing_mask && (layer->mask != NULL);
+    if (!edit_mask && layer->is_text_layer) aim_layer_rasterize(layer);
     uint8_t mv = color_luma(color);
 
     for (int32_t y = target.y; y < target.y + target.h; y++) {
@@ -760,6 +917,7 @@ AimRect aim_tool_gradient(AimDocument *doc,
                          c0, c1, type, dither);
 
     bool edit_mask = layer->editing_mask && (layer->mask != NULL);
+    if (!edit_mask && layer->is_text_layer) aim_layer_rasterize(layer);
 
     for (int32_t y = 0; y < r.h; y++) {
         int32_t dy = r.y + y;
@@ -814,6 +972,7 @@ AimRect aim_tool_clone_dab(AimDocument *doc, AimBrush *brush,
                            int32_t src_x, int32_t src_y) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked || !brush) return aim_rect_make(0, 0, 0, 0);
+    if (layer->is_text_layer) aim_layer_rasterize(layer);
 
     aim_brush_ensure_cache(brush);
     if (!brush->dab_cache) return aim_rect_make(0, 0, 0, 0);
@@ -950,6 +1109,7 @@ static AimRect smudge_step_dab(AimDocument *doc, AimBrush *brush, AimSmudgeState
     if (!layer || layer->locked || !sm || !sm->active || !sm->pickup || !brush->dab_cache) {
         return aim_rect_make(0, 0, 0, 0);
     }
+    if (layer->is_text_layer) aim_layer_rasterize(layer);
     int32_t d = sm->diameter;
     if (d != brush->diameter) return aim_rect_make(0, 0, 0, 0);
 
@@ -1024,5 +1184,548 @@ AimRect aim_tool_smudge_stroke(AimDocument *doc, AimBrush *brush, AimSmudgeState
         AimRect r = smudge_step_dab(doc, brush, sm, px, py, strength);
         dirty = aim_rect_union(dirty, r);
     }
+    return dirty;
+}
+
+/* ---------- Multi-Stop Gradient Ramp Engine ---------- */
+
+static uint32_t isqrt_t(uint32_t n) {
+    uint32_t res = 0, bit = 1U << 30;
+    while (bit > n) bit >>= 2;
+    while (bit != 0) {
+        if (n >= res + bit) { n -= res + bit; res = (res >> 1) + bit; }
+        else res >>= 1;
+        bit >>= 2;
+    }
+    return res;
+}
+
+static const uint8_t BAYER4_T[4][4] = {
+    {  0,  8,  2, 10 },
+    { 12,  4, 14,  6 },
+    {  3, 11,  1,  9 },
+    { 15,  7, 13,  5 }
+};
+
+const char *aim_grad_preset_name(int32_t preset_idx) {
+    static const char *names[AIM_GRAD_PRESET_COUNT] = {
+        "Rainbow", "Sunset", "Amiga Copper", "Chrome", "Boing Red/Wht", "Fade Out"
+    };
+    if (preset_idx < 0 || preset_idx >= AIM_GRAD_PRESET_COUNT) return "Rainbow";
+    return names[preset_idx];
+}
+
+void aim_grad_ramp_sort(AimGradientRamp *ramp) {
+    if (!ramp) return;
+    if (ramp->count < 2) return;
+    if (ramp->count > AIM_MAX_GRAD_STOPS) ramp->count = AIM_MAX_GRAD_STOPS;
+    for (int32_t i = 1; i < ramp->count; i++) {
+        AimGradStop key = ramp->stops[i];
+        int32_t j = i - 1;
+        while (j >= 0 && ramp->stops[j].pos > key.pos) {
+            ramp->stops[j + 1] = ramp->stops[j];
+            j--;
+        }
+        ramp->stops[j + 1] = key;
+    }
+}
+
+void aim_grad_ramp_preset(AimGradientRamp *ramp, int32_t preset_idx, AimPixel fg, AimPixel bg) {
+    if (!ramp) return;
+    memset(ramp, 0, sizeof(*ramp));
+    snprintf(ramp->name, sizeof(ramp->name), "%s", aim_grad_preset_name(preset_idx));
+    switch (preset_idx) {
+    case 0: /* Rainbow */
+        ramp->count = 6;
+        ramp->stops[0] = (AimGradStop){   0, aim_rgba(235,  45,  45, 255) };
+        ramp->stops[1] = (AimGradStop){  51, aim_rgba(245, 196,  38, 255) };
+        ramp->stops[2] = (AimGradStop){ 102, aim_rgba( 52, 204,  88, 255) };
+        ramp->stops[3] = (AimGradStop){ 153, aim_rgba( 42, 192, 232, 255) };
+        ramp->stops[4] = (AimGradStop){ 204, aim_rgba( 68,  92, 232, 255) };
+        ramp->stops[5] = (AimGradStop){ 255, aim_rgba(196,  52, 224, 255) };
+        break;
+    case 1: /* Sunset */
+        ramp->count = 4;
+        ramp->stops[0] = (AimGradStop){   0, aim_rgba( 28,  18,  68, 255) };
+        ramp->stops[1] = (AimGradStop){  96, aim_rgba(168,  42, 108, 255) };
+        ramp->stops[2] = (AimGradStop){ 184, aim_rgba(244, 118,  52, 255) };
+        ramp->stops[3] = (AimGradStop){ 255, aim_rgba(255, 228, 128, 255) };
+        break;
+    case 2: /* Amiga Copper */
+        ramp->count = 5;
+        ramp->stops[0] = (AimGradStop){   0, aim_rgba( 12,  16,  56, 255) };
+        ramp->stops[1] = (AimGradStop){  80, aim_rgba( 40, 124, 214, 255) };
+        ramp->stops[2] = (AimGradStop){ 128, aim_rgba(240, 248, 255, 255) };
+        ramp->stops[3] = (AimGradStop){ 176, aim_rgba(220,  96,  28, 255) };
+        ramp->stops[4] = (AimGradStop){ 255, aim_rgba( 48,  16,  12, 255) };
+        break;
+    case 3: /* Chrome */
+        ramp->count = 5;
+        ramp->stops[0] = (AimGradStop){   0, aim_rgba( 32,  48,  84, 255) };
+        ramp->stops[1] = (AimGradStop){ 112, aim_rgba(232, 242, 255, 255) };
+        ramp->stops[2] = (AimGradStop){ 128, aim_rgba( 54,  40,  28, 255) };
+        ramp->stops[3] = (AimGradStop){ 178, aim_rgba(218, 168, 112, 255) };
+        ramp->stops[4] = (AimGradStop){ 255, aim_rgba(255, 252, 244, 255) };
+        break;
+    case 4: /* Boing Red/White */
+        ramp->count = 4;
+        ramp->stops[0] = (AimGradStop){   0, aim_rgba(218,  28,  32, 255) };
+        ramp->stops[1] = (AimGradStop){  86, aim_rgba(252, 252, 252, 255) };
+        ramp->stops[2] = (AimGradStop){ 170, aim_rgba(218,  28,  32, 255) };
+        ramp->stops[3] = (AimGradStop){ 255, aim_rgba(128,  12,  18, 255) };
+        break;
+    default: /* Fade Out (uses FG -> BG with opacity ramp) */
+        ramp->count = 3;
+        ramp->stops[0] = (AimGradStop){   0, aim_rgba(fg.r, fg.g, fg.b, 255) };
+        ramp->stops[1] = (AimGradStop){ 140, aim_rgba(bg.r, bg.g, bg.b, 180) };
+        ramp->stops[2] = (AimGradStop){ 255, aim_rgba(bg.r, bg.g, bg.b,   0) };
+        break;
+    }
+}
+
+AimPixel aim_grad_ramp_sample(const AimGradientRamp *ramp, uint8_t t) {
+    if (!ramp || ramp->count <= 0) return aim_rgba(0, 0, 0, 255);
+    if (ramp->count == 1 || t <= ramp->stops[0].pos) return ramp->stops[0].color;
+    if (t >= ramp->stops[ramp->count - 1].pos) return ramp->stops[ramp->count - 1].color;
+
+    for (int32_t i = 0; i < ramp->count - 1; i++) {
+        uint8_t p0 = ramp->stops[i].pos;
+        uint8_t p1 = ramp->stops[i + 1].pos;
+        if (t >= p0 && t <= p1) {
+            if (p1 <= p0) return ramp->stops[i].color;
+            uint32_t span = (uint32_t)(p1 - p0);
+            uint32_t f = ((uint32_t)(t - p0) * 255U + (span >> 1)) / span;
+            uint32_t inv = 255U - f;
+            AimPixel a = ramp->stops[i].color;
+            AimPixel b = ramp->stops[i + 1].color;
+            return aim_rgba(
+                (uint8_t)div255(a.r * inv + b.r * f),
+                (uint8_t)div255(a.g * inv + b.g * f),
+                (uint8_t)div255(a.b * inv + b.b * f),
+                (uint8_t)div255(a.a * inv + b.a * f));
+        }
+    }
+    return ramp->stops[ramp->count - 1].color;
+}
+
+AimRect aim_tool_gradient_ramp(AimDocument *doc,
+                               int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                               const AimGradientRamp *ramp,
+                               AimGradientType type, bool reverse, bool dither) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked || !ramp || ramp->count < 1) return aim_rect_make(0, 0, 0, 0);
+
+    AimRect r = aim_doc_effective_clip(doc);
+    if (aim_rect_empty(r)) return aim_rect_make(0, 0, 0, 0);
+
+    AimGradientRamp sorted = *ramp;
+    aim_grad_ramp_sort(&sorted);
+
+    int32_t rx0 = x0 - r.x, ry0 = y0 - r.y;
+    int32_t dx = x1 - x0, dy = y1 - y0;
+    int64_t len2 = (int64_t)dx * dx + (int64_t)dy * dy;
+    if (len2 < 1) len2 = 1;
+    int32_t rad = (int32_t)isqrt_t((uint32_t)(len2 > 0x7FFFFFFFLL ? 0x7FFFFFFFU : len2));
+    if (rad < 1) rad = 1;
+
+    bool edit_mask = layer->editing_mask && (layer->mask != NULL);
+    if (!edit_mask && layer->is_text_layer) aim_layer_rasterize(layer);
+    const AimMathOps *ops = aim_math_get();
+
+    for (int32_t y = 0; y < r.h; y++) {
+        int32_t dy_doc = r.y + y;
+        int32_t ly = dy_doc - layer->offset_y;
+        if (ly < 0 || ly >= layer->height) continue;
+        int32_t py = y - ry0;
+
+        for (int32_t x = 0; x < r.w; x++) {
+            int32_t dx_doc = r.x + x;
+            int32_t lx = dx_doc - layer->offset_x;
+            if (lx < 0 || lx >= layer->width) continue;
+
+            uint32_t sel_a = aim_doc_sel_alpha_at(doc, dx_doc, dy_doc);
+            if (sel_a == 0U) continue;
+
+            int32_t px = x - rx0;
+            int32_t t_q8 = 0;
+            if (type == AIM_GRAD_LINEAR) {
+                int64_t dot = (int64_t)px * dx + (int64_t)py * dy;
+                t_q8 = (int32_t)((dot * 255LL * 16LL) / len2);
+            } else if (type == AIM_GRAD_REFLECTED) {
+                int64_t dot = (int64_t)px * dx + (int64_t)py * dy;
+                if (dot < 0) dot = -dot;
+                t_q8 = (int32_t)((dot * 255LL * 16LL) / len2);
+            } else if (type == AIM_GRAD_RADIAL) {
+                uint32_t d = isqrt_t((uint32_t)((int64_t)px * px + (int64_t)py * py));
+                t_q8 = (int32_t)(((int64_t)d * 255LL * 16LL) / rad);
+            } else { /* AIM_GRAD_DIAMOND */
+                int32_t ax = px < 0 ? -px : px;
+                int32_t ay = py < 0 ? -py : py;
+                t_q8 = (int32_t)(((int64_t)(ax + ay) * 255LL * 16LL) / rad);
+            }
+            if (dither) {
+                t_q8 += (int32_t)BAYER4_T[y & 3][x & 3] - 8;
+            }
+            int32_t ti = t_q8 >> 4;
+            if (ti < 0) ti = 0;
+            if (ti > 255) ti = 255;
+            if (reverse) ti = 255 - ti;
+
+            AimPixel gp = aim_grad_ramp_sample(&sorted, (uint8_t)ti);
+            uint32_t sa = div255((uint32_t)gp.a * sel_a);
+            if (sa == 0U) continue;
+
+            if (edit_mask) {
+                uint8_t mv = color_luma(gp);
+                uint8_t old_m = layer->mask[(size_t)ly * (size_t)layer->width + (size_t)lx];
+                layer->mask[(size_t)ly * (size_t)layer->width + (size_t)lx] =
+                    (uint8_t)div255((uint32_t)mv * sa + (uint32_t)old_m * (255U - sa));
+                continue;
+            }
+
+            AimPixel *dst = &layer->pixels[(size_t)ly * (size_t)layer->width + (size_t)lx];
+            if (layer->alpha_locked) {
+                if (dst->a == 0) continue;
+                uint32_t inv_sa = 255U - sa;
+                dst->r = (uint8_t)div255(gp.r * sa + dst->r * inv_sa);
+                dst->g = (uint8_t)div255(gp.g * sa + dst->g * inv_sa);
+                dst->b = (uint8_t)div255(gp.b * sa + dst->b * inv_sa);
+            } else {
+                AimPixel src_px = aim_rgba(gp.r, gp.g, gp.b, (uint8_t)sa);
+                ops->blend_row(dst, &src_px, NULL, 1, AIM_BLEND_NORMAL, 255);
+            }
+        }
+    }
+
+    aim_doc_mark_dirty(doc, r);
+    doc->modified = true;
+    return r;
+}
+
+/* ---------- Healing Brush (Texture-Matching Seamless Retouching) ---------- */
+
+AimRect aim_tool_heal_dab(AimDocument *doc, AimBrush *brush,
+                          int32_t dst_x, int32_t dst_y,
+                          int32_t src_x, int32_t src_y) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked || !brush) return aim_rect_make(0, 0, 0, 0);
+    if (layer->is_text_layer) aim_layer_rasterize(layer);
+
+    aim_brush_ensure_cache(brush);
+    if (!brush->dab_cache) return aim_rect_make(0, 0, 0, 0);
+
+    int32_t d = brush->diameter;
+    int32_t half = d / 2;
+    int32_t dx0 = dst_x - half;
+    int32_t dy0 = dst_y - half;
+
+    AimRect clip = aim_doc_effective_clip(doc);
+    AimRect target = aim_rect_intersect(aim_rect_make(dx0, dy0, d, d), clip);
+    if (aim_rect_empty(target)) return aim_rect_make(0, 0, 0, 0);
+
+    size_t d2 = (size_t)d * (size_t)d;
+    AimPixel *spatch = (AimPixel *)calloc(d2, sizeof(AimPixel));
+    AimPixel *tpatch = (AimPixel *)calloc(d2, sizeof(AimPixel));
+    if (!spatch || !tpatch) {
+        free(spatch); free(tpatch);
+        return aim_rect_make(0, 0, 0, 0);
+    }
+
+    int32_t sx0 = src_x - half;
+    int32_t sy0 = src_y - half;
+    uint32_t s_r = 0, s_g = 0, s_b = 0, s_w = 0;
+    uint32_t t_r = 0, t_g = 0, t_b = 0, t_w = 0;
+
+    for (int32_t j = 0; j < d; j++) {
+        const uint8_t *drow = brush->dab_cache + (size_t)j * (size_t)d;
+        for (int32_t i = 0; i < d; i++) {
+            uint32_t w = drow[i];
+            AimPixel sp = aim_rgba(0, 0, 0, 0);
+            AimPixel tp = aim_rgba(0, 0, 0, 0);
+            aim_layer_get_pixel(layer, sx0 + i, sy0 + j, &sp);
+            aim_layer_get_pixel(layer, dx0 + i, dy0 + j, &tp);
+            spatch[(size_t)j * (size_t)d + (size_t)i] = sp;
+            tpatch[(size_t)j * (size_t)d + (size_t)i] = tp;
+            if (w > 0U && sp.a > 0U) {
+                uint32_t sw = div255(w * (uint32_t)sp.a);
+                s_r += sp.r * sw; s_g += sp.g * sw; s_b += sp.b * sw; s_w += sw;
+            }
+            if (w > 0U && tp.a > 0U) {
+                uint32_t tw = div255(w * (uint32_t)tp.a);
+                t_r += tp.r * tw; t_g += tp.g * tw; t_b += tp.b * tw; t_w += tw;
+            }
+        }
+    }
+
+    if (s_w == 0U) {
+        free(spatch); free(tpatch);
+        return aim_rect_make(0, 0, 0, 0);
+    }
+
+    int32_t sm_r = (int32_t)(s_r / s_w);
+    int32_t sm_g = (int32_t)(s_g / s_w);
+    int32_t sm_b = (int32_t)(s_b / s_w);
+    int32_t tm_r = (t_w > 0U) ? (int32_t)(t_r / t_w) : sm_r;
+    int32_t tm_g = (t_w > 0U) ? (int32_t)(t_g / t_w) : sm_g;
+    int32_t tm_b = (t_w > 0U) ? (int32_t)(t_b / t_w) : sm_b;
+
+    const AimMathOps *ops = aim_math_get();
+    for (int32_t y = target.y; y < target.y + target.h; y++) {
+        int32_t ly = y - layer->offset_y;
+        if (ly < 0 || ly >= layer->height) continue;
+        int32_t j = y - dy0;
+        const uint8_t *dab_row = brush->dab_cache + (size_t)j * (size_t)d;
+        const AimPixel *srow = spatch + (size_t)j * (size_t)d;
+        AimPixel *drow = layer->pixels + (size_t)ly * (size_t)layer->width;
+
+        for (int32_t x = target.x; x < target.x + target.w; x++) {
+            int32_t lx = x - layer->offset_x;
+            if (lx < 0 || lx >= layer->width) continue;
+            uint32_t sel_a = aim_doc_sel_alpha_at(doc, x, y);
+            if (sel_a == 0U) continue;
+
+            int32_t i = x - dx0;
+            AimPixel sp = srow[i];
+            if (sp.a == 0) continue;
+            uint32_t ma = div255((uint32_t)dab_row[i] * (uint32_t)brush->opacity);
+            if (sel_a < 255U) ma = div255(ma * sel_a);
+            if (ma == 0U) continue;
+
+            /* Transfer source high-frequency detail onto destination local tone */
+            AimPixel healed = aim_rgba(
+                aim_clamp_u8(tm_r + ((int32_t)sp.r - sm_r)),
+                aim_clamp_u8(tm_g + ((int32_t)sp.g - sm_g)),
+                aim_clamp_u8(tm_b + ((int32_t)sp.b - sm_b)),
+                sp.a);
+
+            AimPixel *dst = &drow[lx];
+            if (layer->alpha_locked) {
+                if (dst->a == 0) continue;
+                uint32_t eff = div255((uint32_t)healed.a * ma);
+                uint32_t inv = 255U - eff;
+                dst->r = (uint8_t)div255(healed.r * eff + dst->r * inv);
+                dst->g = (uint8_t)div255(healed.g * eff + dst->g * inv);
+                dst->b = (uint8_t)div255(healed.b * eff + dst->b * inv);
+            } else {
+                ops->blend_row(dst, &healed, NULL, 1, AIM_BLEND_NORMAL, (uint8_t)ma);
+            }
+        }
+    }
+
+    free(spatch);
+    free(tpatch);
+    aim_doc_mark_dirty(doc, target);
+    doc->modified = true;
+    return target;
+}
+
+AimRect aim_tool_heal_stroke(AimDocument *doc, AimBrush *brush,
+                             int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                             int32_t offset_x, int32_t offset_y) {
+    if (!doc || !brush) return aim_rect_make(0, 0, 0, 0);
+    int32_t dx = x1 - x0, dy = y1 - y0;
+    int32_t adx = dx < 0 ? -dx : dx;
+    int32_t ady = dy < 0 ? -dy : dy;
+    int32_t dist = adx > ady ? adx : ady;
+    int32_t step = (brush->diameter * brush->spacing_pct) / 100;
+    if (step < 1) step = 1;
+
+    AimRect dirty = aim_rect_make(0, 0, 0, 0);
+    int32_t nsteps = (dist == 0) ? 0 : (dist / step);
+    if (dist > 0 && nsteps < 1) nsteps = 1;
+    for (int32_t i = 0; i <= nsteps; i++) {
+        int32_t px = (nsteps == 0) ? x0 : (x0 + (dx * i) / nsteps);
+        int32_t py = (nsteps == 0) ? y0 : (y0 + (dy * i) / nsteps);
+        AimRect r = aim_tool_heal_dab(doc, brush, px, py, px + offset_x, py + offset_y);
+        dirty = aim_rect_union(dirty, r);
+    }
+    return dirty;
+}
+
+/* ---------- Dodge, Burn & Sponge Tone Tools ---------- */
+
+AimRect aim_tool_tone_dab(AimDocument *doc, AimBrush *brush,
+                          int32_t cx, int32_t cy,
+                          AimToneMode mode, AimToneRange range, uint8_t exposure) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked || !brush || exposure == 0) return aim_rect_make(0, 0, 0, 0);
+
+    bool edit_mask = layer->editing_mask && (layer->mask != NULL);
+    if (!edit_mask && layer->is_text_layer) aim_layer_rasterize(layer);
+
+    aim_brush_ensure_cache(brush);
+    if (!brush->dab_cache) return aim_rect_make(0, 0, 0, 0);
+
+    int32_t d = brush->diameter;
+    int32_t half = d / 2;
+    int32_t x0 = cx - half;
+    int32_t y0 = cy - half;
+
+    AimRect clip = aim_doc_effective_clip(doc);
+    AimRect target = aim_rect_intersect(aim_rect_make(x0, y0, d, d), clip);
+    if (aim_rect_empty(target)) return aim_rect_make(0, 0, 0, 0);
+
+    for (int32_t y = target.y; y < target.y + target.h; y++) {
+        int32_t ly = y - layer->offset_y;
+        if (ly < 0 || ly >= layer->height) continue;
+        const uint8_t *dab_row = brush->dab_cache + (size_t)(y - y0) * (size_t)d;
+        AimPixel *pix_row = layer->pixels + (size_t)ly * (size_t)layer->width;
+        uint8_t  *msk_row = edit_mask ? (layer->mask + (size_t)ly * (size_t)layer->width) : NULL;
+
+        for (int32_t x = target.x; x < target.x + target.w; x++) {
+            int32_t lx = x - layer->offset_x;
+            if (lx < 0 || lx >= layer->width) continue;
+            uint32_t sel_a = aim_doc_sel_alpha_at(doc, x, y);
+            if (sel_a == 0U) continue;
+
+            uint32_t ma = div255((uint32_t)dab_row[x - x0] * (uint32_t)exposure);
+            if (sel_a < 255U) ma = div255(ma * sel_a);
+            if (ma == 0U) continue;
+
+            if (edit_mask) {
+                int32_t m = msk_row[lx];
+                int32_t delta = (int32_t)(ma >> 2);
+                if (delta < 1) delta = 1;
+                if (mode == AIM_TONE_DODGE)     msk_row[lx] = aim_clamp_u8(m + delta);
+                else if (mode == AIM_TONE_BURN) msk_row[lx] = aim_clamp_u8(m - delta);
+                continue;
+            }
+
+            AimPixel *dst = &pix_row[lx];
+            if (dst->a == 0) continue;
+            int32_t lum = (int32_t)color_luma(*dst);
+
+            if (mode == AIM_TONE_DODGE || mode == AIM_TONE_BURN) {
+                int32_t rw = 255;
+                if (range == AIM_TONE_SHADOWS) {
+                    rw = 255 - lum;
+                } else if (range == AIM_TONE_MIDTONES) {
+                    int32_t dmid = lum - 128; if (dmid < 0) dmid = -dmid;
+                    rw = 255 - dmid * 2;
+                    if (rw < 0) rw = 0;
+                } else { /* AIM_TONE_HIGHLIGHTS */
+                    rw = lum;
+                }
+                uint32_t w = div255(ma * (uint32_t)(48 + (rw * 207) / 255));
+                uint32_t step = w >> 1;
+                if (step == 0U && w > 0U) step = 1U;
+                if (mode == AIM_TONE_DODGE) {
+                    dst->r = aim_clamp_u8((int32_t)dst->r + (int32_t)div255((uint32_t)(255 - dst->r) * step));
+                    dst->g = aim_clamp_u8((int32_t)dst->g + (int32_t)div255((uint32_t)(255 - dst->g) * step));
+                    dst->b = aim_clamp_u8((int32_t)dst->b + (int32_t)div255((uint32_t)(255 - dst->b) * step));
+                } else {
+                    dst->r = aim_clamp_u8((int32_t)dst->r - (int32_t)div255((uint32_t)dst->r * step));
+                    dst->g = aim_clamp_u8((int32_t)dst->g - (int32_t)div255((uint32_t)dst->g * step));
+                    dst->b = aim_clamp_u8((int32_t)dst->b - (int32_t)div255((uint32_t)dst->b * step));
+                }
+            } else if (mode == AIM_TONE_SPONGE_DESAT) {
+                uint32_t w = ma >> 1;
+                if (w == 0U && ma > 0U) w = 1U;
+                uint32_t inv = 255U - w;
+                dst->r = (uint8_t)div255((uint32_t)lum * w + (uint32_t)dst->r * inv);
+                dst->g = (uint8_t)div255((uint32_t)lum * w + (uint32_t)dst->g * inv);
+                dst->b = (uint8_t)div255((uint32_t)lum * w + (uint32_t)dst->b * inv);
+            } else { /* AIM_TONE_SPONGE_SAT */
+                int32_t w = (int32_t)(ma >> 1);
+                if (w == 0 && ma > 0U) w = 1;
+                dst->r = aim_clamp_u8((int32_t)dst->r + (((int32_t)dst->r - lum) * w) / 255);
+                dst->g = aim_clamp_u8((int32_t)dst->g + (((int32_t)dst->g - lum) * w) / 255);
+                dst->b = aim_clamp_u8((int32_t)dst->b + (((int32_t)dst->b - lum) * w) / 255);
+            }
+        }
+    }
+
+    aim_doc_mark_dirty(doc, target);
+    doc->modified = true;
+    return target;
+}
+
+AimRect aim_tool_tone_stroke(AimDocument *doc, AimBrush *brush,
+                             int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                             AimToneMode mode, AimToneRange range, uint8_t exposure) {
+    if (!doc || !brush) return aim_rect_make(0, 0, 0, 0);
+    int32_t dx = x1 - x0, dy = y1 - y0;
+    int32_t adx = dx < 0 ? -dx : dx;
+    int32_t ady = dy < 0 ? -dy : dy;
+    int32_t dist = adx > ady ? adx : ady;
+    int32_t step = (brush->diameter * brush->spacing_pct) / 100;
+    if (step < 1) step = 1;
+
+    AimRect dirty = aim_rect_make(0, 0, 0, 0);
+    int32_t nsteps = (dist == 0) ? 0 : (dist / step);
+    if (dist > 0 && nsteps < 1) nsteps = 1;
+    for (int32_t i = 0; i <= nsteps; i++) {
+        int32_t px = (nsteps == 0) ? x0 : (x0 + (dx * i) / nsteps);
+        int32_t py = (nsteps == 0) ? y0 : (y0 + (dy * i) / nsteps);
+        AimRect r = aim_tool_tone_dab(doc, brush, px, py, mode, range, exposure);
+        dirty = aim_rect_union(dirty, r);
+    }
+    return dirty;
+}
+
+/* ---------- Cubic Bezier Path Flattener & Stroker (Pure Integer) ---------- */
+
+int32_t aim_tool_bezier_flatten(const AimBezierNode *nodes, int32_t count, bool closed,
+                                AimPoint *out_pts, int32_t max_pts) {
+    if (!nodes || count < 1 || !out_pts || max_pts < 1) return 0;
+    if (count == 1) {
+        out_pts[0] = (AimPoint){ nodes[0].x, nodes[0].y };
+        return 1;
+    }
+
+    int32_t segs = closed ? count : (count - 1);
+    int32_t out_n = 0;
+    out_pts[out_n++] = (AimPoint){ nodes[0].x, nodes[0].y };
+
+    for (int32_t s = 0; s < segs && out_n < max_pts; s++) {
+        const AimBezierNode *a = &nodes[s];
+        const AimBezierNode *b = &nodes[(s + 1) % count];
+        int32_t p0x = a->x, p0y = a->y;
+        int32_t p1x = a->has_handles ? a->out_x : a->x;
+        int32_t p1y = a->has_handles ? a->out_y : a->y;
+        int32_t p2x = b->has_handles ? b->in_x  : b->x;
+        int32_t p2y = b->has_handles ? b->in_y  : b->y;
+        int32_t p3x = b->x, p3y = b->y;
+
+        if (!a->has_handles && !b->has_handles) {
+            if (out_n < max_pts) out_pts[out_n++] = (AimPoint){ p3x, p3y };
+            continue;
+        }
+
+        const int32_t STEPS = 16;
+        for (int32_t k = 1; k <= STEPS && out_n < max_pts; k++) {
+            int64_t t = k;
+            int64_t u = STEPS - k;
+            int64_t b0 = u * u * u;
+            int64_t b1 = 3 * u * u * t;
+            int64_t b2 = 3 * u * t * t;
+            int64_t b3 = t * t * t;
+            int32_t qx = (int32_t)((b0 * p0x + b1 * p1x + b2 * p2x + b3 * p3x + 2048) >> 12);
+            int32_t qy = (int32_t)((b0 * p0y + b1 * p1y + b2 * p2y + b3 * p3y + 2048) >> 12);
+            if (qx != out_pts[out_n - 1].x || qy != out_pts[out_n - 1].y) {
+                out_pts[out_n++] = (AimPoint){ qx, qy };
+            }
+        }
+    }
+    return out_n;
+}
+
+AimRect aim_tool_stroke_path(AimDocument *doc, AimBrush *brush,
+                             const AimBezierNode *nodes, int32_t count, bool closed,
+                             AimPixel color) {
+    if (!doc || !brush || !nodes || count < 2) return aim_rect_make(0, 0, 0, 0);
+    int32_t max_pts = (count + 1) * 16 + 4;
+    if (max_pts > 2048) max_pts = 2048;
+    AimPoint *pts = (AimPoint *)malloc((size_t)max_pts * sizeof(AimPoint));
+    if (!pts) return aim_rect_make(0, 0, 0, 0);
+
+    int32_t n = aim_tool_bezier_flatten(nodes, count, closed, pts, max_pts);
+    AimRect dirty = aim_rect_make(0, 0, 0, 0);
+    for (int32_t i = 0; i < n - 1; i++) {
+        AimRect r = aim_tool_stroke_line(doc, brush, pts[i].x, pts[i].y,
+                                         pts[i + 1].x, pts[i + 1].y, color, false);
+        dirty = aim_rect_union(dirty, r);
+    }
+    free(pts);
     return dirty;
 }

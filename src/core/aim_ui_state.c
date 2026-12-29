@@ -40,10 +40,21 @@ void aim_editor_init(AimEditorState *ed, int32_t doc_w, int32_t doc_h) {
     ed->grad_mode = AIM_GRAD_FG_BG;
     ed->grad_reverse = false;
     ed->grad_dither = true;
+    aim_grad_ramp_preset(&ed->grad_ramp, 1, ed->fg_color, ed->bg_color); /* Sunset default */
     ed->smudge_strength = 160;
+    ed->tone_range = AIM_TONE_MIDTONES;
+    ed->tone_exposure = 128;
+    ed->sponge_saturate = true;
+    ed->sym_mode = AIM_SYM_NONE;
+    ed->sym_cx = -1;
+    ed->sym_cy = -1;
+    ed->path_count = 0;
+    ed->path_closed = false;
+    ed->path_active_node = -1;
     snprintf(ed->text_string, sizeof(ed->text_string), "TEXT");
     snprintf(ed->font_name, sizeof(ed->font_name), "helvetica.font");
     ed->font_size = 24;
+    ed->text_align = AIM_TEXT_ALIGN_LEFT;
     ed->zoom_pct = 100;
     ed->pan_x = 0;
     ed->pan_y = 0;
@@ -85,6 +96,9 @@ void aim_editor_set_doc(AimEditorState *ed, AimDocument *new_doc) {
     ed->poly_active = false;
     ed->lasso_count = 0;
     ed->crop_has_rect = false;
+    ed->path_count = 0;
+    ed->path_closed = false;
+    ed->path_active_node = -1;
     aim_doc_mark_all_dirty(ed->doc);
     aim_doc_composite(ed->doc);
 }
@@ -147,6 +161,60 @@ void aim_editor_doc_to_view(const AimEditorState *ed, int32_t dx, int32_t dy,
     *vy = (dy * z) / 100 + ed->pan_y;
 }
 
+int32_t aim_editor_symmetry_points(const AimEditorState *ed, int32_t x, int32_t y,
+                                   AimPoint out[8]) {
+    if (!ed || !out) return 0;
+    out[0] = (AimPoint){ x, y };
+    if (!ed->doc || ed->sym_mode == AIM_SYM_NONE) return 1;
+
+    int32_t cx = (ed->sym_cx >= 0) ? ed->sym_cx : (ed->doc->width / 2);
+    int32_t cy = (ed->sym_cy >= 0) ? ed->sym_cy : (ed->doc->height / 2);
+    int32_t dx = x - cx;
+    int32_t dy = y - cy;
+
+    switch (ed->sym_mode) {
+    case AIM_SYM_HORIZ:
+        out[1] = (AimPoint){ cx - dx, y };
+        return 2;
+    case AIM_SYM_VERT:
+        out[1] = (AimPoint){ x, cy - dy };
+        return 2;
+    case AIM_SYM_QUAD:
+        out[1] = (AimPoint){ cx - dx, y };
+        out[2] = (AimPoint){ x, cy - dy };
+        out[3] = (AimPoint){ cx - dx, cy - dy };
+        return 4;
+    case AIM_SYM_RADIAL6: {
+        /* 60-degree integer rotations: cos60 = 128/256, sin60 = 222/256 */
+        static const int32_t C6[6] = { 256,  128, -128, -256, -128,  128 };
+        static const int32_t S6[6] = {   0,  222,  222,    0, -222, -222 };
+        for (int i = 1; i < 6; i++) {
+            out[i].x = cx + ((dx * C6[i] - dy * S6[i] + 128) >> 8);
+            out[i].y = cy + ((dx * S6[i] + dy * C6[i] + 128) >> 8);
+        }
+        return 6;
+    }
+    case AIM_SYM_RADIAL8: {
+        /* 45-degree integer rotations: cos45 = sin45 = 181/256 */
+        static const int32_t C8[8] = { 256, 181,   0, -181, -256, -181,    0,  181 };
+        static const int32_t S8[8] = {   0, 181, 256,  181,    0, -181, -256, -181 };
+        for (int i = 1; i < 8; i++) {
+            out[i].x = cx + ((dx * C8[i] - dy * S8[i] + 128) >> 8);
+            out[i].y = cy + ((dx * S8[i] + dy * C8[i] + 128) >> 8);
+        }
+        return 8;
+    }
+    default:
+        return 1;
+    }
+}
+
+static AimToneMode current_tone_mode(const AimEditorState *ed) {
+    if (ed->active_tool == AIM_TOOL_DODGE) return AIM_TONE_DODGE;
+    if (ed->active_tool == AIM_TOOL_BURN)  return AIM_TONE_BURN;
+    return ed->sponge_saturate ? AIM_TONE_SPONGE_SAT : AIM_TONE_SPONGE_DESAT;
+}
+
 static void apply_pressure_dab(AimEditorState *ed, int32_t x, int32_t y, bool erase) {
     int32_t orig_d = ed->brush.diameter;
     uint8_t orig_op = ed->brush.opacity;
@@ -159,7 +227,11 @@ static void apply_pressure_dab(AimEditorState *ed, int32_t x, int32_t y, bool er
         ed->brush.diameter = d;
         ed->brush.opacity = (uint8_t)op;
     }
-    aim_tool_stamp_dab(ed->doc, &ed->brush, x, y, ed->fg_color, erase);
+    AimPoint pts[8];
+    int32_t n = aim_editor_symmetry_points(ed, x, y, pts);
+    for (int32_t i = 0; i < n; i++) {
+        aim_tool_stamp_dab(ed->doc, &ed->brush, pts[i].x, pts[i].y, ed->fg_color, erase);
+    }
     ed->brush.diameter = orig_d;
     ed->brush.opacity = orig_op;
 }
@@ -177,9 +249,35 @@ static void apply_pressure_stroke(AimEditorState *ed, int32_t x0, int32_t y0,
         ed->brush.diameter = d;
         ed->brush.opacity = (uint8_t)op;
     }
-    aim_tool_stroke_line(ed->doc, &ed->brush, x0, y0, x1, y1, ed->fg_color, erase);
+    AimPoint p0[8], p1[8];
+    int32_t n = aim_editor_symmetry_points(ed, x0, y0, p0);
+    aim_editor_symmetry_points(ed, x1, y1, p1);
+    for (int32_t i = 0; i < n; i++) {
+        aim_tool_stroke_line(ed->doc, &ed->brush, p0[i].x, p0[i].y, p1[i].x, p1[i].y, ed->fg_color, erase);
+    }
     ed->brush.diameter = orig_d;
     ed->brush.opacity = orig_op;
+}
+
+static void apply_tone_dab_sym(AimEditorState *ed, int32_t x, int32_t y) {
+    AimToneMode tm = current_tone_mode(ed);
+    AimPoint pts[8];
+    int32_t n = aim_editor_symmetry_points(ed, x, y, pts);
+    for (int32_t i = 0; i < n; i++) {
+        aim_tool_tone_dab(ed->doc, &ed->brush, pts[i].x, pts[i].y,
+                          tm, ed->tone_range, ed->tone_exposure);
+    }
+}
+
+static void apply_tone_stroke_sym(AimEditorState *ed, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+    AimToneMode tm = current_tone_mode(ed);
+    AimPoint p0[8], p1[8];
+    int32_t n = aim_editor_symmetry_points(ed, x0, y0, p0);
+    aim_editor_symmetry_points(ed, x1, y1, p1);
+    for (int32_t i = 0; i < n; i++) {
+        aim_tool_tone_stroke(ed->doc, &ed->brush, p0[i].x, p0[i].y, p1[i].x, p1[i].y,
+                             tm, ed->tone_range, ed->tone_exposure);
+    }
 }
 
 void aim_editor_set_pressure(AimEditorState *ed, uint8_t pressure, bool is_tablet) {
@@ -212,20 +310,63 @@ void aim_editor_pointer_down_ex(AimEditorState *ed, int32_t doc_x, int32_t doc_y
         apply_pressure_dab(ed, doc_x, doc_y, ed->active_tool == AIM_TOOL_ERASER);
         break;
     case AIM_TOOL_CLONE:
+    case AIM_TOOL_HEAL:
         if (alt_held || !ed->clone_has_src) {
             ed->clone_src_x = doc_x;
             ed->clone_src_y = doc_y;
             ed->clone_has_src = true;
             ed->dragging = false;
             snprintf(ed->status_text, sizeof(ed->status_text),
-                     "Clone source set to (%ld, %ld)", (long)doc_x, (long)doc_y);
+                     "%s source set to (%ld, %ld)",
+                     ed->active_tool == AIM_TOOL_HEAL ? "Heal" : "Clone",
+                     (long)doc_x, (long)doc_y);
         } else {
             ed->clone_offset_x = ed->clone_src_x - doc_x;
             ed->clone_offset_y = ed->clone_src_y - doc_y;
             aim_doc_undo_begin_region(ed->doc, ed->doc->active_layer,
-                                      aim_doc_effective_clip(ed->doc), "Clone Stamp");
-            aim_tool_clone_dab(ed->doc, &ed->brush, doc_x, doc_y,
-                               ed->clone_src_x, ed->clone_src_y);
+                                      aim_doc_effective_clip(ed->doc),
+                                      ed->active_tool == AIM_TOOL_HEAL ? "Healing Brush" : "Clone Stamp");
+            if (ed->active_tool == AIM_TOOL_HEAL) {
+                aim_tool_heal_dab(ed->doc, &ed->brush, doc_x, doc_y,
+                                  ed->clone_src_x, ed->clone_src_y);
+            } else {
+                aim_tool_clone_dab(ed->doc, &ed->brush, doc_x, doc_y,
+                                   ed->clone_src_x, ed->clone_src_y);
+            }
+        }
+        break;
+    case AIM_TOOL_DODGE:
+    case AIM_TOOL_BURN:
+    case AIM_TOOL_SPONGE:
+        aim_doc_undo_begin_region(ed->doc, ed->doc->active_layer,
+                                  aim_doc_effective_clip(ed->doc),
+                                  aim_tool_name(ed->active_tool));
+        apply_tone_dab_sym(ed, doc_x, doc_y);
+        break;
+    case AIM_TOOL_PEN:
+        if (ed->path_closed) {
+            ed->path_count = 0;
+            ed->path_closed = false;
+        }
+        /* Click near node 0 when >= 3 nodes closes the Bezier path */
+        if (ed->path_count >= 3) {
+            int32_t dx0 = doc_x - ed->path_nodes[0].x; if (dx0 < 0) dx0 = -dx0;
+            int32_t dy0 = doc_y - ed->path_nodes[0].y; if (dy0 < 0) dy0 = -dy0;
+            if (dx0 <= 7 && dy0 <= 7) {
+                ed->path_closed = true;
+                ed->path_active_node = 0;
+                break;
+            }
+        }
+        if (ed->path_count < AIM_MAX_PATH_NODES) {
+            AimBezierNode *nd = &ed->path_nodes[ed->path_count];
+            nd->x = nd->in_x = nd->out_x = doc_x;
+            nd->y = nd->in_y = nd->out_y = doc_y;
+            nd->has_handles = false;
+            ed->path_active_node = ed->path_count;
+            ed->path_count++;
+        } else {
+            ed->dragging = false;
         }
         break;
     case AIM_TOOL_SMUDGE:
@@ -234,8 +375,8 @@ void aim_editor_pointer_down_ex(AimEditorState *ed, int32_t doc_x, int32_t doc_y
         aim_tool_smudge_begin(ed->doc, &ed->brush, &ed->smudge, doc_x, doc_y);
         break;
     case AIM_TOOL_TEXT:
-        aim_text_render_layer(ed->doc, ed->text_string, ed->font_name, ed->font_size,
-                              doc_x, doc_y, ed->fg_color);
+        aim_text_render_layer_ex(ed->doc, ed->text_string, ed->font_name, ed->font_size,
+                                 doc_x, doc_y, ed->fg_color, ed->text_align);
         ed->dragging = false;
         break;
     case AIM_TOOL_FILL:
@@ -339,6 +480,30 @@ void aim_editor_pointer_move(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
                               ed->last_doc_x, ed->last_doc_y, doc_x, doc_y,
                               ed->clone_offset_x, ed->clone_offset_y);
         break;
+    case AIM_TOOL_HEAL:
+        aim_tool_heal_stroke(ed->doc, &ed->brush,
+                             ed->last_doc_x, ed->last_doc_y, doc_x, doc_y,
+                             ed->clone_offset_x, ed->clone_offset_y);
+        break;
+    case AIM_TOOL_DODGE:
+    case AIM_TOOL_BURN:
+    case AIM_TOOL_SPONGE:
+        apply_tone_stroke_sym(ed, ed->last_doc_x, ed->last_doc_y, doc_x, doc_y);
+        break;
+    case AIM_TOOL_PEN:
+        if (ed->path_active_node >= 0 && ed->path_active_node < ed->path_count) {
+            AimBezierNode *nd = &ed->path_nodes[ed->path_active_node];
+            int32_t hdx = doc_x - nd->x;
+            int32_t hdy = doc_y - nd->y;
+            if ((hdx < 0 ? -hdx : hdx) + (hdy < 0 ? -hdy : hdy) >= 3) {
+                nd->out_x = doc_x;
+                nd->out_y = doc_y;
+                nd->in_x  = nd->x - hdx;
+                nd->in_y  = nd->y - hdy;
+                nd->has_handles = true;
+            }
+        }
+        break;
     case AIM_TOOL_SMUDGE:
         aim_tool_smudge_stroke(ed->doc, &ed->brush, &ed->smudge,
                                ed->last_doc_x, ed->last_doc_y, doc_x, doc_y,
@@ -406,20 +571,32 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
     case AIM_TOOL_BRUSH:
     case AIM_TOOL_ERASER:
     case AIM_TOOL_CLONE:
+    case AIM_TOOL_HEAL:
+    case AIM_TOOL_DODGE:
+    case AIM_TOOL_BURN:
+    case AIM_TOOL_SPONGE:
         aim_doc_undo_commit(ed->doc);
+        break;
+    case AIM_TOOL_PEN:
+        ed->path_active_node = -1;
         break;
     case AIM_TOOL_SMUDGE:
         ed->smudge.active = false;
         aim_doc_undo_commit(ed->doc);
         break;
-    case AIM_TOOL_LINE:
+    case AIM_TOOL_LINE: {
         aim_doc_undo_begin_region(ed->doc, ed->doc->active_layer,
                                   aim_doc_effective_clip(ed->doc), "Line");
-        aim_tool_draw_line_shape(ed->doc, &ed->brush,
-                                 ed->drag_start_x, ed->drag_start_y,
-                                 doc_x, doc_y, ed->fg_color);
+        AimPoint p0[8], p1[8];
+        int32_t n = aim_editor_symmetry_points(ed, ed->drag_start_x, ed->drag_start_y, p0);
+        aim_editor_symmetry_points(ed, doc_x, doc_y, p1);
+        for (int32_t i = 0; i < n; i++) {
+            aim_tool_draw_line_shape(ed->doc, &ed->brush,
+                                     p0[i].x, p0[i].y, p1[i].x, p1[i].y, ed->fg_color);
+        }
         aim_doc_undo_commit(ed->doc);
         break;
+    }
     case AIM_TOOL_RECT: {
         int32_t x0 = ed->drag_start_x < doc_x ? ed->drag_start_x : doc_x;
         int32_t y0 = ed->drag_start_y < doc_y ? ed->drag_start_y : doc_y;
@@ -445,19 +622,24 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
         break;
     }
     case AIM_TOOL_GRADIENT: {
-        AimPixel c0 = ed->grad_reverse ? ed->bg_color : ed->fg_color;
-        AimPixel c1 = ed->grad_reverse ? ed->fg_color : ed->bg_color;
-        if (ed->grad_mode == AIM_GRAD_FG_TRANSPARENT && ed->grad_reverse) {
-            c0 = aim_rgba(ed->fg_color.r, ed->fg_color.g, ed->fg_color.b, 0);
-            c1 = ed->fg_color;
-        }
         aim_doc_undo_begin_region(ed->doc, ed->doc->active_layer,
                                   aim_doc_effective_clip(ed->doc), "Gradient");
-        aim_tool_gradient(ed->doc, ed->drag_start_x, ed->drag_start_y, doc_x, doc_y,
-                          c0, c1, ed->grad_type,
-                          (ed->grad_mode == AIM_GRAD_FG_TRANSPARENT && !ed->grad_reverse)
-                              ? AIM_GRAD_FG_TRANSPARENT : AIM_GRAD_FG_BG,
-                          ed->grad_dither);
+        if (ed->grad_mode == AIM_GRAD_MULTI_STOP) {
+            aim_tool_gradient_ramp(ed->doc, ed->drag_start_x, ed->drag_start_y, doc_x, doc_y,
+                                   &ed->grad_ramp, ed->grad_type, ed->grad_reverse, ed->grad_dither);
+        } else {
+            AimPixel c0 = ed->grad_reverse ? ed->bg_color : ed->fg_color;
+            AimPixel c1 = ed->grad_reverse ? ed->fg_color : ed->bg_color;
+            if (ed->grad_mode == AIM_GRAD_FG_TRANSPARENT && ed->grad_reverse) {
+                c0 = aim_rgba(ed->fg_color.r, ed->fg_color.g, ed->fg_color.b, 0);
+                c1 = ed->fg_color;
+            }
+            aim_tool_gradient(ed->doc, ed->drag_start_x, ed->drag_start_y, doc_x, doc_y,
+                              c0, c1, ed->grad_type,
+                              (ed->grad_mode == AIM_GRAD_FG_TRANSPARENT && !ed->grad_reverse)
+                                  ? AIM_GRAD_FG_TRANSPARENT : AIM_GRAD_FG_BG,
+                              ed->grad_dither);
+        }
         aim_doc_undo_commit(ed->doc);
         break;
     }
@@ -554,6 +736,48 @@ void aim_editor_crop_cancel(AimEditorState *ed) {
     ed->crop_has_rect = false;
 }
 
+bool aim_editor_path_stroke(AimEditorState *ed) {
+    if (!ed || !ed->doc || ed->path_count < 2) return false;
+    aim_doc_undo_begin_region(ed->doc, ed->doc->active_layer,
+                              aim_doc_effective_clip(ed->doc), "Stroke Path");
+    aim_tool_stroke_path(ed->doc, &ed->brush, ed->path_nodes, ed->path_count,
+                         ed->path_closed, ed->fg_color);
+    aim_doc_undo_commit(ed->doc);
+    return true;
+}
+
+bool aim_editor_path_to_selection(AimEditorState *ed) {
+    if (!ed || !ed->doc || ed->path_count < 3) return false;
+    AimPoint *pts = (AimPoint *)malloc(AIM_MAX_LASSO_PTS * sizeof(AimPoint));
+    if (!pts) return false;
+    int32_t n = aim_tool_bezier_flatten(ed->path_nodes, ed->path_count, true,
+                                        pts, AIM_MAX_LASSO_PTS);
+    bool ok = false;
+    if (n >= 3) {
+        aim_doc_sel_polygon(ed->doc, pts, n);
+        ok = true;
+    }
+    free(pts);
+    return ok;
+}
+
+void aim_editor_path_pop_node(AimEditorState *ed) {
+    if (!ed) return;
+    if (ed->path_closed) {
+        ed->path_closed = false;
+    } else if (ed->path_count > 0) {
+        ed->path_count--;
+    }
+    ed->path_active_node = -1;
+}
+
+void aim_editor_path_clear(AimEditorState *ed) {
+    if (!ed) return;
+    ed->path_count = 0;
+    ed->path_closed = false;
+    ed->path_active_node = -1;
+}
+
 void aim_editor_pointer_hover(AimEditorState *ed, int32_t doc_x, int32_t doc_y, bool inside) {
     if (!ed) return;
     ed->hover_valid = inside;
@@ -563,7 +787,9 @@ void aim_editor_pointer_hover(AimEditorState *ed, int32_t doc_x, int32_t doc_y, 
 
 bool aim_tool_uses_brush_cursor(AimToolType tool) {
     return tool == AIM_TOOL_BRUSH || tool == AIM_TOOL_ERASER ||
-           tool == AIM_TOOL_CLONE || tool == AIM_TOOL_SMUDGE;
+           tool == AIM_TOOL_CLONE || tool == AIM_TOOL_HEAL ||
+           tool == AIM_TOOL_SMUDGE || tool == AIM_TOOL_DODGE ||
+           tool == AIM_TOOL_BURN || tool == AIM_TOOL_SPONGE;
 }
 
 bool aim_tool_has_rubberband(AimToolType tool) {
