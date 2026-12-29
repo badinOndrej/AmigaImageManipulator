@@ -1,12 +1,12 @@
 @database AIM.guide
 @master AIM.guide
-@$VER: AIM.guide 1.1 (29.12.2026)
+@$VER: AIM.guide 1.5 (29.12.2026)
 @author "AIM Development Team"
 @remark "AmigaGuide documentation for AIM — Amiga Image Manipulator"
 
-@node Main "AIM — Amiga Image Manipulator v1.1.0"
+@node Main "AIM — Amiga Image Manipulator v1.5.0"
 
-                    @{b}AIM — Amiga Image Manipulator v1.1.0@{ub}
+                    @{b}AIM — Amiga Image Manipulator v1.5.0@{ub}
        Photoshop-Class Multi-Layer 32-Bit RGBA RTG Paint & Compositor
                   for AmigaOS 3.0+ with Optional 68881+ FPU
 
@@ -252,6 +252,20 @@ From the @{b}Engine@{ub} menu you can:
 @endnode
 
 @node Credits "10. Release Notes & Credits"
+@{b}AIM v1.5.0 (29.12.2026)@{ub}
+ * Performance: Split-stack composite cache + 64x64 tile dirty tracking,
+   68020 ASM hot loops, 2x/3x draft live preview in filters, and configurable
+   Undo RAM budget with optional T: disk swap.
+ * Painting & Typography: Editable Text Layers (.AIM v4), Dodge/Burn/Sponge,
+   Healing Brush, Bezier Pen/Paths, Symmetry Painting (Horiz/Vert/Quad/Rad6/8),
+   Brush Dynamics + multi-tip .abr picker, and Multi-Stop Gradient Editor.
+ * Color & Tone: Curves (RGB/R/G/B/A), Color Balance, Auto Levels/Contrast/WB,
+   Threshold, Posterize, Channel Mixer (+Monochrome B&W), and Gradient Map.
+ * Layers, Masks & Selections: Shift/Alt/Shift+Alt selection modifiers, Grow,
+   Shrink, Border, Smooth, From Layer Alpha, animated marching ants, Quick
+   Mask mode (Q), collapsible Layer Groups, Clipping Masks, drag-and-drop
+   layer reordering, and Non-Destructive Adjustment Layers (.AIM v5).
+
 @{b}AIM v1.1.0 (29.12.2026)@{ub}
  * Milestone 7 ("GIMP-ify"): Color to Alpha, Interactive Crop (Canvas/Layer
    + Crop Layer to Image/Selection), Polygon Selection, Add Noise, Lens Flare,

@@ -2,7 +2,7 @@ Short:        Multi-layer 32-bit RTG image editor
 Author:       AIM Contributors
 Uploader:     AIM Contributors
 Type:         gfx/edit
-Version:      1.1.0
+Version:      1.5.0
 Architecture: m68k-amigaos >= 3.0.0
 Requires:     68020+, OS 3.0+, CGFX V41+/P96, 4MB+ Fast RAM (accel/emu rec.)
 
@@ -11,22 +11,21 @@ AIM (Amiga Image Manipulator) is a freeware Photoshop-style multi-layer
 with zero external GUI dependencies (pure Intuition + GadTools + CyberGraphX).
 This is the full, unrestricted release.
 
-Changes in 1.1.0 (since 1.0.0):
-- New tools: Interactive Crop (Canvas/Layer + rule-of-thirds guides, Crop
-  Layer to Image/Selection) and Polygon Selection (click-vertex, Bksp/Ret/Esc)
-- New live-preview filters: Color to Alpha, Add Noise, Lens Flare, Drop
-  Shadow, Bevel & Chamfer, Pinch/Spherize, Concentric Ripple, Shear, Pixelate
-- Multi-Document MDI: up to 8 open canvas windows with drag-and-drop layer
-  transfer across windows (Move tool or Layer -> Send Layer to Next Doc)
-- Custom Brush Presets (Round/Calligraphy/Square/Chalk/Star/Splatter),
-  loadable .abr/image brush tips, Scatter & Angle Jitter
-- Classic Amiga planar IFF-ILBM export & import: AGA HAM8, OCS/ECS HAM6, and
-  EHB (64-color) with median-cut quantization and Floyd-Steinberg dithering
-- Live true-color anti-aliased Text cursor preview before stamping
-- AmigaOS 3.x Intuition Tablet pressure support (TABLETA_Pressure)
-- Public ARexx scripting port (AIM.1) for batch image automation
-- Redesigned & reordered 18 RTG tool icons, default Black/White FG/BG colors
-  with B/W reset button (and D key), plus 4 new multi-layer sample projects
+Changes in 1.5.0 (since 1.1.0):
+- Performance: split-stack composite cache + 64x64 tile dirty compositor,
+  68020 ASM hot loops, 2x/3x draft live preview in filters, and configurable
+  Undo Fast RAM budget with optional T: disk swap
+- Painting & Typography: Editable Text Layers (.AIM v4, live canvas edit),
+  Dodge, Burn, Sponge, Healing Brush, Bezier Pen/Paths, Symmetry Painting
+  (Horiz/Vert/Quad/Radial 6/8), Brush Dynamics + multi-tip .abr picker, true
+  0% soft airbrush falloff, and Multi-Stop Gradient Editor with 6 presets
+- Color & Tone: Monotone cubic Curves (RGB/R/G/B/A + histogram), Color
+  Balance (Shadows/Midtones/Highlights), Auto Levels/Contrast/White Balance,
+  Threshold, Posterize, Channel Mixer (+Monochrome B&W), and Gradient Map
+- Layers, Masks & Selections: Shift/Alt/Shift+Alt selection modifiers, Grow,
+  Shrink, Border, Smooth, From Layer Alpha, animated marching ants, Quick
+  Mask mode (Q), collapsible Layer Groups, Clipping Masks, drag-and-drop
+  layer reordering, and Non-Destructive Adjustment Layers (.AIM v5)
 
 Performance Note:
 Although AIM runs on any 68020+ RTG Amiga, full 32-bit RGBA multi-layer

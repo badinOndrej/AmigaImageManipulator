@@ -1,4 +1,4 @@
-# AIM — Amiga Image Manipulator v1.1.0
+# AIM — Amiga Image Manipulator v1.5.0
 
 A Photoshop-style multi-layer 32-bit RGBA image editor built natively for **AmigaOS 3.0+ with RTG graphics** (`cybergraphics.library` V41+, compatible with both CyberGraphX and Picasso96) and **optional Motorola 68881/68882/68040/68060 math co-processor (FPU) acceleration**.
 
@@ -6,21 +6,20 @@ A Photoshop-style multi-layer 32-bit RGBA image editor built natively for **Amig
 
 ## Highlights
 
-- **Unified Dark Studio MDI UI with Zero External GUI Dependencies**: Pure Intuition + GadTools + CyberGraphX multi-document workspace (up to 8 open canvas windows with drag-and-drop layer transfer) — 4×5 RTG pixel-art tool icons, context-sensitive dark tool options, live true-color Text cursor preview, 24-bit HSV Color Wheel + B/W reset + swatches, resizable/scrollable Layers panel, ASL File & Font requesters, Spacebar panning, mouse-wheel zoom, Intuition `TabletData` stylus pressure, ARexx port (`AIM.1`), Workbench ToolTypes, `AppWindow` drag-and-drop, and `ENVARC:AIM.prefs` persistence.
-- **Custom Brush Presets & Shapes**: Built-in `Round`, `Calligraphy`, `Square`, `Chalk`, `Star`, and `Splatter` tips plus loadable grayscale bitmap & Photoshop `.abr` (v1/v2) brush tips with live **Scatter** and **Angle Jitter**.
-- **Multi-Layer 32-Bit RGBA Compositing & Masking**:
-  - Up to 64 layers per document with independent opacity, visibility, position offset, rename, Lock/Alpha-Lock, and per-layer 8-bit alpha masks (paint on mask, invert, apply, toggle).
-  - 12 Photoshop blend modes: **Normal, Multiply, Screen, Overlay, Darken, Lighten, Add, Subtract, Difference, Soft Light, Hard Light, Color Dodge** with full Porter-Duff alpha compositing.
-  - RLE-compressed pixel, mask, and structural Undo/Redo history tuned for classic Amiga Fast RAM.
-- **18 Tools & Interactive Live-Preview Filters**:
-  - Tools: Soft/Hard Brush, Eraser, Flood Fill, Eyedropper, Marquee, Elliptical Selection, Lasso, Polygon Selection, Magic Wand (+Invert/Feather), Move, Line, Rect, Ellipse, Gradient (Linear/Radial/Reflected/Diamond + 4×4 Bayer dither), Clone Stamp, Smudge, anti-aliased Text (`diskfont.library` + ASL Font Selector), and interactive Crop (Canvas & Layer crop).
-  - Interactive Dark Studio filter dialogs: Gaussian/Motion/Radial Blur, Brightness/Contrast, Hue/Saturation/Lightness, Photoshop-style 3-pointer Levels + 256-bin Histogram, GIMP-style Color to Alpha, Sharpen, Unsharp Mask, Twirl, Wave, Pinch/Spherize, Concentric Ripple, Shear, Pixelate/Mosaic, Add Noise, Lens Flare, Drop Shadow (in-place or new layer below), Bevel & Chamfer (Inner/Outer/Emboss), plus instant Edge Detect, Emboss, Grayscale, Invert, and full Flip/Rotate/Scale/Resize/Crop transforms.
+- **Unified Dark Studio MDI UI with Zero External GUI Dependencies**: Pure Intuition + GadTools + CyberGraphX multi-document workspace (up to 8 open canvas windows with drag-and-drop layer transfer) — 4×6 RTG pixel-art tool icons, context-sensitive dark tool options, live true-color Text cursor preview, 24-bit HSV Color Wheel + B/W reset + swatches, resizable/scrollable Layers panel with drag-and-drop reordering, ASL File & Font requesters, Spacebar panning, mouse-wheel zoom, Intuition `TabletData` stylus pressure, ARexx port (`AIM.1`), Workbench ToolTypes, `AppWindow` drag-and-drop, and `ENVARC:AIM.prefs` persistence.
+- **Extended Brush Engine & Multi-Stop Gradients**: Built-in `Round`, `Calligraphy`, `Square`, `Chalk`, `Star`, and `Splatter` tips plus multi-tip Photoshop `.abr` (v1/v2) picker & bitmap tips, live tip thumbnail, Brush Dynamics (`Spacing`, `Rotation`, `Scatter`, `Angle/Size/Opacity Jitter`), true soft 0% airbrush falloff, and a Multi-Stop Gradient Editor with 6 built-in presets.
+- **Multi-Layer 32-Bit RGBA Compositing, Groups, Clipping & Adjustment Layers**:
+  - Up to 64 layers per document with 12 Photoshop blend modes, per-layer 8-bit alpha masks, collapsible **Layer Groups** (pass-through & isolated blending), **Clipping Masks**, and live **Non-Destructive Adjustment Layers** (Brightness/Contrast, HSL, Levels, Invert).
+  - Split-stack composite cache + 64×64 tile dirty compositor + 68020 ASM hot loops + RLE-compressed Undo/Redo with configurable Fast RAM budget and optional `T:` disk swap.
+- **23 Tools, Selections & Interactive Live-Preview Filters**:
+  - Tools: Move, Marquee, Ellipse Sel, Lasso, Polygon Sel, Magic Wand (`Shift`/`Alt`/`Shift+Alt` Add/Subtract/Intersect + Grow/Shrink/Border/Smooth/From Layer Alpha + animated marching ants + `Q` Quick Mask mode), Crop, Bezier Pen/Paths, Brush, Eraser, Flood Fill, Gradient, Eyedropper, Clone Stamp, Healing Brush, Smudge, Dodge, Burn, Sponge, Line, Rect, Ellipse, and Editable Text Layers (`diskfont.library` + ASL Font Selector) + Symmetry Painting (Horiz/Vert/Quad/Radial 6/8).
+  - Interactive Dark Studio filter dialogs (with 2×/3× draft live preview on large canvases): Gaussian/Motion/Radial Blur, Brightness/Contrast, HSL, 3-pointer Levels + Histogram, monotone cubic **Curves** (`RGB`/`R`/`G`/`B`/`A`), **Color Balance**, **Channel Mixer** (+Monochrome B&W), **Gradient Map**, **Threshold**, **Posterize**, **Auto Levels/Contrast/White Balance**, Color to Alpha, Sharpen, Unsharp Mask, Twirl, Wave, Pinch/Spherize, Concentric Ripple, Shear, Pixelate/Mosaic, Add Noise, Lens Flare, Drop Shadow, Bevel & Chamfer, plus Edge Detect, Emboss, Grayscale, Invert, and full transforms.
 - **Runtime FPU Detection & Dual Math Engine**:
   - Single `68020+` binary runs safely on stock no-FPU Amigas *and* automatically accelerates on FPU-equipped machines (`68881`/`68882`/`68040`/`68060`).
   - Only `src/core/aim_math_fpu.c` compiles with `-m68020 -m68881` (zero FPSP transcendental traps); all other files compile with `-m68020 -msoft-float`.
   - Built-in `timer.device` `UNIT_ECLOCK` INT-vs-FPU benchmark in both `AIM` and `AIM_Test`.
 - **Native Zero-Dependency File Formats**:
-  - **`.AIM` v3** (RLE-compressed multi-layer project, backward-compatible with v1/v2), **32-bit PNG** (native load & save), **Baseline JPEG** (native load & save), **IFF-ILBM** (24-bit ByteRun1 save + 24-bit and 1..8-bit Indexed `CMAP`/EHB import), **32-bit TGA**, **24-bit BMP**, **PPM**, plus safe AmigaOS `datatypes.library` fallback.
+  - **`.AIM` v5** (RLE-compressed multi-layer project with editable text, layer groups, clipping masks & adjustment layers, backward-compatible with v1–v4), **32-bit PNG** (native load & save), **Baseline JPEG** (native load & save), **IFF-ILBM** (24-bit ByteRun1, AGA HAM8, OCS/ECS HAM6, EHB 64-color, and 1..8-bit Indexed `CMAP`), **32-bit TGA**, **24-bit BMP**, **PPM**, plus safe AmigaOS `datatypes.library` fallback.
 
 ## Building, Testing & Packaging
 

@@ -1,6 +1,6 @@
-# AIM — Future Roadmap & Ideas (v1.2+)
+# AIM — Future Roadmap & Ideas (v1.5+)
 
-Everything from Milestones 1–7 and the original Nice-to-Haves is shipped in **AIM v1.1.0** (see [TODO.md](TODO.md)). This list tracks potential improvements and next-generation features for future releases.
+Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM v1.1.0** (see [TODO.md](TODO.md)), and Modules 1–4 below are now shipped in **AIM v1.5.0**. This list tracks remaining improvements for future releases.
 
 ---
 
@@ -56,6 +56,11 @@ Everything from Milestones 1–7 and the original Nice-to-Haves is shipped in **
 ---
 
 ## 6. AmigaOS Integration & File Formats
+- [ ] **Expanded Export Formats & Interactive Export Options Dialog**: Unified export settings dialog allowing the user to configure format-specific options before saving:
+  - **JPEG**: Quality slider (1–100%), chroma subsampling (4:4:4 / 4:2:0), grayscale toggle, and background matte color for transparent areas.
+  - **PNG**: Compression level (Fast / Balanced / Best), color mode (RGBA 32-bit / RGB 24-bit / Grayscale / Indexed PNG8), and filter strategy (None / Sub / Up / Paeth / Adaptive).
+  - **TIFF**: Uncompressed, PackBits RLE, or Deflate compression, RGB 24-bit / RGBA 32-bit, and Big/Little-Endian byte order.
+  - **GIF**: Palette size (2–256 colors), transparency index toggle, dithering mode (None / Bayer / Floyd-Steinberg / Atkinson), and interlacing.
 - [ ] **AmigaOS `clipboard.device` IFF-ILBM Support**: Copy & Paste images seamlessly between AIM and other classic Amiga programs (DPaint, PPaint, ImageFX, MultiView, etc.).
 - [ ] **Indexed 2..256-Color Palette Export & Palette Editor**: Export classic ECS/AGA 2/4/8/16/32/64/128/256-color IFF-ILBM, PNG8, and GIF with palette inspection, lockable colors, and Bayer / Floyd-Steinberg / Atkinson dithering.
 - [ ] **Basic `.PSD` Import / Export**: Read and write multi-layer Adobe Photoshop PSD files (layers, names, offsets, opacity, common blend modes) for cross-platform workflows.
