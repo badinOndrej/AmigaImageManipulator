@@ -194,7 +194,8 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
 
     if (cl == IDCMP_MOUSEBUTTONS) {
         if (code == SELECTDOWN && inside) {
-            bool alt_held = (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT)) != 0;
+            bool shift_held = (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
+            bool alt_held   = (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT)) != 0;
             if (app->editor.active_tool == AIM_TOOL_TEXT) {
                 amiga_panels_commit_strings(app);
                 int32_t hit_txt = (!app->text_place_new && app->editor.doc)
@@ -209,14 +210,14 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
                 } else {
                     /* Clicked empty canvas (or after +New) -> place a new editable text layer */
                     app->text_place_new = FALSE;
-                    aim_editor_pointer_down_ex(&app->editor, dx, dy, alt_held);
+                    aim_editor_pointer_down_mod(&app->editor, dx, dy, shift_held, alt_held);
                     amiga_panels_sync_layers(app);
                     amiga_panels_draw_tools(app);
                     amiga_canvas_redraw_all(app);
                 }
                 return;
             }
-            aim_editor_pointer_down_ex(&app->editor, dx, dy, alt_held);
+            aim_editor_pointer_down_mod(&app->editor, dx, dy, shift_held, alt_held);
             if (app->editor.active_tool == AIM_TOOL_EYEDROPPER) {
                 amiga_colorwheel_redraw(app);
             } else if (app->editor.active_tool == AIM_TOOL_POLY_SEL ||
@@ -386,6 +387,13 @@ static void handle_rawkey(AmigaApp *app, UWORD code) {
     case 0x22: /* 'D' reset FG/BG to Black & White */
         aim_editor_reset_colors(&app->editor);
         amiga_colorwheel_redraw(app);
+        break;
+    case 0x10: /* 'Q' toggle Quick Mask rubylith mode */
+        if (app->editor.doc) {
+            aim_doc_set_quick_mask(app->editor.doc, !app->editor.doc->quick_mask);
+            amiga_canvas_update_title(app);
+            amiga_canvas_redraw_all(app);
+        }
         break;
     case 0x7A: /* NewMouse wheel up -> Zoom In */
         aim_editor_zoom_in(&app->editor);
@@ -679,6 +687,15 @@ int main(int argc, char **argv) {
             } else if (cl == IDCMP_RAWKEY) {
                 if (doc_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, doc_slot);
                 handle_rawkey(&app, code);
+            } else if (cl == IDCMP_INTUITICKS) {
+                if (doc_slot == app.active_doc_slot &&
+                    app.editor.doc && app.editor.doc->has_selection &&
+                    !app.editor.doc->quick_mask && !app.editor.dragging && !app.panning) {
+                    app.ants_tick++;
+                    if ((app.ants_tick & 1) == 0) {
+                        amiga_canvas_step_ants(&app);
+                    }
+                }
             }
         }
         if (have_cmove) {
@@ -716,13 +733,22 @@ int main(int argc, char **argv) {
                 if (win == app.win_tools || win == app.win_layers) {
                     amiga_panels_commit_strings(&app);
                 }
+                if (win == app.win_layers) {
+                    app.layers_drag_opac = FALSE;
+                    app.layers_drag_scroll = FALSE;
+                    if (app.layers_drag_from >= 0) {
+                        app.layers_drag_from = -1;
+                        app.layers_drag_to = -1;
+                        app.layers_drag_moved = FALSE;
+                        amiga_panels_draw_layers(&app);
+                    }
+                } else if (win == app.win_tools) {
+                    app.tools_drag_slider = 0;
+                }
             } else if (cl == IDCMP_GADGETUP || cl == IDCMP_GADGETDOWN) {
                 amiga_panels_handle_gadget(&app, (struct Gadget *)iaddr, code);
             } else if (cl == IDCMP_MOUSEBUTTONS || cl == IDCMP_MOUSEMOVE) {
-                if (cl == IDCMP_MOUSEMOVE && iaddr != NULL &&
-                    (win == app.win_tools || win == app.win_layers)) {
-                    amiga_panels_handle_gadget(&app, (struct Gadget *)iaddr, code);
-                } else if (win == app.win_tools) {
+                if (win == app.win_tools) {
                     amiga_panels_handle_tools_mouse(&app, cl, code, mx, my);
                 } else if (win == app.win_layers) {
                     amiga_panels_handle_layers_mouse(&app, cl, code, mx, my);

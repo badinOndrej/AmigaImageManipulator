@@ -34,7 +34,8 @@ static void update_slot_title(AmigaApp *app, int32_t slot_idx) {
     int32_t z = (slot_idx == app->active_doc_slot) ? app->editor.zoom_pct : s->zoom_pct;
     const AimMathOps *ops = aim_math_get();
     AimLayer *act = aim_doc_active_layer(doc);
-    const char *target = (act && act->editing_mask && act->mask) ? " [MASK]" : "";
+    const char *target = doc->quick_mask ? " [QUICK MASK]"
+                         : ((act && act->editing_mask && act->mask) ? " [MASK]" : "");
 
     if (slot_idx == app->active_doc_slot &&
         app->editor.active_tool == AIM_TOOL_CROP && app->editor.crop_has_rect) {
@@ -198,7 +199,8 @@ int32_t amiga_mdi_open_doc(AmigaApp *app, AimDocument *doc) {
     ModifyIDCMP(s->win,
         IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_NEWSIZE |
         IDCMP_ACTIVEWINDOW | IDCMP_INACTIVEWINDOW | IDCMP_GADGETUP | IDCMP_GADGETDOWN |
-        IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_MENUPICK);
+        IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_MENUPICK |
+        IDCMP_INTUITICKS);
 
     if (app->menu_strip) SetMenuStrip(s->win, app->menu_strip);
     if (!app->own_screen && WorkbenchBase && app->app_port) {
@@ -643,10 +645,11 @@ static void draw_selection_overlay(AmigaApp *app) {
         }
     }
 
-    if (!doc->has_selection || !doc->sel_mask || aim_rect_empty(doc->selection)) return;
+    if (!doc->has_selection || !doc->sel_mask || doc->quick_mask || aim_rect_empty(doc->selection)) return;
 
     SetDrMd(rp, COMPLEMENT);
     AimRect s = doc->selection;
+    int32_t phase = app->ants_phase & 3;
     for (int32_t y = s.y; y < s.y + s.h; y++) {
         const uint8_t *row = doc->sel_mask + (size_t)y * (size_t)doc->width;
         for (int32_t x = s.x; x < s.x + s.w; x++) {
@@ -655,7 +658,47 @@ static void draw_selection_overlay(AmigaApp *app) {
                         (x + 1 >= doc->width || row[x + 1] < 128) ||
                         (y == 0 || doc->sel_mask[(size_t)(y - 1) * (size_t)doc->width + (size_t)x] < 128) ||
                         (y + 1 >= doc->height || doc->sel_mask[(size_t)(y + 1) * (size_t)doc->width + (size_t)x] < 128);
-            if (edge && (((x + y) & 3) < 2)) {
+            if (edge && (((x + y + phase) & 3) < 2)) {
+                int32_t vx, vy;
+                aim_editor_doc_to_view(&app->editor, x, y, &vx, &vy);
+                int32_t sx = ox + vx, sy = oy + vy;
+                if (sx >= ox && sy >= oy && sx <= max_x && sy <= max_y) {
+                    WritePixel(rp, (WORD)sx, (WORD)sy);
+                }
+            }
+        }
+    }
+    SetDrMd(rp, JAM1);
+}
+
+void amiga_canvas_step_ants(AmigaApp *app) {
+    if (!app || !app->win_canvas || !app->editor.doc) return;
+    AimDocument *doc = app->editor.doc;
+    if (!doc->has_selection || !doc->sel_mask || doc->quick_mask || aim_rect_empty(doc->selection)) return;
+    struct Window *win = app->win_canvas;
+    struct RastPort *rp = win->RPort;
+    int32_t ox = win->BorderLeft, oy = win->BorderTop;
+    int32_t max_x = win->Width - win->BorderRight - 1;
+    int32_t max_y = win->Height - win->BorderBottom - 1;
+    int32_t old_p = app->ants_phase & 3;
+    int32_t new_p = (old_p + 1) & 3;
+    app->ants_phase = new_p;
+
+    /* XOR-toggle ONLY pixels whose dash state flipped between old_p and new_p! */
+    SetDrMd(rp, COMPLEMENT);
+    AimRect s = doc->selection;
+    for (int32_t y = s.y; y < s.y + s.h; y++) {
+        const uint8_t *row = doc->sel_mask + (size_t)y * (size_t)doc->width;
+        for (int32_t x = s.x; x < s.x + s.w; x++) {
+            if (row[x] < 128) continue;
+            bool o_on = (((x + y + old_p) & 3) < 2);
+            bool n_on = (((x + y + new_p) & 3) < 2);
+            if (o_on == n_on) continue;
+            bool edge = (x == 0 || row[x - 1] < 128) ||
+                        (x + 1 >= doc->width || row[x + 1] < 128) ||
+                        (y == 0 || doc->sel_mask[(size_t)(y - 1) * (size_t)doc->width + (size_t)x] < 128) ||
+                        (y + 1 >= doc->height || doc->sel_mask[(size_t)(y + 1) * (size_t)doc->width + (size_t)x] < 128);
+            if (edge) {
                 int32_t vx, vy;
                 aim_editor_doc_to_view(&app->editor, x, y, &vx, &vy);
                 int32_t sx = ox + vx, sy = oy + vy;

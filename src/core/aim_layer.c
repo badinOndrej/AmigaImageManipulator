@@ -59,6 +59,15 @@ AimLayer *aim_layer_clone(const AimLayer *src, const char *new_name) {
     copy->text_y     = src->text_y;
     copy->text_color = src->text_color;
     copy->text_align = src->text_align;
+    copy->is_group        = src->is_group;
+    copy->group_collapsed = src->group_collapsed;
+    copy->group_id        = src->group_id;
+    copy->parent_group_id = src->parent_group_id;
+    copy->clipped         = src->clipped;
+    copy->adj_kind        = src->adj_kind;
+    copy->adj_p0          = src->adj_p0;
+    copy->adj_p1          = src->adj_p1;
+    copy->adj_p2          = src->adj_p2;
     size_t count = (size_t)src->width * (size_t)src->height;
     memcpy(copy->pixels, src->pixels, count * sizeof(AimPixel));
     if (src->mask) {

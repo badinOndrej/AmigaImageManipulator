@@ -4,6 +4,10 @@
 #include <string.h>
 #include <stdio.h>
 
+static inline uint32_t div255_doc(uint32_t x) {
+    return (x + 1U + ((x + 1U) >> 8)) >> 8;
+}
+
 /* ---------- Lossless RLE Compression for Fast RAM-Friendly Undo ---------- */
 /* Byte-stream PackBits RLE: header byte b:
  *   b < 128  : copy (b + 1) literal items
@@ -168,6 +172,15 @@ static AimCompressedLayer *comp_layer_capture(const AimLayer *src) {
     cl->text_y     = src->text_y;
     cl->text_color = src->text_color;
     cl->text_align = src->text_align;
+    cl->is_group        = src->is_group;
+    cl->group_collapsed = src->group_collapsed;
+    cl->clipped         = src->clipped;
+    cl->group_id        = src->group_id;
+    cl->parent_group_id = src->parent_group_id;
+    cl->adj_kind        = src->adj_kind;
+    cl->adj_p0          = src->adj_p0;
+    cl->adj_p1          = src->adj_p1;
+    cl->adj_p2          = src->adj_p2;
 
     size_t cnt = (size_t)src->width * (size_t)src->height;
     if (!rle_compress((const uint8_t *)src->pixels, cnt, sizeof(AimPixel), &cl->pixels_rle)) {
@@ -201,6 +214,15 @@ static AimLayer *comp_layer_restore(const AimCompressedLayer *cl) {
     l->text_y     = cl->text_y;
     l->text_color = cl->text_color;
     l->text_align = cl->text_align;
+    l->is_group        = cl->is_group;
+    l->group_collapsed = cl->group_collapsed;
+    l->clipped         = cl->clipped;
+    l->group_id        = cl->group_id;
+    l->parent_group_id = cl->parent_group_id;
+    l->adj_kind        = cl->adj_kind;
+    l->adj_p0          = cl->adj_p0;
+    l->adj_p1          = cl->adj_p1;
+    l->adj_p2          = cl->adj_p2;
     if (!rle_decompress(&cl->pixels_rle, (uint8_t *)l->pixels, sizeof(AimPixel))) {
         aim_layer_destroy(l);
         return NULL;
@@ -292,13 +314,19 @@ static bool write_snap_fp(FILE *fp, const AimDocSnapshot *s) {
         if (fwrite(cl->name, 1, sizeof(cl->name), fp) != sizeof(cl->name)) return false;
         int32_t dims[4] = { cl->width, cl->height, cl->offset_x, cl->offset_y };
         if (fwrite(dims, sizeof(int32_t), 4, fp) != 4) return false;
-        uint8_t meta[10] = {
+        uint8_t meta[14] = {
             cl->opacity, (uint8_t)cl->blend_mode,
             cl->visible ? 1 : 0, cl->locked ? 1 : 0, cl->alpha_locked ? 1 : 0,
             cl->has_mask ? 1 : 0, cl->mask_enabled ? 1 : 0, cl->editing_mask ? 1 : 0,
-            cl->is_text_layer ? 1 : 0, (uint8_t)cl->text_align
+            cl->is_text_layer ? 1 : 0, (uint8_t)cl->text_align,
+            cl->is_group ? 1 : 0, cl->group_collapsed ? 1 : 0, cl->clipped ? 1 : 0,
+            (uint8_t)cl->adj_kind
         };
-        if (fwrite(meta, 1, 10, fp) != 10) return false;
+        if (fwrite(meta, 1, 14, fp) != 14) return false;
+        uint16_t gids[2] = { cl->group_id, cl->parent_group_id };
+        int32_t adjp[3] = { cl->adj_p0, cl->adj_p1, cl->adj_p2 };
+        if (fwrite(gids, sizeof(uint16_t), 2, fp) != 2) return false;
+        if (fwrite(adjp, sizeof(int32_t), 3, fp) != 3) return false;
         if (cl->is_text_layer) {
             int32_t tdims[3] = { cl->text_size, cl->text_x, cl->text_y };
             if (fwrite(tdims, sizeof(int32_t), 3, fp) != 3) return false;
@@ -331,13 +359,21 @@ static bool read_snap_fp(FILE *fp, AimDocSnapshot **out_s) {
         int32_t dims[4];
         if (fread(dims, sizeof(int32_t), 4, fp) != 4) { snapshot_free(s); return false; }
         cl->width = dims[0]; cl->height = dims[1]; cl->offset_x = dims[2]; cl->offset_y = dims[3];
-        uint8_t meta[10];
-        if (fread(meta, 1, 10, fp) != 10) { snapshot_free(s); return false; }
+        uint8_t meta[14];
+        if (fread(meta, 1, 14, fp) != 14) { snapshot_free(s); return false; }
         cl->opacity = meta[0]; cl->blend_mode = (AimBlendMode)meta[1];
         cl->visible = meta[2] != 0; cl->locked = meta[3] != 0; cl->alpha_locked = meta[4] != 0;
         cl->has_mask = meta[5] != 0; cl->mask_enabled = meta[6] != 0; cl->editing_mask = meta[7] != 0;
         cl->is_text_layer = meta[8] != 0;
         cl->text_align = (AimTextAlign)(meta[9] < AIM_TEXT_ALIGN_COUNT ? meta[9] : 0);
+        cl->is_group = meta[10] != 0; cl->group_collapsed = meta[11] != 0; cl->clipped = meta[12] != 0;
+        cl->adj_kind = (AimAdjKind)(meta[13] < AIM_ADJ_COUNT ? meta[13] : 0);
+        uint16_t gids[2];
+        int32_t adjp[3];
+        if (fread(gids, sizeof(uint16_t), 2, fp) != 2) { snapshot_free(s); return false; }
+        if (fread(adjp, sizeof(int32_t), 3, fp) != 3) { snapshot_free(s); return false; }
+        cl->group_id = gids[0]; cl->parent_group_id = gids[1];
+        cl->adj_p0 = adjp[0]; cl->adj_p1 = adjp[1]; cl->adj_p2 = adjp[2];
         if (cl->is_text_layer) {
             int32_t tdims[3];
             if (fread(tdims, sizeof(int32_t), 3, fp) != 3) { snapshot_free(s); return false; }
@@ -676,6 +712,7 @@ AimDocument *aim_doc_create(int32_t width, int32_t height, bool white_background
     doc->cache_layer_count = -1;
     doc->undo_mem_limit = 8U * 1024U * 1024U; /* 8 MB default Fast RAM undo budget */
     doc->undo_disk_swap = false;
+    doc->next_group_id = 1;
 
     if (!doc_realloc_buffers(doc, width, height)) {
         aim_doc_destroy(doc);
@@ -727,10 +764,46 @@ int32_t aim_doc_add_layer(AimDocument *doc, const char *name, AimPixel fill) {
     return aim_doc_insert_layer(doc, insert_at, layer);
 }
 
+static int32_t find_group_header_index(const AimDocument *doc, uint16_t gid) {
+    if (!doc || gid == 0U) return -1;
+    for (int32_t i = 0; i < doc->layer_count; i++) {
+        if (doc->layers[i] && doc->layers[i]->is_group && doc->layers[i]->group_id == gid) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 int32_t aim_doc_insert_layer(AimDocument *doc, int32_t index, AimLayer *layer) {
     if (!doc || !layer || doc->layer_count >= AIM_MAX_LAYERS) return -1;
     if (index < 0) index = 0;
     if (index > doc->layer_count) index = doc->layer_count;
+
+    /* Keep group blocks contiguous and consistent:
+     * - Inserting a non-group layer inside an existing group block (between a child
+     *   of group G and G's header) automatically makes it a member of group G.
+     * - Inserting a new group header while inside an existing group block places it
+     *   cleanly ABOVE that group's header instead of splitting the group. */
+    if (index > 0 && index < doc->layer_count) {
+        const AimLayer *below = doc->layers[index - 1];
+        const AimLayer *above = doc->layers[index];
+        uint16_t enclose_gid = 0U;
+        if (below && !below->is_group && below->parent_group_id != 0U) {
+            uint16_t bgid = below->parent_group_id;
+            if (above && ((above->is_group && above->group_id == bgid) ||
+                          (!above->is_group && above->parent_group_id == bgid))) {
+                enclose_gid = bgid;
+            }
+        }
+        if (enclose_gid != 0U) {
+            if (layer->is_group) {
+                int32_t gidx = find_group_header_index(doc, enclose_gid);
+                if (gidx >= 0) index = gidx + 1;
+            } else if (layer->parent_group_id == 0U) {
+                layer->parent_group_id = enclose_gid;
+            }
+        }
+    }
 
     bool rec = doc->layer_count > 0 && aim_doc_undo_begin_snapshot(doc, "Add Layer");
 
@@ -741,6 +814,7 @@ int32_t aim_doc_insert_layer(AimDocument *doc, int32_t index, AimLayer *layer) {
     doc->layer_count++;
     doc->active_layer = index;
     doc->modified = true;
+    aim_doc_invalidate_caches(doc);
     aim_doc_mark_all_dirty(doc);
 
     if (rec) aim_doc_undo_commit(doc);
@@ -786,18 +860,77 @@ bool aim_doc_move_layer(AimDocument *doc, int32_t from_index, int32_t to_index) 
 
     bool rec = aim_doc_undo_begin_snapshot(doc, "Reorder Layer");
     AimLayer *moving = doc->layers[from_index];
-    if (from_index < to_index) {
-        for (int32_t i = from_index; i < to_index; i++) {
-            doc->layers[i] = doc->layers[i + 1];
+    AimLayer *target = doc->layers[to_index];
+
+    if (moving->is_group) {
+        /* Move the group header together with all of its child layers as one contiguous block */
+        uint16_t gid = moving->group_id;
+        AimLayer *grp_block[AIM_MAX_LAYERS];
+        AimLayer *others[AIM_MAX_LAYERS];
+        int32_t gcnt = 0, ocnt = 0;
+        int32_t insert_other = 0;
+        for (int32_t i = 0; i < doc->layer_count; i++) {
+            AimLayer *l = doc->layers[i];
+            if (l->is_group && l->group_id == gid) continue;
+            if (!l->is_group && l->parent_group_id == gid) {
+                grp_block[gcnt++] = l;
+            } else {
+                if (i < to_index) insert_other++;
+                else if (i == to_index && to_index > from_index) insert_other++;
+                others[ocnt++] = l;
+            }
         }
+        grp_block[gcnt++] = moving; /* Header always sits at the top of its block */
+        /* Do not split another group's contiguous block */
+        if (insert_other > 0 && insert_other < ocnt) {
+            uint16_t bgid = others[insert_other - 1]->parent_group_id;
+            if (bgid != 0U &&
+                ((others[insert_other]->is_group && others[insert_other]->group_id == bgid) ||
+                 others[insert_other]->parent_group_id == bgid)) {
+                while (insert_other < ocnt &&
+                       !(others[insert_other]->is_group && others[insert_other]->group_id == bgid)) {
+                    insert_other++;
+                }
+                if (insert_other < ocnt) insert_other++;
+            }
+        }
+        int32_t out = 0;
+        for (int32_t i = 0; i < insert_other; i++) doc->layers[out++] = others[i];
+        for (int32_t i = 0; i < gcnt; i++) doc->layers[out++] = grp_block[i];
+        int32_t new_hdr_idx = out - 1;
+        for (int32_t i = insert_other; i < ocnt; i++) doc->layers[out++] = others[i];
+        doc->active_layer = new_hdr_idx;
     } else {
-        for (int32_t i = from_index; i > to_index; i--) {
-            doc->layers[i] = doc->layers[i - 1];
+        /* Update group membership automatically when dragging into/out of a group */
+        uint16_t new_gid = moving->parent_group_id;
+        if (target->is_group) {
+            if (from_index > to_index) {
+                /* Dragged down from above onto a group header -> place inside top of group */
+                new_gid = target->group_id;
+            } else {
+                /* Dragged up from below past/onto group header -> place above group (ungrouped) */
+                new_gid = 0U;
+            }
+        } else {
+            new_gid = target->parent_group_id;
         }
+
+        if (from_index < to_index) {
+            for (int32_t i = from_index; i < to_index; i++) {
+                doc->layers[i] = doc->layers[i + 1];
+            }
+        } else {
+            for (int32_t i = from_index; i > to_index; i--) {
+                doc->layers[i] = doc->layers[i - 1];
+            }
+        }
+        moving->parent_group_id = new_gid;
+        doc->layers[to_index] = moving;
+        doc->active_layer = to_index;
     }
-    doc->layers[to_index] = moving;
-    doc->active_layer = to_index;
+
     doc->modified = true;
+    aim_doc_invalidate_caches(doc);
     aim_doc_mark_all_dirty(doc);
     if (rec) aim_doc_undo_commit(doc);
     return true;
@@ -946,12 +1079,140 @@ void aim_doc_set_layer_alpha_lock(AimDocument *doc, int32_t index, bool alpha_lo
     doc->layers[index]->alpha_locked = alpha_locked;
 }
 
+const char *aim_adj_kind_name(AimAdjKind kind) {
+    static const char *names[AIM_ADJ_COUNT] = {
+        "None", "Brightness/Contrast", "Hue/Saturation", "Levels", "Invert"
+    };
+    if ((int)kind < 0 || kind >= AIM_ADJ_COUNT) return "None";
+    return names[kind];
+}
+
+void aim_doc_set_layer_clipped(AimDocument *doc, int32_t index, bool clipped) {
+    if (!doc || index <= 0 || index >= doc->layer_count) return;
+    AimLayer *l = doc->layers[index];
+    if (!l || l->is_group || l->clipped == clipped) return;
+    l->clipped = clipped;
+    doc->modified = true;
+    aim_doc_invalidate_caches(doc);
+    aim_doc_mark_all_dirty(doc);
+}
+
+int32_t aim_doc_add_group(AimDocument *doc, const char *name) {
+    if (!doc || doc->layer_count >= AIM_MAX_LAYERS) return -1;
+    uint16_t gid = doc->next_group_id ? doc->next_group_id : 1U;
+    doc->next_group_id = (uint16_t)(gid + 1U);
+    char gname[AIM_LAYER_NAME_LEN];
+    if (name && name[0]) snprintf(gname, sizeof(gname), "%s", name);
+    else                 snprintf(gname, sizeof(gname), "Group %u", (unsigned)gid);
+
+    AimLayer *g = aim_layer_create(gname, 1, 1, aim_rgba(0, 0, 0, 0));
+    if (!g) return -1;
+    g->is_group = true;
+    g->group_id = gid;
+    g->group_collapsed = false;
+
+    int32_t insert_at = doc->layer_count == 0 ? 0 : (doc->active_layer + 1);
+    if (insert_at > doc->layer_count) insert_at = doc->layer_count;
+    int32_t idx = aim_doc_insert_layer(doc, insert_at, g);
+    if (idx < 0) aim_layer_destroy(g);
+    return idx;
+}
+
+void aim_doc_set_layer_group(AimDocument *doc, int32_t index, uint16_t parent_group_id) {
+    if (!doc || index < 0 || index >= doc->layer_count) return;
+    AimLayer *l = doc->layers[index];
+    if (!l || l->is_group) return;
+    uint16_t old_gid = l->parent_group_id;
+    if (old_gid == parent_group_id) return;
+
+    bool rec = aim_doc_undo_begin_snapshot(doc, parent_group_id ? "Group Layer" : "Ungroup Layer");
+    l->parent_group_id = parent_group_id;
+
+    if (parent_group_id == 0U && old_gid != 0U) {
+        /* If ungrouping from inside a group block, move cleanly above its group header */
+        int32_t gidx = find_group_header_index(doc, old_gid);
+        if (gidx >= 0 && index < gidx) {
+            for (int32_t i = index; i < gidx; i++) doc->layers[i] = doc->layers[i + 1];
+            doc->layers[gidx] = l;
+            if (doc->active_layer == index) doc->active_layer = gidx;
+        }
+    } else if (parent_group_id != 0U) {
+        /* Keep grouped layers physically below their group header */
+        int32_t gidx = find_group_header_index(doc, parent_group_id);
+        if (gidx >= 0 && index > gidx) {
+            for (int32_t i = index; i > gidx; i--) doc->layers[i] = doc->layers[i - 1];
+            doc->layers[gidx] = l;
+            if (doc->active_layer == index) doc->active_layer = gidx;
+        }
+    }
+
+    doc->modified = true;
+    aim_doc_invalidate_caches(doc);
+    aim_doc_mark_all_dirty(doc);
+    if (rec) aim_doc_undo_commit(doc);
+}
+
+void aim_doc_toggle_group_collapse(AimDocument *doc, int32_t index) {
+    if (!doc || index < 0 || index >= doc->layer_count) return;
+    AimLayer *l = doc->layers[index];
+    if (!l || !l->is_group) return;
+    l->group_collapsed = !l->group_collapsed;
+}
+
+int32_t aim_doc_add_adjustment_layer(AimDocument *doc, AimAdjKind kind,
+                                     int32_t p0, int32_t p1, int32_t p2) {
+    if (!doc || doc->layer_count >= AIM_MAX_LAYERS || kind <= AIM_ADJ_NONE || kind >= AIM_ADJ_COUNT) {
+        return -1;
+    }
+    char aname[AIM_LAYER_NAME_LEN];
+    snprintf(aname, sizeof(aname), "Adj: %.38s", aim_adj_kind_name(kind));
+    /* Compact 1x1 pixel storage; optional mask matches full doc size when added */
+    AimLayer *a = aim_layer_create(aname, doc->width, doc->height, aim_rgba(0, 0, 0, 0));
+    if (!a) return -1;
+    a->adj_kind = kind;
+    a->adj_p0 = p0;
+    a->adj_p1 = p1;
+    a->adj_p2 = p2;
+
+    int32_t insert_at = doc->layer_count == 0 ? 0 : (doc->active_layer + 1);
+    if (insert_at > doc->layer_count) insert_at = doc->layer_count;
+    int32_t idx = aim_doc_insert_layer(doc, insert_at, a);
+    if (idx < 0) aim_layer_destroy(a);
+    return idx;
+}
+
+bool aim_doc_update_adjustment_layer(AimDocument *doc, int32_t index,
+                                     int32_t p0, int32_t p1, int32_t p2) {
+    if (!doc || index < 0 || index >= doc->layer_count) return false;
+    AimLayer *a = doc->layers[index];
+    if (!a || a->adj_kind == AIM_ADJ_NONE) return false;
+    bool rec = aim_doc_undo_begin_snapshot(doc, "Edit Adjustment");
+    a->adj_p0 = p0;
+    a->adj_p1 = p1;
+    a->adj_p2 = p2;
+    doc->modified = true;
+    aim_doc_invalidate_caches(doc);
+    aim_doc_mark_all_dirty(doc);
+    if (rec) aim_doc_undo_commit(doc);
+    return true;
+}
+
 bool aim_doc_layer_add_mask(AimDocument *doc, int32_t index, bool from_selection, uint8_t fill_val) {
     if (!doc || index < 0 || index >= doc->layer_count) return false;
     AimLayer *layer = doc->layers[index];
     if (layer->mask) return false;
 
     bool rec = aim_doc_undo_begin_snapshot(doc, "Add Layer Mask");
+    if (layer->is_group && (layer->width != doc->width || layer->height != doc->height)) {
+        AimPixel *np = (AimPixel *)calloc((size_t)doc->width * (size_t)doc->height, sizeof(AimPixel));
+        if (!np) return false;
+        free(layer->pixels);
+        layer->pixels = np;
+        layer->width = doc->width;
+        layer->height = doc->height;
+        layer->offset_x = 0;
+        layer->offset_y = 0;
+    }
     if (!aim_layer_add_mask(layer, from_selection ? 0 : fill_val)) return false;
 
     if (from_selection && doc->has_selection) {
@@ -1083,11 +1344,193 @@ static uint32_t hash_layer_range(const AimDocument *doc, int32_t lo, int32_t hi)
         uint32_t props = ((uint32_t)l->opacity) |
                          ((uint32_t)l->blend_mode << 8) |
                          ((uint32_t)(l->visible ? 1U : 0U) << 16) |
-                         ((uint32_t)(l->mask_enabled ? 1U : 0U) << 17);
+                         ((uint32_t)(l->mask_enabled ? 1U : 0U) << 17) |
+                         ((uint32_t)(l->clipped ? 1U : 0U) << 18) |
+                         ((uint32_t)(l->is_group ? 1U : 0U) << 19) |
+                         ((uint32_t)l->adj_kind << 20);
         h = (h ^ props) * 16777619U;
+        h = (h ^ (uint32_t)l->parent_group_id) * 16777619U;
+        h = (h ^ (uint32_t)(l->adj_p0 ^ (l->adj_p1 << 7) ^ (l->adj_p2 << 15))) * 16777619U;
         h = (h ^ (uint32_t)(uintptr_t)l->mask) * 16777619U;
     }
     return h;
+}
+
+/* Static off-stack compositing staging buffers for Module 4 (Clipping, Adjustments, Groups) */
+static uint8_t  g_clip_mask_row[4096];
+static AimPixel g_adj_row[4096];
+static AimPixel g_group_tile_buf[AIM_TILE_SIZE * AIM_TILE_SIZE];
+
+static const AimLayer *find_group_header(const AimDocument *doc, uint16_t gid) {
+    if (!doc || gid == 0U) return NULL;
+    for (int32_t i = 0; i < doc->layer_count; i++) {
+        const AimLayer *l = doc->layers[i];
+        if (l && l->is_group && l->group_id == gid) return l;
+    }
+    return NULL;
+}
+
+static bool layer_is_eff_visible(const AimDocument *doc, int32_t li) {
+    const AimLayer *l = doc->layers[li];
+    if (!l || !l->visible || l->opacity == 0) return false;
+    if (l->parent_group_id != 0U) {
+        const AimLayer *g = find_group_header(doc, l->parent_group_id);
+        if (g && (!g->visible || g->opacity == 0)) return false;
+    }
+    return true;
+}
+
+static const AimLayer *find_clip_base(const AimDocument *doc, int32_t li) {
+    uint16_t my_gid = (doc->layers[li]) ? doc->layers[li]->parent_group_id : 0U;
+    for (int32_t j = li - 1; j >= 0; j--) {
+        const AimLayer *b = doc->layers[j];
+        if (!b) continue;
+        if (b->is_group || b->parent_group_id != my_gid) return NULL;
+        if (b->adj_kind != AIM_ADJ_NONE) continue;
+        if (!b->clipped) return b;
+    }
+    return NULL;
+}
+
+static void build_clip_row_mask(uint8_t *out, const AimLayer *base,
+                                const uint8_t *layer_mask, int32_t x0, int32_t y, int32_t w) {
+    bool base_masked = (base->mask != NULL) && base->mask_enabled;
+    int32_t by = y - base->offset_y;
+    if (by < 0 || by >= base->height) {
+        memset(out, 0, (size_t)w);
+        return;
+    }
+    const AimPixel *bpx = base->pixels + (size_t)by * (size_t)base->width;
+    const uint8_t  *bmk = base_masked ? (base->mask + (size_t)by * (size_t)base->width) : NULL;
+    uint32_t bop = base->opacity;
+    for (int32_t i = 0; i < w; i++) {
+        int32_t bx = (x0 + i) - base->offset_x;
+        if (bx < 0 || bx >= base->width) {
+            out[i] = 0;
+            continue;
+        }
+        uint32_t a = bpx[bx].a;
+        if (a == 0U) { out[i] = 0; continue; }
+        if (bop < 255U) a = div255_doc(a * bop);
+        if (bmk) a = div255_doc(a * bmk[bx]);
+        if (layer_mask) a = div255_doc(a * layer_mask[i]);
+        out[i] = (uint8_t)a;
+    }
+}
+
+static void apply_adj_layer_row(AimPixel *dst_row, int32_t x0, int32_t y, int32_t w,
+                                const AimLayer *layer, const AimLayer *clip_base,
+                                const AimMathOps *ops) {
+    if (w <= 0 || w > 4096) return;
+    memcpy(g_adj_row, dst_row, (size_t)w * sizeof(AimPixel));
+    switch (layer->adj_kind) {
+    case AIM_ADJ_BC:
+        ops->adjust_bc(g_adj_row, w, layer->adj_p0, layer->adj_p1);
+        break;
+    case AIM_ADJ_HSL:
+        ops->adjust_hsl(g_adj_row, w, layer->adj_p0, layer->adj_p1, layer->adj_p2);
+        break;
+    case AIM_ADJ_LEVELS:
+        ops->adjust_levels(g_adj_row, w,
+                           (uint8_t)aim_clamp_u8(layer->adj_p0),
+                           (uint8_t)aim_clamp_u8(layer->adj_p1),
+                           layer->adj_p2 > 0 ? layer->adj_p2 : 100, 0, 255);
+        break;
+    case AIM_ADJ_INVERT:
+        for (int32_t i = 0; i < w; i++) {
+            g_adj_row[i].r = (uint8_t)(255 - g_adj_row[i].r);
+            g_adj_row[i].g = (uint8_t)(255 - g_adj_row[i].g);
+            g_adj_row[i].b = (uint8_t)(255 - g_adj_row[i].b);
+        }
+        break;
+    default:
+        return;
+    }
+
+    bool use_mask = (layer->mask != NULL) && layer->mask_enabled;
+    int32_t ly = y - layer->offset_y;
+    const uint8_t *m_row = NULL;
+    if (use_mask && ly >= 0 && ly < layer->height &&
+        x0 >= layer->offset_x && x0 + w <= layer->offset_x + layer->width) {
+        m_row = layer->mask + (size_t)ly * (size_t)layer->width + (size_t)(x0 - layer->offset_x);
+    }
+
+    const uint8_t *eff_m = m_row;
+    if (clip_base) {
+        build_clip_row_mask(g_clip_mask_row, clip_base, m_row, x0, y, w);
+        eff_m = g_clip_mask_row;
+    }
+
+    uint32_t op = layer->opacity;
+    for (int32_t i = 0; i < w; i++) {
+        if (dst_row[i].a == 0U) continue;
+        uint32_t a = op;
+        if (eff_m) a = div255_doc(a * eff_m[i]);
+        if (a == 0U) continue;
+        if (a == 255U) {
+            dst_row[i].r = g_adj_row[i].r;
+            dst_row[i].g = g_adj_row[i].g;
+            dst_row[i].b = g_adj_row[i].b;
+        } else {
+            uint32_t inv = 255U - a;
+            dst_row[i].r = (uint8_t)div255_doc(g_adj_row[i].r * a + dst_row[i].r * inv);
+            dst_row[i].g = (uint8_t)div255_doc(g_adj_row[i].g * a + dst_row[i].g * inv);
+            dst_row[i].b = (uint8_t)div255_doc(g_adj_row[i].b * a + dst_row[i].b * inv);
+        }
+    }
+}
+
+static bool doc_has_mod4_layers(const AimDocument *doc) {
+    for (int32_t i = 0; i < doc->layer_count; i++) {
+        const AimLayer *l = doc->layers[i];
+        if (!l) continue;
+        if (l->is_group || l->parent_group_id != 0U || l->clipped || l->adj_kind != AIM_ADJ_NONE) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void composite_single_layer_ex(AimPixel *dst_buf, int32_t dst_stride,
+                                      int32_t buf_ox, int32_t buf_oy,
+                                      const AimDocument *doc, int32_t li,
+                                      AimRect r, const AimMathOps *ops, int32_t y_step) {
+    const AimLayer *layer = doc->layers[li];
+    if (!layer || layer->is_group || !layer_is_eff_visible(doc, li)) return;
+
+    const AimLayer *clip_base = NULL;
+    if (layer->clipped) {
+        clip_base = find_clip_base(doc, li);
+        if (!clip_base || !clip_base->visible || clip_base->opacity == 0) return;
+    }
+
+    if (layer->adj_kind != AIM_ADJ_NONE) {
+        for (int32_t y = r.y; y < r.y + r.h; y += y_step) {
+            AimPixel *dst_row = dst_buf + (size_t)(y - buf_oy) * (size_t)dst_stride + (size_t)(r.x - buf_ox);
+            apply_adj_layer_row(dst_row, r.x, y, r.w, layer, clip_base, ops);
+        }
+        return;
+    }
+
+    AimRect lrect = aim_rect_make(layer->offset_x, layer->offset_y, layer->width, layer->height);
+    AimRect isect = aim_rect_intersect(r, lrect);
+    if (aim_rect_empty(isect)) return;
+
+    bool use_mask = (layer->mask != NULL) && layer->mask_enabled;
+    int32_t y_start = isect.y;
+    if (y_step == 2 && ((y_start - r.y) & 1)) y_start++;
+    for (int32_t y = y_start; y < isect.y + isect.h; y += y_step) {
+        AimPixel *dst_row = dst_buf + (size_t)(y - buf_oy) * (size_t)dst_stride + (size_t)(isect.x - buf_ox);
+        size_t loff = (size_t)(y - layer->offset_y) * (size_t)layer->width
+                    + (size_t)(isect.x - layer->offset_x);
+        const AimPixel *src_row = layer->pixels + loff;
+        const uint8_t *m_row = use_mask ? (layer->mask + loff) : NULL;
+        if (clip_base && isect.w <= 4096) {
+            build_clip_row_mask(g_clip_mask_row, clip_base, m_row, isect.x, y, isect.w);
+            m_row = g_clip_mask_row;
+        }
+        ops->blend_row(dst_row, src_row, m_row, isect.w, layer->blend_mode, layer->opacity);
+    }
 }
 
 static void composite_layer_range_ex(AimPixel *dst_buf, int32_t dst_stride,
@@ -1100,7 +1543,9 @@ static void composite_layer_range_ex(AimPixel *dst_buf, int32_t dst_stride,
     if (clear_first) {
         for (int32_t li = lo; li < hi; li++) {
             const AimLayer *layer = doc->layers[li];
-            if (!layer || !layer->visible || layer->opacity == 0) continue;
+            if (!layer || layer->is_group || layer->adj_kind != AIM_ADJ_NONE ||
+                layer->clipped || layer->parent_group_id != 0U ||
+                !layer->visible || layer->opacity == 0) continue;
             bool use_mask = (layer->mask != NULL) && layer->mask_enabled;
             if (!use_mask && layer->opacity == 255U &&
                 layer->offset_x <= r.x && layer->offset_y <= r.y &&
@@ -1125,26 +1570,56 @@ static void composite_layer_range_ex(AimPixel *dst_buf, int32_t dst_stride,
         }
     }
 
-    for (int32_t li = start_li; li < hi; li++) {
+    int32_t li = start_li;
+    while (li < hi) {
         const AimLayer *layer = doc->layers[li];
-        if (!layer || !layer->visible || layer->opacity == 0) continue;
+        if (!layer || layer->is_group) { li++; continue; }
 
-        AimRect lrect = aim_rect_make(layer->offset_x, layer->offset_y,
-                                      layer->width, layer->height);
-        AimRect isect = aim_rect_intersect(r, lrect);
-        if (aim_rect_empty(isect)) continue;
-
-        bool use_mask = (layer->mask != NULL) && layer->mask_enabled;
-        int32_t y_start = isect.y;
-        if (y_step == 2 && ((y_start - r.y) & 1)) y_start++;
-        for (int32_t y = y_start; y < isect.y + isect.h; y += y_step) {
-            AimPixel *dst_row = dst_buf + (size_t)y * (size_t)dst_stride + (size_t)isect.x;
-            size_t loff = (size_t)(y - layer->offset_y) * (size_t)layer->width
-                        + (size_t)(isect.x - layer->offset_x);
-            const AimPixel *src_row = layer->pixels + loff;
-            const uint8_t *m_row = use_mask ? (layer->mask + loff) : NULL;
-            ops->blend_row(dst_row, src_row, m_row, isect.w, layer->blend_mode, layer->opacity);
+        /* Isolated Group Blending: contiguous block of children whose parent group
+         * has opacity < 255, non-Normal blend mode, an active group mask, OR contains
+         * any visible Adjustment Layer (so adjustment layers stay constrained to the group!) */
+        if (layer->parent_group_id != 0U && r.w <= AIM_TILE_SIZE && r.h <= AIM_TILE_SIZE) {
+            const AimLayer *grp = find_group_header(doc, layer->parent_group_id);
+            if (grp) {
+                if (!grp->visible || grp->opacity == 0) { li++; continue; }
+                uint16_t gid = layer->parent_group_id;
+                int32_t end = li;
+                bool has_adj = false;
+                while (end < hi && doc->layers[end] && !doc->layers[end]->is_group &&
+                       doc->layers[end]->parent_group_id == gid) {
+                    if (doc->layers[end]->adj_kind != AIM_ADJ_NONE && layer_is_eff_visible(doc, end)) {
+                        has_adj = true;
+                    }
+                    end++;
+                }
+                bool iso = has_adj || (grp->opacity < 255U) || (grp->blend_mode != AIM_BLEND_NORMAL) ||
+                           (grp->mask != NULL && grp->mask_enabled);
+                if (iso) {
+                    memset(g_group_tile_buf, 0, (size_t)r.w * (size_t)r.h * sizeof(AimPixel));
+                    for (int32_t gi = li; gi < end; gi++) {
+                        composite_single_layer_ex(g_group_tile_buf, r.w, r.x, r.y,
+                                                  doc, gi, r, ops, y_step);
+                    }
+                    bool gmask = (grp->mask != NULL) && grp->mask_enabled;
+                    for (int32_t y = r.y; y < r.y + r.h; y += y_step) {
+                        AimPixel *dst_row = dst_buf + (size_t)y * (size_t)dst_stride + (size_t)r.x;
+                        const AimPixel *src_row = g_group_tile_buf + (size_t)(y - r.y) * (size_t)r.w;
+                        const uint8_t *m_row = NULL;
+                        if (gmask && y >= grp->offset_y && y < grp->offset_y + grp->height &&
+                            r.x >= grp->offset_x && r.x + r.w <= grp->offset_x + grp->width) {
+                            m_row = grp->mask + (size_t)(y - grp->offset_y) * (size_t)grp->width
+                                  + (size_t)(r.x - grp->offset_x);
+                        }
+                        ops->blend_row(dst_row, src_row, m_row, r.w, grp->blend_mode, grp->opacity);
+                    }
+                    li = end;
+                    continue;
+                }
+            }
         }
+
+        composite_single_layer_ex(dst_buf, dst_stride, 0, 0, doc, li, r, ops, y_step);
+        li++;
     }
 }
 
@@ -1180,7 +1655,8 @@ AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool hal
     size_t tcnt = (size_t)doc->tile_cols * (size_t)doc->tile_rows;
     bool use_split = (!doc->disable_cache && doc->layer_count >= 2 &&
                       act >= 0 && act < doc->layer_count &&
-                      doc->tile_dirty != NULL && tcnt > 0);
+                      doc->tile_dirty != NULL && tcnt > 0 &&
+                      !doc_has_mod4_layers(doc));
 
     bool use_below = false;
     bool use_above = false;
@@ -1330,7 +1806,7 @@ AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool hal
                                          tr, ops, true, y_step);
             }
 
-            /* 4. Update display buffer for this tile only */
+            /* 4. Update display buffer for this tile only (+ Quick Mask rubylith tint) */
             for (int32_t y = tr.y; y < tr.y + tr.h; y += y_step) {
                 const AimPixel *comp_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)tr.x;
                 AimPixel *disp_row = doc->display + (size_t)y * (size_t)doc->width + (size_t)tr.x;
@@ -1339,6 +1815,19 @@ AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool hal
                 } else {
                     for (int32_t x = 0; x < tr.w; x++) disp_row[x] = doc->backdrop_color;
                     ops->blend_row(disp_row, comp_row, NULL, tr.w, AIM_BLEND_NORMAL, 255);
+                }
+                if (doc->quick_mask && doc->sel_mask) {
+                    const uint8_t *qm = doc->sel_mask + (size_t)y * (size_t)doc->width + (size_t)tr.x;
+                    for (int32_t x = 0; x < tr.w; x++) {
+                        uint32_t masked = 255U - (uint32_t)qm[x];
+                        if (masked > 0U) {
+                            uint32_t ta = div255_doc(masked * 140U);
+                            uint32_t inv = 255U - ta;
+                            disp_row[x].r = (uint8_t)div255_doc(220U * ta + disp_row[x].r * inv);
+                            disp_row[x].g = (uint8_t)div255_doc( 28U * ta + disp_row[x].g * inv);
+                            disp_row[x].b = (uint8_t)div255_doc( 36U * ta + disp_row[x].b * inv);
+                        }
+                    }
                 }
                 if (y_step == 2 && y + 1 < tr.y + tr.h) {
                     AimPixel *next_disp = doc->display + (size_t)(y + 1) * (size_t)doc->width + (size_t)tr.x;
@@ -1570,6 +2059,192 @@ void aim_doc_sel_feather(AimDocument *doc, int32_t radius_fp8) {
     ops->gaussian_blur_u8_v(doc->sel_mask, tmp, doc->width, doc->height, radius_fp8);
     free(tmp);
     sel_recompute_bounds(doc);
+}
+
+void aim_doc_sel_recompute_bounds(AimDocument *doc) {
+    if (!doc || !doc->sel_mask) return;
+    sel_recompute_bounds(doc);
+}
+
+void aim_doc_sel_combine(AimDocument *doc, const uint8_t *base_mask, AimSelOp op) {
+    if (!doc || !doc->sel_mask || !base_mask || op == AIM_SEL_REPLACE) return;
+    size_t count = (size_t)doc->width * (size_t)doc->height;
+    uint8_t *cur = doc->sel_mask;
+    if (op == AIM_SEL_ADD) {
+        for (size_t i = 0; i < count; i++) {
+            if (base_mask[i] > cur[i]) cur[i] = base_mask[i];
+        }
+    } else if (op == AIM_SEL_SUBTRACT) {
+        for (size_t i = 0; i < count; i++) {
+            cur[i] = (base_mask[i] > cur[i]) ? (uint8_t)(base_mask[i] - cur[i]) : 0U;
+        }
+    } else if (op == AIM_SEL_INTERSECT) {
+        for (size_t i = 0; i < count; i++) {
+            cur[i] = (base_mask[i] < cur[i]) ? base_mask[i] : cur[i];
+        }
+    }
+    sel_recompute_bounds(doc);
+}
+
+static void sel_morph_pass(uint8_t *dst, const uint8_t *src, int32_t w, int32_t h,
+                           int32_t rad, bool dilate) {
+    /* Separable horizontal + vertical morphological max (dilate) / min (erode) */
+    uint8_t *tmp = (uint8_t *)malloc((size_t)w * (size_t)h);
+    if (!tmp) return;
+    for (int32_t y = 0; y < h; y++) {
+        const uint8_t *srow = src + (size_t)y * (size_t)w;
+        uint8_t *trow = tmp + (size_t)y * (size_t)w;
+        for (int32_t x = 0; x < w; x++) {
+            int32_t x0 = x - rad; if (x0 < 0) x0 = 0;
+            int32_t x1 = x + rad; if (x1 >= w) x1 = w - 1;
+            uint8_t best = dilate ? 0 : 255;
+            if (!dilate && (x - rad < 0 || x + rad >= w)) best = 0;
+            for (int32_t k = x0; k <= x1; k++) {
+                if (dilate) { if (srow[k] > best) best = srow[k]; }
+                else        { if (srow[k] < best) best = srow[k]; }
+            }
+            trow[x] = best;
+        }
+    }
+    for (int32_t y = 0; y < h; y++) {
+        uint8_t *drow = dst + (size_t)y * (size_t)w;
+        int32_t y0 = y - rad; if (y0 < 0) y0 = 0;
+        int32_t y1 = y + rad; if (y1 >= h) y1 = h - 1;
+        bool oob_y = (!dilate && (y - rad < 0 || y + rad >= h));
+        for (int32_t x = 0; x < w; x++) {
+            uint8_t best = (dilate || oob_y) ? 0 : 255;
+            if (!oob_y) {
+                for (int32_t k = y0; k <= y1; k++) {
+                    uint8_t v = tmp[(size_t)k * (size_t)w + (size_t)x];
+                    if (dilate) { if (v > best) best = v; }
+                    else        { if (v < best) best = v; }
+                }
+            }
+            drow[x] = best;
+        }
+    }
+    free(tmp);
+}
+
+void aim_doc_sel_grow(AimDocument *doc, int32_t px) {
+    if (!doc || !doc->sel_mask || !doc->has_selection || px <= 0) return;
+    if (px > 64) px = 64;
+    size_t cnt = (size_t)doc->width * (size_t)doc->height;
+    uint8_t *src = (uint8_t *)malloc(cnt);
+    if (!src) return;
+    memcpy(src, doc->sel_mask, cnt);
+    sel_morph_pass(doc->sel_mask, src, doc->width, doc->height, px, true);
+    free(src);
+    sel_recompute_bounds(doc);
+}
+
+void aim_doc_sel_shrink(AimDocument *doc, int32_t px) {
+    if (!doc || !doc->sel_mask || !doc->has_selection || px <= 0) return;
+    if (px > 64) px = 64;
+    size_t cnt = (size_t)doc->width * (size_t)doc->height;
+    uint8_t *src = (uint8_t *)malloc(cnt);
+    if (!src) return;
+    memcpy(src, doc->sel_mask, cnt);
+    sel_morph_pass(doc->sel_mask, src, doc->width, doc->height, px, false);
+    free(src);
+    sel_recompute_bounds(doc);
+}
+
+void aim_doc_sel_border(AimDocument *doc, int32_t width_px) {
+    if (!doc || !doc->sel_mask || !doc->has_selection || width_px <= 0) return;
+    if (width_px > 64) width_px = 64;
+    size_t cnt = (size_t)doc->width * (size_t)doc->height;
+    uint8_t *outer = (uint8_t *)malloc(cnt);
+    uint8_t *inner = (uint8_t *)malloc(cnt);
+    if (!outer || !inner) { free(outer); free(inner); return; }
+    int32_t r_out = (width_px + 1) / 2;
+    int32_t r_in  = width_px / 2;
+    if (r_in < 1) r_in = 1;
+    sel_morph_pass(outer, doc->sel_mask, doc->width, doc->height, r_out, true);
+    sel_morph_pass(inner, doc->sel_mask, doc->width, doc->height, r_in, false);
+    for (size_t i = 0; i < cnt; i++) {
+        doc->sel_mask[i] = (outer[i] > inner[i]) ? (uint8_t)(outer[i] - inner[i]) : 0U;
+    }
+    free(outer);
+    free(inner);
+    sel_recompute_bounds(doc);
+}
+
+void aim_doc_sel_smooth(AimDocument *doc, int32_t radius_px) {
+    if (!doc || !doc->sel_mask || !doc->has_selection || radius_px <= 0) return;
+    if (radius_px > 16) radius_px = 16;
+    /* Gaussian blur + high-contrast S-curve rounds jagged corners cleanly */
+    aim_doc_sel_feather(doc, radius_px * 256);
+    size_t cnt = (size_t)doc->width * (size_t)doc->height;
+    for (size_t i = 0; i < cnt; i++) {
+        int32_t v = ((int32_t)doc->sel_mask[i] - 128) * 3 + 128;
+        doc->sel_mask[i] = aim_clamp_u8(v);
+    }
+    sel_recompute_bounds(doc);
+}
+
+bool aim_doc_sel_from_layer_alpha(AimDocument *doc, int32_t layer_index, AimSelOp op) {
+    if (!doc || !doc->sel_mask || layer_index < 0 || layer_index >= doc->layer_count) return false;
+    const AimLayer *l = doc->layers[layer_index];
+    if (!l || l->is_group || l->adj_kind != AIM_ADJ_NONE) return false;
+
+    size_t cnt = (size_t)doc->width * (size_t)doc->height;
+    uint8_t *base = NULL;
+    if (op != AIM_SEL_REPLACE) {
+        base = (uint8_t *)malloc(cnt);
+        if (!base) return false;
+        if (doc->has_selection) memcpy(base, doc->sel_mask, cnt);
+        else                    memset(base, 0, cnt);
+    }
+
+    memset(doc->sel_mask, 0, cnt);
+    bool use_mask = (l->mask != NULL) && l->mask_enabled;
+    for (int32_t y = 0; y < doc->height; y++) {
+        int32_t ly = y - l->offset_y;
+        if (ly < 0 || ly >= l->height) continue;
+        uint8_t *drow = doc->sel_mask + (size_t)y * (size_t)doc->width;
+        const AimPixel *srow = l->pixels + (size_t)ly * (size_t)l->width;
+        const uint8_t  *mrow = use_mask ? (l->mask + (size_t)ly * (size_t)l->width) : NULL;
+        for (int32_t x = 0; x < doc->width; x++) {
+            int32_t lx = x - l->offset_x;
+            if (lx < 0 || lx >= l->width) continue;
+            uint32_t a = srow[lx].a;
+            if (mrow) a = div255_doc(a * mrow[lx]);
+            drow[x] = (uint8_t)a;
+        }
+    }
+    if (base) {
+        aim_doc_sel_combine(doc, base, op);
+        free(base);
+    } else {
+        sel_recompute_bounds(doc);
+    }
+    return true;
+}
+
+void aim_doc_set_quick_mask(AimDocument *doc, bool enabled) {
+    if (!doc || !doc->sel_mask || doc->quick_mask == enabled) return;
+    size_t cnt = (size_t)doc->width * (size_t)doc->height;
+    if (enabled) {
+        if (!doc->has_selection) {
+            /* Start fully unmasked (255) so painting black paints red rubylith mask */
+            memset(doc->sel_mask, 255, cnt);
+        }
+        doc->quick_mask = true;
+    } else {
+        doc->quick_mask = false;
+        /* If every pixel is 255 (nothing masked out), clear selection cleanly */
+        bool all_255 = true;
+        for (size_t i = 0; i < cnt; i++) {
+            if (doc->sel_mask[i] != 255U) { all_255 = false; break; }
+        }
+        if (all_255) {
+            aim_doc_clear_selection(doc);
+        } else {
+            sel_recompute_bounds(doc);
+        }
+    }
+    aim_doc_mark_all_dirty(doc);
 }
 
 uint8_t aim_doc_sel_alpha_at(const AimDocument *doc, int32_t x, int32_t y) {

@@ -37,9 +37,9 @@ Intuition + GadTools + CyberGraphX).
    thumbnails, custom dropdowns, and ASL Font & File requesters
  * Single 68020+ executable with runtime FPU detection (68881/68882/040/060)
    and zero FPU traps on FPU-less machines
- * Native built-in PNG, Baseline JPEG, compressed .AIM v4 (with editable text
-   layers), 32-bit TGA, 24-bit BMP, PPM, and enhanced ByteRun1 / 8-bit Indexed
-   IFF-ILBM support
+ * Native built-in PNG, Baseline JPEG, compressed .AIM v5 (with editable text,
+   layer groups, clipping masks & adjustment layers), 32-bit TGA, 24-bit BMP,
+   PPM, and enhanced ByteRun1 / 8-bit Indexed IFF-ILBM support
  * RLE-compressed Undo/Redo history with configurable Fast RAM budget & T: swap
 @endnode
 
@@ -143,6 +143,16 @@ thumbnails and transparency checkerboards:
  * @{b}Vis/Lock/Alpha@{ub}: Toggle visibility, pixel lock, and alpha-channel lock
  * @{b}Layer Masks@{ub}   : +Mask / -Mask, EdMask (highlights blue while painting on mask),
                    AppMsk (permanently applies mask to alpha), Invert Mask
+ * @{b}Layer Groups@{ub}  : Collapsible folders (Layer -> New Layer Group, Group/Ungroup
+                   Layer, [-]/[+] button) with isolated or pass-through blending
+ * @{b}Clipping Masks@{ub}: Clip layer (or chain of layers) to the alpha of the base
+                   layer beneath it (Layer -> Toggle Clipping Mask)
+ * @{b}Adj. Layers@{ub}   : Non-destructive Brightness/Contrast, HSL, Levels & Invert
+                   layers (click badge or Layer -> Adjustment Layer -> Edit)
+ * @{b}Drag Reorder@{ub}  : Drag layer rows directly up/down inside the Layers list
+ * @{b}Selections@{ub}    : Shift=Add, Alt=Subtract, Shift+Alt=Intersect; Grow, Shrink,
+                   Border, Smooth, From Layer Alpha; animated marching ants;
+                   press @{b}Q@{ub} for rubylith Quick Mask mode (paint mask with Brush)
  * @{b}Clipboard@{ub}     : Cut, Copy, Copy Merged, Paste as New Layer (with selection support)
 @endnode
 
@@ -194,10 +204,10 @@ From the @{b}Engine@{ub} menu you can:
 
 @node Formats "8. Supported File Formats"
 @{b}Native Built-In Load & Save (zero external libraries required):@{ub}
- * @{b}.AIM (v1-v4)@{ub}    : Lossless multi-layer project format preserving layer names,
-                     offsets, blend modes, opacity, locks, 8-bit masks, and
-                     editable text layer metadata (v4). Uses PackBits RLE
-                     compression (typically 5x-10x smaller on Amiga partitions).
+ * @{b}.AIM (v1-v5)@{ub}    : Lossless multi-layer project format preserving layer names,
+                     offsets, blend modes, opacity, locks, 8-bit masks, editable
+                     text (v4), and groups/clipping/adjustment layers (v5). Uses
+                     PackBits RLE compression (5x-10x smaller on Amiga drives).
  * @{b}PNG@{ub}             : Full 32-bit RGBA save (DEFLATE + Sub filter) and full load
                      (1/2/4/8/16-bit Gray/RGB/Indexed+tRNS/GA/RGBA + Adam7).
  * @{b}JPEG@{ub}            : Pure-integer Baseline JFIF load & save (no third-party
@@ -231,7 +241,9 @@ From the @{b}Engine@{ub} menu you can:
   @{b}Right-Amiga + Q@{ub}    : Quit AIM
 
   @{b}[ / ]@{ub}              : Decrease / Increase Brush Size
+  @{b}Q@{ub}                  : Toggle Quick Mask Mode (rubylith selection painting)
   @{b}X / D@{ub}              : Swap FG/BG Colors / Reset to Black & White
+  @{b}Shift / Alt + Sel@{ub}  : Add / Subtract / Shift+Alt Intersect with Selection tools
   @{b}ESC@{ub}                : Clear Selection (or Cancel active filter dialog)
   @{b}Space + Left-Drag@{ub}  : Pan Canvas smoothly
   @{b}Mouse Wheel@{ub}        : Zoom In / Out (NewMouse 0x7A/0x7B)

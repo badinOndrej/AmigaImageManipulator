@@ -55,31 +55,51 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Copy Merged",    NULL, 0, 0, (APTR)MID_COPY_MERGED },
     { NM_ITEM,  (STRPTR)"Paste as Layer", (STRPTR)"V", 0, 0, (APTR)MID_PASTE },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
-    { NM_ITEM,  (STRPTR)"Select All",     (STRPTR)"A", 0, 0, (APTR)MID_SELECT_ALL },
-    { NM_ITEM,  (STRPTR)"Clear Selection",(STRPTR)"D", 0, 0, (APTR)MID_CLEAR_SEL },
-    { NM_ITEM,  (STRPTR)"Invert Selection",NULL, 0, 0, (APTR)MID_INVERT_SEL },
-    { NM_ITEM,  (STRPTR)"Feather Selection (3px)",NULL,0,0,(APTR)MID_FEATHER_SEL },
+    { NM_ITEM,  (STRPTR)"Selection",      NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Select All",     (STRPTR)"A", 0, 0, (APTR)MID_SELECT_ALL },
+    { NM_SUB,   (STRPTR)"Clear Selection",(STRPTR)"D", 0, 0, (APTR)MID_CLEAR_SEL },
+    { NM_SUB,   (STRPTR)"Invert Selection",NULL, 0, 0, (APTR)MID_INVERT_SEL },
+    { NM_SUB,   (STRPTR)"From Layer Alpha",NULL, 0, 0, (APTR)MID_SEL_FROM_ALPHA },
+    { NM_SUB,   NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Grow (+2px)",    NULL, 0, 0, (APTR)MID_SEL_GROW },
+    { NM_SUB,   (STRPTR)"Shrink (-2px)",  NULL, 0, 0, (APTR)MID_SEL_SHRINK },
+    { NM_SUB,   (STRPTR)"Border (3px)",   NULL, 0, 0, (APTR)MID_SEL_BORDER },
+    { NM_SUB,   (STRPTR)"Smooth (2px)",   NULL, 0, 0, (APTR)MID_SEL_SMOOTH },
+    { NM_SUB,   (STRPTR)"Feather (3px)",  NULL, 0, 0, (APTR)MID_FEATHER_SEL },
+    { NM_SUB,   NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Quick Mask Mode (Q)", NULL, 0, 0, (APTR)MID_QUICK_MASK },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Fill Layer FG",  NULL, 0, 0, (APTR)MID_FILL_FG },
     { NM_ITEM,  (STRPTR)"Clear Layer",    NULL, 0, 0, (APTR)MID_CLEAR_LAYER },
 
     { NM_TITLE, (STRPTR)"Layer",          NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"New Layer",      (STRPTR)"L", 0, 0, (APTR)MID_LAYER_NEW },
+    { NM_ITEM,  (STRPTR)"New Layer Group",NULL, 0, 0, (APTR)MID_LAYER_NEW_GROUP },
+    { NM_ITEM,  (STRPTR)"Group / Ungroup Layer", NULL, 0, 0, (APTR)MID_LAYER_GROUP_TOGGLE },
+    { NM_ITEM,  (STRPTR)"Toggle Clipping Mask",  NULL, 0, 0, (APTR)MID_LAYER_CLIP_TOGGLE },
+    { NM_ITEM,  (STRPTR)"Adjustment Layer",      NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Brightness/Contrast...",NULL, 0, 0, (APTR)MID_ADJ_BC },
+    { NM_SUB,   (STRPTR)"Hue/Saturation...",     NULL, 0, 0, (APTR)MID_ADJ_HSL },
+    { NM_SUB,   (STRPTR)"Levels...",             NULL, 0, 0, (APTR)MID_ADJ_LEVELS },
+    { NM_SUB,   (STRPTR)"Invert",                NULL, 0, 0, (APTR)MID_ADJ_INVERT },
+    { NM_SUB,   NM_BARLABEL,                     NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Edit Adjustment...",    NULL, 0, 0, (APTR)MID_ADJ_EDIT },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Duplicate Layer",NULL, 0, 0, (APTR)MID_LAYER_DUP },
     { NM_ITEM,  (STRPTR)"Delete Layer",   NULL, 0, 0, (APTR)MID_LAYER_DEL },
-    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Move Up",        NULL, 0, 0, (APTR)MID_LAYER_UP },
     { NM_ITEM,  (STRPTR)"Move Down",      NULL, 0, 0, (APTR)MID_LAYER_DOWN },
     { NM_ITEM,  (STRPTR)"Merge Down",     (STRPTR)"M", 0, 0, (APTR)MID_LAYER_MERGE },
     { NM_ITEM,  (STRPTR)"Flatten Image",  NULL, 0, 0, (APTR)MID_LAYER_FLATTEN },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
-    { NM_ITEM,  (STRPTR)"Add Mask (Reveal All)", NULL, 0, 0, (APTR)MID_MASK_REVEAL },
-    { NM_ITEM,  (STRPTR)"Add Mask (From Sel)",   NULL, 0, 0, (APTR)MID_MASK_FROM_SEL },
-    { NM_ITEM,  (STRPTR)"Toggle Mask Enable",    NULL, 0, 0, (APTR)MID_MASK_TOGGLE },
-    { NM_ITEM,  (STRPTR)"Edit Mask / Pixels",    NULL, 0, 0, (APTR)MID_MASK_EDIT },
-    { NM_ITEM,  (STRPTR)"Invert Mask",           NULL, 0, 0, (APTR)MID_MASK_INVERT },
-    { NM_ITEM,  (STRPTR)"Apply Mask",            NULL, 0, 0, (APTR)MID_MASK_APPLY },
-    { NM_ITEM,  (STRPTR)"Delete Mask",           NULL, 0, 0, (APTR)MID_MASK_DELETE },
+    { NM_ITEM,  (STRPTR)"Layer Mask",     NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Add Mask (Reveal All)", NULL, 0, 0, (APTR)MID_MASK_REVEAL },
+    { NM_SUB,   (STRPTR)"Add Mask (From Sel)",   NULL, 0, 0, (APTR)MID_MASK_FROM_SEL },
+    { NM_SUB,   (STRPTR)"Toggle Mask Enable",    NULL, 0, 0, (APTR)MID_MASK_TOGGLE },
+    { NM_SUB,   (STRPTR)"Edit Mask / Pixels",    NULL, 0, 0, (APTR)MID_MASK_EDIT },
+    { NM_SUB,   (STRPTR)"Invert Mask",           NULL, 0, 0, (APTR)MID_MASK_INVERT },
+    { NM_SUB,   (STRPTR)"Apply Mask",            NULL, 0, 0, (APTR)MID_MASK_APPLY },
+    { NM_SUB,   (STRPTR)"Delete Mask",           NULL, 0, 0, (APTR)MID_MASK_DELETE },
     { NM_ITEM,  NM_BARLABEL,                     NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Crop Layer to Image",   NULL, 0, 0, (APTR)MID_LAYER_CROP_IMG },
     { NM_ITEM,  (STRPTR)"Crop Layer to Sel",     NULL, 0, 0, (APTR)MID_LAYER_CROP_SEL },
@@ -555,6 +575,28 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_FEATHER_SEL:
             if (doc) { aim_doc_sel_feather(doc, 768); amiga_canvas_redraw_all(app); }
             break;
+        case MID_SEL_GROW:
+            if (doc && doc->has_selection) { aim_doc_sel_grow(doc, 2); amiga_canvas_redraw_all(app); }
+            break;
+        case MID_SEL_SHRINK:
+            if (doc && doc->has_selection) { aim_doc_sel_shrink(doc, 2); amiga_canvas_redraw_all(app); }
+            break;
+        case MID_SEL_BORDER:
+            if (doc && doc->has_selection) { aim_doc_sel_border(doc, 3); amiga_canvas_redraw_all(app); }
+            break;
+        case MID_SEL_SMOOTH:
+            if (doc && doc->has_selection) { aim_doc_sel_smooth(doc, 2); amiga_canvas_redraw_all(app); }
+            break;
+        case MID_SEL_FROM_ALPHA:
+            if (doc && aim_doc_sel_from_layer_alpha(doc, doc->active_layer, AIM_SEL_REPLACE)) amiga_canvas_redraw_all(app);
+            break;
+        case MID_QUICK_MASK:
+            if (doc) {
+                aim_doc_set_quick_mask(doc, !doc->quick_mask);
+                amiga_canvas_update_title(app);
+                amiga_canvas_redraw_all(app);
+            }
+            break;
         case MID_FILL_FG:
             if (doc) {
                 AimLayer *l = aim_doc_active_layer(doc);
@@ -584,6 +626,81 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
 
         case MID_LAYER_NEW:
             if (doc) { aim_doc_add_layer(doc, NULL, aim_rgba(0, 0, 0, 0)); amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            break;
+        case MID_LAYER_NEW_GROUP:
+            if (doc && aim_doc_add_group(doc, NULL) >= 0) {
+                amiga_panels_sync_layers(app);
+                amiga_canvas_flush_dirty(app);
+            }
+            break;
+        case MID_LAYER_GROUP_TOGGLE:
+            if (doc) {
+                AimLayer *act = aim_doc_active_layer(doc);
+                if (act && !act->is_group) {
+                    if (act->parent_group_id != 0) {
+                        aim_doc_set_layer_group(doc, doc->active_layer, 0);
+                    } else {
+                        /* Find nearest group header above active layer, or create one */
+                        int32_t gid = 0;
+                        for (int32_t k = doc->active_layer + 1; k < doc->layer_count; k++) {
+                            if (doc->layers[k]->is_group) { gid = doc->layers[k]->group_id; break; }
+                        }
+                        if (gid == 0) {
+                            int32_t orig_idx = doc->active_layer;
+                            int32_t gidx = aim_doc_add_group(doc, NULL);
+                            if (gidx >= 0) {
+                                gid = doc->layers[gidx]->group_id;
+                                aim_doc_set_layer_group(doc, orig_idx, gid);
+                                doc->active_layer = orig_idx;
+                            }
+                        } else {
+                            aim_doc_set_layer_group(doc, doc->active_layer, gid);
+                        }
+                    }
+                    amiga_panels_sync_layers(app);
+                    amiga_canvas_flush_dirty(app);
+                }
+            }
+            break;
+        case MID_LAYER_CLIP_TOGGLE:
+            if (doc) {
+                AimLayer *act = aim_doc_active_layer(doc);
+                if (act && !act->is_group) {
+                    aim_doc_set_layer_clipped(doc, doc->active_layer, !act->clipped);
+                    amiga_panels_sync_layers(app);
+                    amiga_canvas_flush_dirty(app);
+                }
+            }
+            break;
+        case MID_ADJ_BC:
+            if (doc && aim_doc_add_adjustment_layer(doc, AIM_ADJ_BC, 0, 0, 0) >= 0) {
+                amiga_panels_sync_layers(app);
+                amiga_canvas_flush_dirty(app);
+                amiga_dialog_edit_adjustment(app);
+            }
+            break;
+        case MID_ADJ_HSL:
+            if (doc && aim_doc_add_adjustment_layer(doc, AIM_ADJ_HSL, 0, 0, 0) >= 0) {
+                amiga_panels_sync_layers(app);
+                amiga_canvas_flush_dirty(app);
+                amiga_dialog_edit_adjustment(app);
+            }
+            break;
+        case MID_ADJ_LEVELS:
+            if (doc && aim_doc_add_adjustment_layer(doc, AIM_ADJ_LEVELS, 0, 255, 100) >= 0) {
+                amiga_panels_sync_layers(app);
+                amiga_canvas_flush_dirty(app);
+                amiga_dialog_edit_adjustment(app);
+            }
+            break;
+        case MID_ADJ_INVERT:
+            if (doc && aim_doc_add_adjustment_layer(doc, AIM_ADJ_INVERT, 0, 0, 0) >= 0) {
+                amiga_panels_sync_layers(app);
+                amiga_canvas_flush_dirty(app);
+            }
+            break;
+        case MID_ADJ_EDIT:
+            amiga_dialog_edit_adjustment(app);
             break;
         case MID_LAYER_DUP:
             if (doc) { aim_doc_duplicate_layer(doc, doc->active_layer); amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }

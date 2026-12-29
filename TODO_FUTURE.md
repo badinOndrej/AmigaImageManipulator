@@ -33,13 +33,13 @@ Everything from Milestones 1–7 and the original Nice-to-Haves is shipped in **
 
 ---
 
-## 4. Layers, Masks & Selections
-- [ ] **Selection Modifiers & Operations**: `Shift` (Add), `Alt` (Subtract), and `Shift+Alt` (Intersect) when using Marquee, Ellipse, Lasso, Polygon, or Magic Wand; plus `Grow`, `Shrink`, `Border`, `Smooth`, and `Selection from Layer Alpha`.
-- [ ] **Animated Marching Ants & Quick Mask Mode**: Smoothly animated selection outline (using a lightweight timer) and rubylith Quick Mask overlay to paint selections directly with the Brush tool.
-- [ ] **Layer Groups / Folders**: Collapsible layer folders with pass-through or isolated blending and group masks.
-- [ ] **Clipping Masks**: Clip a layer's visibility to the alpha channel of the layer directly beneath it.
-- [ ] **Drag-and-Drop Layer Reordering**: Drag rows directly up/down inside the Layers & Masks list instead of clicking Up/Down repeatedly.
-- [ ] **Non-Destructive Adjustment Layers**: Live Levels, Brightness/Contrast, HSL, and Invert layers that can be toggled, masked, or re-edited at any time.
+## 4. Layers, Masks & Selections (Completed)
+- [x] **Selection Modifiers & Operations**: `Shift` (Add), `Alt` (Subtract), and `Shift+Alt` (Intersect) across Marquee, Ellipse, Lasso, Polygon, and Magic Wand; plus `Grow`, `Shrink`, `Border`, `Smooth`, and `Selection from Layer Alpha` (`Edit -> Selection`).
+- [x] **Animated Marching Ants & Quick Mask Mode**: Lightweight 5 Hz `IDCMP_INTUITICKS` XOR-delta animated selection outline (zero CPU overhead when no selection) and rubylith red Quick Mask overlay (`Q` key / `Edit -> Selection -> Quick Mask Mode`) to paint selections directly with Brush & Eraser.
+- [x] **Layer Groups / Folders**: Collapsible layer folders (`Layer -> New Layer Group`, `Group / Ungroup Layer`, `[-]`/`[+]` toggle in Layers panel) with pass-through or isolated group blending, opacity, and group masks.
+- [x] **Clipping Masks**: Clip a layer's (or chain of layers') visibility to the alpha channel of the non-clipped base layer beneath it (`Layer -> Toggle Clipping Mask`, cyan hook indicator in Layers panel).
+- [x] **Drag-and-Drop Layer Reordering**: Drag rows directly up/down inside the Layers & Masks list with a gold drop-insertion bar instead of clicking Up/Down repeatedly.
+- [x] **Non-Destructive Adjustment Layers**: Live Levels, Brightness/Contrast, HSL, and Invert adjustment layers (`Layer -> Adjustment Layer`) that can be toggled, masked, clipped, or re-edited at any time (persisted in `.AIM` v5).
 
 ---
 

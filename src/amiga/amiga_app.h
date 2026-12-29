@@ -118,6 +118,12 @@ enum {
     MID_CLEAR_SEL,
     MID_INVERT_SEL,
     MID_FEATHER_SEL,
+    MID_SEL_GROW,
+    MID_SEL_SHRINK,
+    MID_SEL_BORDER,
+    MID_SEL_SMOOTH,
+    MID_SEL_FROM_ALPHA,
+    MID_QUICK_MASK,
     MID_FILL_FG,
     MID_CLEAR_LAYER,
 
@@ -128,6 +134,14 @@ enum {
     MID_LAYER_DOWN,
     MID_LAYER_MERGE,
     MID_LAYER_FLATTEN,
+    MID_LAYER_NEW_GROUP,
+    MID_LAYER_GROUP_TOGGLE,
+    MID_LAYER_CLIP_TOGGLE,
+    MID_ADJ_BC,
+    MID_ADJ_HSL,
+    MID_ADJ_LEVELS,
+    MID_ADJ_INVERT,
+    MID_ADJ_EDIT,
     MID_MASK_REVEAL,
     MID_MASK_FROM_SEL,
     MID_MASK_TOGGLE,
@@ -266,12 +280,19 @@ typedef struct AmigaApp {
     struct Gadget *gad_opt_text_str;
     BOOL text_place_new;       /* TRUE = next canvas click always creates a new text layer */
 
-    /* Layers window: unified dark panel + custom visual thumbnail list */
+    /* Layers window: unified dark panel + custom visual thumbnail list + DnD reorder */
     struct Gadget *glist_layers;
     struct Gadget *gad_layer_name;
     BOOL layers_drag_opac;
     BOOL layers_drag_scroll;
     int32_t layer_scroll;
+    int32_t layers_drag_from;   /* >=0 when dragging a layer row to reorder */
+    int32_t layers_drag_to;
+    BOOL layers_drag_moved;
+
+    /* Animated marching ants phase (0..3) & tick divider */
+    int32_t ants_phase;
+    int32_t ants_tick;
 
     /* Color wheel window state */
     AimPixel *wheel_buf;
@@ -354,6 +375,7 @@ void amiga_canvas_flush_dirty(AmigaApp *app);
 void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_half_y);
 void amiga_canvas_update_title(AmigaApp *app);
 void amiga_canvas_update_overlay(AmigaApp *app);
+void amiga_canvas_step_ants(AmigaApp *app);
 void amiga_canvas_sync_scrollbars(AmigaApp *app);
 void amiga_canvas_handle_scrollbar(AmigaApp *app, UWORD gid);
 
@@ -422,6 +444,7 @@ void amiga_dialog_threshold(AmigaApp *app);
 void amiga_dialog_posterize(AmigaApp *app);
 void amiga_dialog_channel_mixer(AmigaApp *app);
 void amiga_dialog_gradient_map(AmigaApp *app);
+void amiga_dialog_edit_adjustment(AmigaApp *app);
 
 /* amiga_text.c */
 BOOL amiga_request_text_settings(AmigaApp *app);

@@ -130,6 +130,22 @@ typedef enum AimSymmetryMode {
     AIM_SYM_COUNT
 } AimSymmetryMode;
 
+typedef enum AimSelOp {
+    AIM_SEL_REPLACE = 0,
+    AIM_SEL_ADD,        /* Shift: Union */
+    AIM_SEL_SUBTRACT,   /* Alt: Difference */
+    AIM_SEL_INTERSECT   /* Shift+Alt: Intersection */
+} AimSelOp;
+
+typedef enum AimAdjKind {
+    AIM_ADJ_NONE = 0,
+    AIM_ADJ_BC,         /* Brightness (-100..100), Contrast (-100..100) */
+    AIM_ADJ_HSL,        /* Hue (-180..180), Sat (-100..100), Light (-100..100) */
+    AIM_ADJ_LEVELS,     /* InBlack (0..254), InWhite (1..255), Gamma*100 (20..300) */
+    AIM_ADJ_INVERT,     /* Live Invert */
+    AIM_ADJ_COUNT
+} AimAdjKind;
+
 typedef enum AimMathMode {
     AIM_MATH_AUTO = 0,
     AIM_MATH_INTEGER,

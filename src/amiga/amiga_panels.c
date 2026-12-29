@@ -634,6 +634,9 @@ static BOOL open_layers_window(AmigaApp *app) {
 
     app->layers_drag_opac = FALSE;
     app->layers_drag_scroll = FALSE;
+    app->layers_drag_from = -1;
+    app->layers_drag_to = -1;
+    app->layers_drag_moved = FALSE;
     app->win_layers = OpenWindowTags(NULL,
         AIM_SCREEN_TAG(app), (ULONG)app->screen,
         WA_Left,         win_l,
@@ -664,6 +667,28 @@ static BOOL open_layers_window(AmigaApp *app) {
         IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE |
         IDCMP_INACTIVEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MENUPICK | IDCMP_RAWKEY);
     return TRUE;
+}
+
+static int32_t build_visible_layer_rows(const AimDocument *doc, int32_t out_lidx[AIM_MAX_LAYERS]) {
+    if (!doc) return 0;
+    int32_t count = 0;
+    for (int32_t i = doc->layer_count - 1; i >= 0; i--) {
+        const AimLayer *l = doc->layers[i];
+        if (!l) continue;
+        if (!l->is_group && l->parent_group_id != 0) {
+            bool collapsed = false;
+            for (int32_t g = 0; g < doc->layer_count; g++) {
+                if (doc->layers[g] && doc->layers[g]->is_group &&
+                    doc->layers[g]->group_id == l->parent_group_id) {
+                    collapsed = doc->layers[g]->group_collapsed;
+                    break;
+                }
+            }
+            if (collapsed) continue;
+        }
+        out_lidx[count++] = i;
+    }
+    return count;
 }
 
 void amiga_panels_draw_layers(AmigaApp *app) {
@@ -709,38 +734,87 @@ void amiga_panels_draw_layers(AmigaApp *app) {
     int32_t list_h = vis_rows * LAYER_ROW_H;
     FillPixelArray(rp, (UWORD)lx, (UWORD)list_y, (UWORD)list_w, (UWORD)list_h, AIM_UI_WELL);
 
-    int32_t max_scroll = doc->layer_count - vis_rows;
+    int32_t vis_lidx[AIM_MAX_LAYERS];
+    int32_t vis_count = build_visible_layer_rows(doc, vis_lidx);
+
+    int32_t max_scroll = vis_count - vis_rows;
     if (max_scroll < 0) max_scroll = 0;
     if (app->layer_scroll > max_scroll) app->layer_scroll = max_scroll;
     if (app->layer_scroll < 0) app->layer_scroll = 0;
 
     for (int32_t row = 0; row < vis_rows; row++) {
-        int32_t lidx = (doc->layer_count - 1) - (app->layer_scroll + row);
-        if (lidx < 0 || lidx >= doc->layer_count) break;
+        int32_t vpos = app->layer_scroll + row;
+        if (vpos >= vis_count) break;
+        int32_t lidx = vis_lidx[vpos];
         const AimLayer *l = doc->layers[lidx];
         int32_t ry = list_y + row * LAYER_ROW_H;
         bool is_sel = (lidx == doc->active_layer);
 
-        ULONG bg = is_sel ? AIM_UI_ACCENT : ((row & 1) ? AIM_UI_ROW_ALT : AIM_UI_ROW_EVEN);
+        ULONG bg = is_sel ? AIM_UI_ACCENT
+                 : (l->is_group ? 0xFF3E4558UL
+                 : ((row & 1) ? AIM_UI_ROW_ALT : AIM_UI_ROW_EVEN));
         FillPixelArray(rp, (UWORD)(lx + 1), (UWORD)(ry + 1), (UWORD)(list_w - 2), LAYER_ROW_H - 2, bg);
 
         /* Eye visibility toggle box */
         ULONG vcol = l->visible ? AIM_UI_GREEN : 0xFF545868UL;
         FillPixelArray(rp, (UWORD)(lx + 4), (UWORD)(ry + 7), 12, 12, vcol);
 
-        /* Mini RTG layer thumbnail */
-        aim_widget_render_layer_thumb(l, g_thumb_buf, THUMB_W, THUMB_H);
-        WritePixelArray((APTR)g_thumb_buf, 0, 0, (UWORD)(THUMB_W * sizeof(AimPixel)),
-                        rp, (UWORD)(lx + 20), (UWORD)(ry + 3), THUMB_W, THUMB_H, RECTFMT_RGBA);
+        int32_t indent = (!l->is_group && l->parent_group_id != 0) ? 8 : 0;
+        if (indent > 0) {
+            /* Tree guide bar for layers inside a group */
+            FillPixelArray(rp, (UWORD)(lx + 21), (UWORD)(ry + 2), 2, LAYER_ROW_H - 4, 0xFF6B7490UL);
+        }
 
-        /* Layer name + mask/text badge + blend/opacity */
+        if (l->clipped) {
+            /* Cyan clipping-mask hook arrow indicator */
+            int32_t cx = lx + 18 + indent;
+            FillPixelArray(rp, (UWORD)cx, (UWORD)(ry + 6), 2, 10, 0xFF70D8FFUL);
+            FillPixelArray(rp, (UWORD)cx, (UWORD)(ry + 14), 6, 2, 0xFF70D8FFUL);
+            FillPixelArray(rp, (UWORD)(cx + 4), (UWORD)(ry + 12), 2, 6, 0xFF70D8FFUL);
+            indent += 7;
+        }
+
+        int32_t tx = lx + 20 + indent;
+        int32_t text_x = tx + THUMB_W + 4;
+
+        if (l->is_group) {
+            /* Collapsible folder header badge: [-] or [+] */
+            ui_draw_button(rp, tx, ry + 4, 24, 18, l->group_collapsed ? "+" : "-", FALSE);
+            text_x = tx + 28;
+        } else if (l->adj_kind != AIM_ADJ_NONE) {
+            /* Split-tone Adjustment Layer icon badge (click to edit!) */
+            FillPixelArray(rp, (UWORD)tx, (UWORD)(ry + 3), THUMB_W, THUMB_H, 0xFF222634UL);
+            FillPixelArray(rp, (UWORD)(tx + 1), (UWORD)(ry + 4), THUMB_W / 2 - 1, THUMB_H - 2, 0xFFE6EAF4UL);
+            FillPixelArray(rp, (UWORD)(tx + THUMB_W / 2), (UWORD)(ry + 4), THUMB_W / 2 - 1, THUMB_H - 2, 0xFF4C8AE8UL);
+        } else {
+            /* Mini RTG layer thumbnail */
+            aim_widget_render_layer_thumb(l, g_thumb_buf, THUMB_W, THUMB_H);
+            WritePixelArray((APTR)g_thumb_buf, 0, 0, (UWORD)(THUMB_W * sizeof(AimPixel)),
+                            rp, (UWORD)tx, (UWORD)(ry + 3), THUMB_W, THUMB_H, RECTFMT_RGBA);
+        }
+
+        /* Layer name + mask/text/adj badge + blend/opacity */
         int32_t pct = ((int32_t)l->opacity * 100 + 127) / 255;
         char info[48];
         char mf = l->mask ? (l->editing_mask ? '*' : (l->mask_enabled ? 'M' : 'm'))
-                          : (l->is_text_layer ? 'T' : ' ');
-        snprintf(info, sizeof(info), "%c %-7.7s %s %ld%%",
-                 mf, l->name, short_blend_tag(l->blend_mode), (long)pct);
-        ui_draw_label(rp, lx + 52, ry + 16, info);
+                : (l->is_group ? 'G'
+                : (l->adj_kind != AIM_ADJ_NONE ? 'A'
+                : (l->is_text_layer ? 'T' : ' ')));
+        int32_t avail_chars = (lx + list_w - 4 - text_x) / 8;
+        int32_t name_chars = avail_chars - 10;
+        if (name_chars < 4) name_chars = 4;
+        if (name_chars > 9) name_chars = 9;
+        snprintf(info, sizeof(info), "%c %-*.*s %s %ld%%",
+                 mf, (int)name_chars, (int)name_chars, l->name,
+                 short_blend_tag(l->blend_mode), (long)pct);
+        ui_draw_label(rp, text_x, ry + 16, info);
+
+        /* Drag-and-drop reorder insertion indicator */
+        if (app->layers_drag_from >= 0 && app->layers_drag_moved &&
+            lidx == app->layers_drag_to && app->layers_drag_to != app->layers_drag_from) {
+            int32_t bar_y = (app->layers_drag_to > app->layers_drag_from) ? ry : (ry + LAYER_ROW_H - 2);
+            FillPixelArray(rp, (UWORD)(lx + 2), (UWORD)bar_y, (UWORD)(list_w - 4), 2, 0xFFFFC840UL);
+        }
     }
 
     /* Dark vertical scrollbar: up arrow (14px), proportional thumb track, down arrow (14px) */
@@ -760,8 +834,8 @@ void amiga_panels_draw_layers(AmigaApp *app) {
     int32_t trk_y = list_y + 15;
     int32_t trk_h = list_h - 30;
     if (trk_h >= 12) {
-        int32_t thumb_h = (doc->layer_count > vis_rows)
-                          ? (trk_h * vis_rows) / doc->layer_count : trk_h;
+        int32_t thumb_h = (vis_count > vis_rows)
+                          ? (trk_h * vis_rows) / vis_count : trk_h;
         if (thumb_h < 14) thumb_h = 14;
         if (thumb_h > trk_h) thumb_h = trk_h;
         int32_t thumb_y = trk_y;
@@ -872,13 +946,20 @@ void amiga_panels_sync_layers(AmigaApp *app) {
     /* Auto-scroll active layer into view */
     int32_t lx, bt, dd_y, opac_y, chk_y, list_y, vis_rows, btn_y;
     layers_layout(app, &lx, &bt, &dd_y, &opac_y, &chk_y, &list_y, &vis_rows, &btn_y);
-    int32_t act_row = (doc->layer_count - 1) - doc->active_layer;
-    if (act_row < app->layer_scroll) {
-        app->layer_scroll = act_row;
-    } else if (act_row >= app->layer_scroll + vis_rows) {
-        app->layer_scroll = act_row - vis_rows + 1;
+    int32_t vis_lidx[AIM_MAX_LAYERS];
+    int32_t vis_count = build_visible_layer_rows(doc, vis_lidx);
+    int32_t act_row = -1;
+    for (int32_t r = 0; r < vis_count; r++) {
+        if (vis_lidx[r] == doc->active_layer) { act_row = r; break; }
     }
-    int32_t max_scroll = doc->layer_count - vis_rows;
+    if (act_row >= 0) {
+        if (act_row < app->layer_scroll) {
+            app->layer_scroll = act_row;
+        } else if (act_row >= app->layer_scroll + vis_rows) {
+            app->layer_scroll = act_row - vis_rows + 1;
+        }
+    }
+    int32_t max_scroll = vis_count - vis_rows;
     if (max_scroll < 0) max_scroll = 0;
     if (app->layer_scroll > max_scroll) app->layer_scroll = max_scroll;
     if (app->layer_scroll < 0) app->layer_scroll = 0;
@@ -891,7 +972,9 @@ void amiga_panels_scroll_layers(AmigaApp *app, int32_t delta) {
     if (!app || !app->win_layers || !app->editor.doc) return;
     int32_t lx, bt, dd_y, opac_y, chk_y, list_y, vis_rows, btn_y;
     layers_layout(app, &lx, &bt, &dd_y, &opac_y, &chk_y, &list_y, &vis_rows, &btn_y);
-    int32_t max_scroll = app->editor.doc->layer_count - vis_rows;
+    int32_t vis_lidx[AIM_MAX_LAYERS];
+    int32_t vis_count = build_visible_layer_rows(app->editor.doc, vis_lidx);
+    int32_t max_scroll = vis_count - vis_rows;
     if (max_scroll < 0) max_scroll = 0;
     int32_t ns = app->layer_scroll + delta;
     if (ns < 0) ns = 0;
@@ -1261,7 +1344,9 @@ static void apply_layer_scroll_drag(AmigaApp *app, WORD my, int32_t list_y,
                                     int32_t list_h, int32_t vis_rows) {
     AimDocument *doc = app->editor.doc;
     if (!doc) return;
-    int32_t max_scroll = doc->layer_count - vis_rows;
+    int32_t vis_lidx[AIM_MAX_LAYERS];
+    int32_t vis_count = build_visible_layer_rows(doc, vis_lidx);
+    int32_t max_scroll = vis_count - vis_rows;
     if (max_scroll <= 0) return;
     int32_t trk_y = list_y + 15;
     int32_t trk_h = list_h - 30;
@@ -1288,6 +1373,21 @@ void amiga_panels_handle_layers_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD 
     int32_t list_h = vis_rows * LAYER_ROW_H;
 
     if (cl == IDCMP_MOUSEBUTTONS && code == SELECTUP) {
+        if (app->layers_drag_from >= 0) {
+            int32_t from = app->layers_drag_from;
+            int32_t to   = app->layers_drag_to;
+            BOOL moved   = app->layers_drag_moved;
+            app->layers_drag_from = -1;
+            app->layers_drag_to = -1;
+            app->layers_drag_moved = FALSE;
+            if (moved && to >= 0 && to != from) {
+                if (aim_doc_move_layer(doc, from, to)) {
+                    amiga_canvas_flush_dirty(app);
+                }
+            }
+            amiga_panels_sync_layers(app);
+            return;
+        }
         if (app->layers_drag_opac || app->layers_drag_scroll) {
             app->layers_drag_opac = FALSE;
             app->layers_drag_scroll = FALSE;
@@ -1297,6 +1397,32 @@ void amiga_panels_handle_layers_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD 
     }
 
     if (cl == IDCMP_MOUSEMOVE) {
+        if (app->layers_drag_from >= 0) {
+            int32_t vis_lidx[AIM_MAX_LAYERS];
+            int32_t vis_count = build_visible_layer_rows(doc, vis_lidx);
+            if (vis_count > 0) {
+                int32_t max_scroll = vis_count - vis_rows;
+                if (max_scroll < 0) max_scroll = 0;
+                if (my < list_y && app->layer_scroll > 0) {
+                    app->layer_scroll--;
+                } else if (my >= list_y + list_h && app->layer_scroll < max_scroll) {
+                    app->layer_scroll++;
+                }
+                int32_t row = (my - list_y) / LAYER_ROW_H;
+                if (row < 0) row = 0;
+                if (row >= vis_rows) row = vis_rows - 1;
+                int32_t vpos = app->layer_scroll + row;
+                if (vpos < 0) vpos = 0;
+                if (vpos >= vis_count) vpos = vis_count - 1;
+                int32_t tgt = vis_lidx[vpos];
+                if (tgt != app->layers_drag_to) {
+                    app->layers_drag_to = tgt;
+                    app->layers_drag_moved = TRUE;
+                    amiga_panels_draw_layers(app);
+                }
+            }
+            return;
+        }
         if (app->layers_drag_opac) {
             apply_layer_opacity_drag(app, mx, lx, opac_y);
         } else if (app->layers_drag_scroll) {
@@ -1364,25 +1490,42 @@ void amiga_panels_handle_layers_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD 
         return;
     }
 
-    /* Custom Thumbnail Layer List click */
+    /* Custom Thumbnail Layer List click + Drag-and-Drop reorder */
     if (mx >= lx && mx < lx + list_w && my >= list_y && my < list_y + list_h) {
+        int32_t vis_lidx[AIM_MAX_LAYERS];
+        int32_t vis_count = build_visible_layer_rows(doc, vis_lidx);
         int32_t row = (my - list_y) / LAYER_ROW_H;
-        int32_t lidx = (doc->layer_count - 1) - (app->layer_scroll + row);
-        if (lidx >= 0 && lidx < doc->layer_count) {
+        int32_t vpos = app->layer_scroll + row;
+        if (vpos >= 0 && vpos < vis_count) {
+            int32_t lidx = vis_lidx[vpos];
+            AimLayer *clicked = doc->layers[lidx];
             if (mx < lx + 18) {
-                aim_doc_set_layer_visible(doc, lidx, !doc->layers[lidx]->visible);
+                aim_doc_set_layer_visible(doc, lidx, !clicked->visible);
                 amiga_canvas_flush_dirty(app);
+                amiga_panels_sync_layers(app);
+            } else if (clicked->is_group && mx >= lx + 18 && mx < lx + 46) {
+                aim_doc_toggle_group_collapse(doc, lidx);
+                amiga_panels_sync_layers(app);
+            } else if (clicked->adj_kind != AIM_ADJ_NONE && mx >= lx + 18 && mx < lx + 56) {
+                doc->active_layer = lidx;
+                amiga_panels_sync_layers(app);
+                amiga_dialog_edit_adjustment(app);
             } else {
                 doc->active_layer = lidx;
+                app->layers_drag_from = lidx;
+                app->layers_drag_to = lidx;
+                app->layers_drag_moved = FALSE;
                 if (app->editor.active_tool == AIM_TOOL_TEXT) {
-                    if (doc->layers[lidx]->is_text_layer) {
+                    if (clicked->is_text_layer) {
                         amiga_panels_sync_text_from_layer(app, FALSE);
                     }
                     draw_tool_options_area(app);
                     amiga_canvas_redraw_all(app);
                 }
+                /* Draw immediately without touching GadTools STRING gadget while dragging */
+                amiga_panels_draw_layers(app);
+                amiga_canvas_update_title(app);
             }
-            amiga_panels_sync_layers(app);
         }
         return;
     }

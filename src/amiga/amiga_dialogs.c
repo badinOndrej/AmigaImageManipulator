@@ -3473,3 +3473,181 @@ void amiga_dialog_gradient_map(AmigaApp *app) {
     }
     amiga_canvas_flush_dirty(app);
 }
+
+/* ==================== Adjustment Layer Editor Dialog (Module 4) ==================== */
+
+static void draw_adj_edit_dlg(struct Window *dlg, AimAdjKind kind,
+                              const int32_t vals[3], int32_t lx, int32_t sy, int32_t by) {
+    dlg_fill_bg(dlg);
+    struct RastPort *rp = dlg->RPort;
+    char lbl[48];
+
+    if (kind == AIM_ADJ_BC) {
+        snprintf(lbl, sizeof(lbl), "Brightness: %+ld", (long)vals[0]);
+        dlg_slider(rp, lx, sy +  0, 240, lbl, vals[0], -100, 100);
+        snprintf(lbl, sizeof(lbl), "Contrast: %+ld", (long)vals[1]);
+        dlg_slider(rp, lx, sy + 36, 240, lbl, vals[1], -100, 100);
+    } else if (kind == AIM_ADJ_HSL) {
+        snprintf(lbl, sizeof(lbl), "Hue: %+ld deg", (long)vals[0]);
+        dlg_slider(rp, lx, sy +  0, 240, lbl, vals[0], -180, 180);
+        snprintf(lbl, sizeof(lbl), "Saturation: %+ld", (long)vals[1]);
+        dlg_slider(rp, lx, sy + 36, 240, lbl, vals[1], -100, 100);
+        snprintf(lbl, sizeof(lbl), "Lightness: %+ld", (long)vals[2]);
+        dlg_slider(rp, lx, sy + 72, 240, lbl, vals[2], -100, 100);
+    } else if (kind == AIM_ADJ_LEVELS) {
+        snprintf(lbl, sizeof(lbl), "Input Black: %ld", (long)vals[0]);
+        dlg_slider(rp, lx, sy +  0, 240, lbl, vals[0], 0, 254);
+        snprintf(lbl, sizeof(lbl), "Input White: %ld", (long)vals[1]);
+        dlg_slider(rp, lx, sy + 36, 240, lbl, vals[1], 1, 255);
+        snprintf(lbl, sizeof(lbl), "Gamma: %ld.%02ld", (long)(vals[2] / 100), (long)(vals[2] % 100));
+        dlg_slider(rp, lx, sy + 72, 240, lbl, vals[2], 20, 300);
+    }
+
+    dlg_button(rp, lx,       by, 74, 22, "Reset",  FALSE);
+    dlg_button(rp, lx + 83,  by, 74, 22, "Apply",  TRUE);
+    dlg_button(rp, lx + 166, by, 74, 22, "Cancel", FALSE);
+}
+
+void amiga_dialog_edit_adjustment(AmigaApp *app) {
+    AimDocument *doc = app ? app->editor.doc : NULL;
+    if (!doc) return;
+    AimLayer *act = aim_doc_active_layer(doc);
+    if (!act || act->adj_kind == AIM_ADJ_NONE) {
+        amiga_show_message(app, "Adjustment Layer",
+                           "Select a non-destructive Adjustment Layer first\n(Layer -> Adjustment Layer).");
+        return;
+    }
+    if (act->adj_kind == AIM_ADJ_INVERT) {
+        amiga_show_message(app, "Invert Adjustment",
+                           "Invert Adjustment Layer has no parameters.\nUse Opacity, Blend Mode, Mask, or Clipping.");
+        return;
+    }
+
+    AimAdjKind kind = act->adj_kind;
+    int32_t nsliders = (kind == AIM_ADJ_BC) ? 2 : 3;
+    int32_t smin[3] = { -100, -100, -100 };
+    int32_t smax[3] = {  100,  100,  100 };
+    if (kind == AIM_ADJ_HSL) {
+        smin[0] = -180; smax[0] = 180;
+    } else if (kind == AIM_ADJ_LEVELS) {
+        smin[0] = 0; smax[0] = 254;
+        smin[1] = 1; smax[1] = 255;
+        smin[2] = 20; smax[2] = 300;
+    }
+
+    int32_t orig[3] = { act->adj_p0, act->adj_p1, act->adj_p2 };
+    int32_t vals[3] = { act->adj_p0, act->adj_p1, act->adj_p2 };
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 10;
+    int32_t sy = top_off + 20;
+    int32_t by = sy + nsliders * 36 + 8;
+    int32_t ww = lx + 240 + app->screen->WBorRight + 10;
+    int32_t wh = by + 34;
+
+    char title[48];
+    snprintf(title, sizeof(title), "Adj: %s", aim_adj_kind_name(kind));
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,   app->screen->Width - ww - 16,
+        WA_Top,    app->screen->Height - wh - 16,
+        WA_Width,  ww,
+        WA_Height, wh,
+        WA_Title,  (ULONG)title,
+        WA_Flags,  WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                   WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
+        WA_IDCMP,  IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE |
+                   IDCMP_REFRESHWINDOW | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) return;
+
+    draw_adj_edit_dlg(dlg, kind, vals, lx, sy, by);
+
+    int32_t drag_idx = -1;
+    BOOL ok = FALSE, done = FALSE, need_preview = FALSE;
+    while (!done) {
+        if (need_preview) {
+            act->adj_p0 = vals[0];
+            act->adj_p1 = vals[1];
+            act->adj_p2 = vals[2];
+            aim_doc_mark_all_dirty(doc);
+            amiga_canvas_flush_dirty(app);
+            need_preview = FALSE;
+        }
+
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_adj_edit_dlg(dlg, kind, vals, lx, sy, by);
+            } else if (cl == IDCMP_MOUSEBUTTONS) {
+                if (code == SELECTDOWN) {
+                    for (int32_t i = 0; i < nsliders; i++) {
+                        int32_t y0 = sy + i * 36;
+                        if (mx >= lx && mx < lx + 240 && my >= y0 - 4 && my <= y0 + 18) {
+                            drag_idx = i;
+                            vals[i] = dlg_slider_at(mx, lx, 240, smin[i], smax[i]);
+                            if (kind == AIM_ADJ_LEVELS && vals[0] >= vals[1]) {
+                                if (i == 0) vals[1] = vals[0] + 1;
+                                else        vals[0] = vals[1] - 1;
+                            }
+                            draw_adj_edit_dlg(dlg, kind, vals, lx, sy, by);
+                            need_preview = TRUE;
+                            break;
+                        }
+                    }
+                    if (my >= by && my < by + 22) {
+                        if (mx >= lx && mx < lx + 74) {
+                            if (kind == AIM_ADJ_LEVELS) { vals[0] = 0; vals[1] = 255; vals[2] = 100; }
+                            else { vals[0] = 0; vals[1] = 0; vals[2] = 0; }
+                            draw_adj_edit_dlg(dlg, kind, vals, lx, sy, by);
+                            need_preview = TRUE;
+                        } else if (mx >= lx + 83 && mx < lx + 157) {
+                            ok = TRUE; done = TRUE;
+                        } else if (mx >= lx + 166 && mx < lx + 240) {
+                            done = TRUE;
+                        }
+                    }
+                } else if (code == SELECTUP) {
+                    drag_idx = -1;
+                }
+            } else if (cl == IDCMP_MOUSEMOVE && drag_idx >= 0) {
+                int32_t nv = dlg_slider_at(mx, lx, 240, smin[drag_idx], smax[drag_idx]);
+                if (nv != vals[drag_idx]) {
+                    vals[drag_idx] = nv;
+                    if (kind == AIM_ADJ_LEVELS && vals[0] >= vals[1]) {
+                        if (drag_idx == 0) vals[1] = vals[0] + 1;
+                        else               vals[0] = vals[1] - 1;
+                    }
+                    draw_adj_edit_dlg(dlg, kind, vals, lx, sy, by);
+                    need_preview = TRUE;
+                }
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    /* Restore original before committing undoable update or cancelling */
+    act->adj_p0 = orig[0];
+    act->adj_p1 = orig[1];
+    act->adj_p2 = orig[2];
+    if (ok) {
+        aim_doc_update_adjustment_layer(doc, doc->active_layer, vals[0], vals[1], vals[2]);
+        amiga_panels_draw_layers(app);
+    } else {
+        aim_doc_mark_all_dirty(doc);
+    }
+    amiga_canvas_flush_dirty(app);
+}

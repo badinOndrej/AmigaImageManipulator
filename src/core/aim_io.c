@@ -130,14 +130,14 @@ static bool io_rle_decompress(const uint8_t *src, size_t src_len,
     return o == units;
 }
 
-/* ---------- Native .aim layered project format (v4: RLE + editable text metadata) ---------- */
+/* ---------- Native .aim layered project format (v5: RLE + text + groups/clip/adj) ---------- */
 static AimError save_aim(AimDocument *doc, const char *path) {
     FILE *fp = fopen(path, "wb");
     if (!fp) return AIM_ERR_IO;
 
     uint8_t hdr[24];
     memcpy(hdr, "AIM1", 4);
-    put_be16(hdr + 4, 4); /* format version 4: v3 RLE + optional editable text metadata */
+    put_be16(hdr + 4, 5); /* format version 5: v4 + optional group/clip/adjustment metadata */
     put_be16(hdr + 6, 0);
     put_be32(hdr + 8,  (uint32_t)doc->width);
     put_be32(hdr + 12, (uint32_t)doc->height);
@@ -174,7 +174,8 @@ static AimError save_aim(AimDocument *doc, const char *path) {
         lhdr[64] = l->opacity;
         lhdr[65] = (uint8_t)l->blend_mode;
         lhdr[66] = l->visible ? 1 : 0;
-        /* flags: bit0=locked, bit1=alpha_locked, bit2=has_mask, bit3=mask_enabled, bit4=rle, bit5=text */
+        /* flags: bit0=locked, bit1=alpha_locked, bit2=has_mask, bit3=mask_enabled, bit4=rle, bit5=text, bit6=mod4 */
+        bool has_mod4 = l->is_group || l->parent_group_id != 0 || l->clipped || (l->adj_kind != AIM_ADJ_NONE);
         uint8_t flags = 0;
         if (l->locked)        flags |= 0x01;
         if (l->alpha_locked)  flags |= 0x02;
@@ -182,6 +183,7 @@ static AimError save_aim(AimDocument *doc, const char *path) {
         if (l->mask_enabled)  flags |= 0x08;
         if (use_rle)          flags |= 0x10;
         if (l->is_text_layer) flags |= 0x20;
+        if (has_mod4)         flags |= 0x40;
         lhdr[67] = flags;
 
         bool ok = (fwrite(lhdr, 1, sizeof(lhdr), fp) == sizeof(lhdr));
@@ -223,6 +225,22 @@ static AimError save_aim(AimDocument *doc, const char *path) {
             if (ok && flen > 0) ok = (fwrite(l->text_font, 1, flen, fp) == flen);
             if (ok && tlen > 0) ok = (fwrite(l->text_string, 1, tlen, fp) == tlen);
         }
+        if (ok && has_mod4) {
+            uint8_t m4[20];
+            memset(m4, 0, sizeof(m4));
+            uint8_t f4 = 0;
+            if (l->is_group)        f4 |= 0x01;
+            if (l->group_collapsed) f4 |= 0x02;
+            if (l->clipped)         f4 |= 0x04;
+            m4[0] = f4;
+            m4[1] = (uint8_t)l->adj_kind;
+            put_be16(m4 + 2, l->group_id);
+            put_be16(m4 + 4, l->parent_group_id);
+            put_be32(m4 + 8,  (uint32_t)l->adj_p0);
+            put_be32(m4 + 12, (uint32_t)l->adj_p1);
+            put_be32(m4 + 16, (uint32_t)l->adj_p2);
+            ok = (fwrite(m4, 1, sizeof(m4), fp) == sizeof(m4));
+        }
         free(p_comp);
         free(m_comp);
         if (!ok) {
@@ -253,7 +271,7 @@ static AimDocument *load_aim(const char *path, AimError *err_out) {
     int32_t h = (int32_t)get_be32(hdr + 12);
     int32_t lcount = (int32_t)get_be32(hdr + 16);
     int32_t active = (int32_t)get_be32(hdr + 20);
-    if ((ver < 1 || ver > 4) || w <= 0 || h <= 0 || lcount <= 0 || lcount > AIM_MAX_LAYERS) {
+    if ((ver < 1 || ver > 5) || w <= 0 || h <= 0 || lcount <= 0 || lcount > AIM_MAX_LAYERS) {
         fclose(fp);
         if (err_out) *err_out = AIM_ERR_INVALID;
         return NULL;
@@ -395,6 +413,26 @@ static AimDocument *load_aim(const char *path, AimError *err_out) {
                     return NULL;
                 }
                 if (tlen > keep) fseek(fp, (long)(tlen - keep), SEEK_CUR);
+            }
+        }
+        if (ver >= 5 && (flags & 0x40)) {
+            uint8_t m4[20];
+            if (fread(m4, 1, sizeof(m4), fp) != sizeof(m4)) {
+                aim_layer_destroy(layer); fclose(fp); aim_doc_destroy(doc);
+                if (err_out) *err_out = AIM_ERR_IO;
+                return NULL;
+            }
+            layer->is_group        = (m4[0] & 0x01) != 0;
+            layer->group_collapsed = (m4[0] & 0x02) != 0;
+            layer->clipped         = (m4[0] & 0x04) != 0;
+            layer->adj_kind        = (AimAdjKind)(m4[1] < AIM_ADJ_COUNT ? m4[1] : 0);
+            layer->group_id        = get_be16(m4 + 2);
+            layer->parent_group_id = get_be16(m4 + 4);
+            layer->adj_p0          = (int32_t)get_be32(m4 + 8);
+            layer->adj_p1          = (int32_t)get_be32(m4 + 12);
+            layer->adj_p2          = (int32_t)get_be32(m4 + 16);
+            if (layer->group_id >= doc->next_group_id) {
+                doc->next_group_id = (uint16_t)(layer->group_id + 1U);
             }
         }
         doc->layers[doc->layer_count++] = layer;

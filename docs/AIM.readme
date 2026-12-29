@@ -37,10 +37,14 @@ CPUs, stick to smaller canvas dimensions and fewer active layers.
 
 Features:
 - Up to 64 independent 32-bit RGBA layers with 12 Photoshop blend modes,
-  per-layer 8-bit alpha masks, alpha-lock, rename, and live RTG thumbnails
+  collapsible Layer Groups, Clipping Masks, Non-Destructive Adjustment Layers
+  (B/C, HSL, Levels, Invert), 8-bit masks, drag-and-drop reorder & thumbnails
 - Unified Dark Studio MDI UI: up to 8 open document windows with drag-and-drop
   layer transfer, 4x6 RTG tool icons, live Text cursor preview, 24-bit HSV
   Color Wheel + B/W reset, resizable/scrollable Layers, Tablet pressure, ARexx
+- Selections: Shift/Alt/Shift+Alt Add/Subtract/Intersect modifiers, Grow,
+  Shrink, Border, Smooth, Feather, From Layer Alpha, animated marching ants,
+  and rubylith Quick Mask mode (Q key) for direct Brush/Eraser mask painting
 - 23 Tools: Move, Marquee, Ellipse Sel, Lasso, Polygon Sel, Magic Wand, Crop,
   Bezier Pen (cubic curves + Stroke/To Sel), Brush (6 shapes, Spacing/Rotation
   /Jitter dynamics, live tip preview, multi-tip .abr picker), Eraser, Fill,
@@ -59,9 +63,9 @@ Features:
 - Single 68020+ binary with runtime FPU detection (68881/68882/040/060),
   zero FPU traps on FPU-less machines, and built-in EClock benchmarking
 - RLE-compressed Undo/Redo history & ARexx scripting port (AIM.1)
-- Native Load & Save: .AIM v4 (RLE multi-layer + editable text), 32-bit PNG,
-  Baseline JPEG, IFF-ILBM (24-bit, AGA HAM8, OCS/ECS HAM6, EHB 64-color,
-  1..8-bit Indexed), TGA, BMP, PPM, plus Amiga DataTypes fallback
+- Native Load & Save: .AIM v5 (RLE multi-layer + text/groups/clip/adj),
+  32-bit PNG, Baseline JPEG, IFF-ILBM (24-bit, AGA HAM8, OCS/ECS HAM6, EHB
+  64-color, 1..8-bit Indexed), TGA, BMP, PPM, plus Amiga DataTypes fallback
 
 Contents:
   AIM.info                       - Workbench drawer icon (Planar + GlowIcon)

@@ -30,6 +30,18 @@ typedef struct AimLayer {
     int32_t text_y;          /* Anchor Y in layer-local coordinates */
     AimPixel text_color;
     AimTextAlign text_align;
+
+    /* Layer Groups, Clipping Masks & Adjustment Layers (Module 4, .AIM v5) */
+    bool is_group;           /* Group folder header (sits directly above its children) */
+    bool group_collapsed;    /* UI collapse state for group children */
+    uint16_t group_id;       /* Unique ID (>0) when is_group == true */
+    uint16_t parent_group_id;/* Non-zero when layer belongs to a group */
+    bool clipped;            /* Clipping mask: clip visibility to base layer below */
+
+    AimAdjKind adj_kind;     /* Non-destructive live adjustment layer */
+    int32_t adj_p0;          /* BC: brightness | HSL: hue | Levels: in_black */
+    int32_t adj_p1;          /* BC: contrast   | HSL: sat | Levels: in_white */
+    int32_t adj_p2;          /* HSL: light     | Levels: gamma_x100 */
 } AimLayer;
 
 AimLayer *aim_layer_create(const char *name, int32_t w, int32_t h, AimPixel fill);

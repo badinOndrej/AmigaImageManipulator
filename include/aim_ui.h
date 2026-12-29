@@ -89,10 +89,14 @@ typedef struct AimEditorState {
     int32_t hover_doc_x;
     int32_t hover_doc_y;
 
-    /* Freehand / polygon lasso point accumulator */
+    /* Freehand / polygon lasso point accumulator & selection modifier backup */
     AimPoint *lasso_pts;
     int32_t lasso_count;
     bool poly_active;
+    AimSelOp active_sel_op;
+    uint8_t *sel_op_backup;
+    int32_t sel_op_w;
+    int32_t sel_op_h;
 
     /* Interactive Crop tool state */
     bool crop_has_rect;
@@ -128,6 +132,8 @@ void aim_editor_doc_to_view(const AimEditorState *ed, int32_t dx, int32_t dy,
 /* Pointer events in document coordinates */
 void aim_editor_pointer_down(AimEditorState *ed, int32_t doc_x, int32_t doc_y);
 void aim_editor_pointer_down_ex(AimEditorState *ed, int32_t doc_x, int32_t doc_y, bool alt_held);
+void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_y,
+                                 bool shift_held, bool alt_held);
 void aim_editor_pointer_move(AimEditorState *ed, int32_t doc_x, int32_t doc_y);
 void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y);
 void aim_editor_pointer_hover(AimEditorState *ed, int32_t doc_x, int32_t doc_y, bool inside);

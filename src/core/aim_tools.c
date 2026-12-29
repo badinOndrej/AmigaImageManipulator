@@ -520,7 +520,8 @@ static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
     int32_t x0 = cx - half;
     int32_t y0 = cy - half;
 
-    AimRect clip = aim_doc_effective_clip(doc);
+    AimRect clip = doc->quick_mask ? aim_rect_make(0, 0, doc->width, doc->height)
+                                   : aim_doc_effective_clip(doc);
     AimRect dab_rect = aim_rect_make(x0, y0, d, d);
     AimRect target = aim_rect_intersect(dab_rect, clip);
     if (aim_rect_empty(target)) return aim_rect_make(0, 0, 0, 0);
@@ -528,25 +529,31 @@ static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
     uint32_t eff_op = div255((uint32_t)color.a * (uint32_t)brush->opacity);
     if (eff_op == 0) return aim_rect_make(0, 0, 0, 0);
 
-    bool edit_mask = layer->editing_mask && (layer->mask != NULL);
-    if (!edit_mask && layer->is_text_layer) aim_layer_rasterize(layer);
-    uint8_t mask_target = erase ? 0 : color_luma(color);
+    bool edit_qmask = doc->quick_mask && (doc->sel_mask != NULL);
+    bool edit_mask = !edit_qmask && layer->editing_mask && (layer->mask != NULL);
+    if (!edit_qmask && !edit_mask && (layer->is_group || layer->adj_kind != AIM_ADJ_NONE)) {
+        return aim_rect_make(0, 0, 0, 0);
+    }
+    if (!edit_qmask && !edit_mask && layer->is_text_layer) aim_layer_rasterize(layer);
+    uint8_t mask_target = edit_qmask ? (erase ? 255 : color_luma(color))
+                                     : (erase ? 0 : color_luma(color));
     bool do_rot = (angle_deg != 0 && brush->shape != AIM_BRUSH_ROUND);
     int32_t sn = do_rot ? brush_sin_q8(angle_deg) : 0;
     int32_t cs = do_rot ? brush_sin_q8(angle_deg + 90) : 256;
 
     for (int32_t y = target.y; y < target.y + target.h; y++) {
         int32_t ly = y - layer->offset_y;
-        if (ly < 0 || ly >= layer->height) continue;
+        if (!edit_qmask && (ly < 0 || ly >= layer->height)) continue;
         const uint8_t *dab_row = brush->dab_cache + (size_t)(y - y0) * (size_t)d;
-        AimPixel *pix_row = layer->pixels + (size_t)ly * (size_t)layer->width;
-        uint8_t  *msk_row = edit_mask ? (layer->mask + (size_t)ly * (size_t)layer->width) : NULL;
+        AimPixel *pix_row = edit_qmask ? NULL : (layer->pixels + (size_t)ly * (size_t)layer->width);
+        uint8_t  *msk_row = edit_mask  ? (layer->mask + (size_t)ly * (size_t)layer->width) : NULL;
+        uint8_t  *qm_row  = edit_qmask ? (doc->sel_mask + (size_t)y * (size_t)doc->width) : NULL;
 
         for (int32_t x = target.x; x < target.x + target.w; x++) {
             int32_t lx = x - layer->offset_x;
-            if (lx < 0 || lx >= layer->width) continue;
+            if (!edit_qmask && (lx < 0 || lx >= layer->width)) continue;
 
-            uint32_t sel_a = aim_doc_sel_alpha_at(doc, x, y);
+            uint32_t sel_a = edit_qmask ? 255U : aim_doc_sel_alpha_at(doc, x, y);
             if (sel_a == 0U) continue;
 
             uint32_t mask_a;
@@ -565,6 +572,12 @@ static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
             if (sel_a < 255U) sa = div255(sa * sel_a);
             if (sa == 0U) continue;
 
+            if (edit_qmask) {
+                uint32_t cur = qm_row[x];
+                uint32_t inv_sa = 255U - sa;
+                qm_row[x] = (uint8_t)div255((uint32_t)mask_target * sa + cur * inv_sa);
+                continue;
+            }
             if (edit_mask) {
                 uint32_t cur = msk_row[lx];
                 uint32_t inv_sa = 255U - sa;

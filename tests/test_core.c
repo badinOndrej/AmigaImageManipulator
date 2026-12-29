@@ -1518,6 +1518,231 @@ static void test_module3_color_and_tone(void) {
     printf("  [PASS] Module 3: Curves (RGB/R/G/B/A), Color Balance, Auto Levels/Contrast/WB, Threshold/Posterize/Mixer & Gradient Map\n");
 }
 
+static void test_module4_layers_masks_selections(void) {
+    /* 1. Selection Modifiers: Replace, Shift=Add, Alt=Subtract, Shift+Alt=Intersect */
+    AimEditorState ed;
+    aim_editor_init(&ed, 64, 64);
+    ed.active_tool = AIM_TOOL_MARQUEE;
+
+    /* Initial rect [10..30, 10..30] */
+    aim_editor_pointer_down_mod(&ed, 10, 10, false, false);
+    aim_editor_pointer_move(&ed, 29, 29);
+    aim_editor_pointer_up(&ed, 29, 29);
+    EXPECT(ed.doc->has_selection && aim_doc_sel_alpha_at(ed.doc, 15, 15) == 255 &&
+           aim_doc_sel_alpha_at(ed.doc, 35, 15) == 0, "Base marquee selection active");
+
+    /* Shift = Add [25..44, 10..29] */
+    aim_editor_pointer_down_mod(&ed, 25, 10, true, false);
+    aim_editor_pointer_move(&ed, 44, 29);
+    aim_editor_pointer_up(&ed, 44, 29);
+    EXPECT(aim_doc_sel_alpha_at(ed.doc, 15, 15) == 255 &&
+           aim_doc_sel_alpha_at(ed.doc, 35, 15) == 255, "Shift+Marquee added to selection");
+
+    /* Alt = Subtract [10..20, 10..29] */
+    aim_editor_pointer_down_mod(&ed, 10, 10, false, true);
+    aim_editor_pointer_move(&ed, 20, 29);
+    aim_editor_pointer_up(&ed, 20, 29);
+    EXPECT(aim_doc_sel_alpha_at(ed.doc, 15, 15) == 0 &&
+           aim_doc_sel_alpha_at(ed.doc, 35, 15) == 255, "Alt+Marquee subtracted from selection");
+
+    /* Shift+Alt = Intersect [30..50, 10..20] */
+    aim_editor_pointer_down_mod(&ed, 30, 10, true, true);
+    aim_editor_pointer_move(&ed, 50, 20);
+    aim_editor_pointer_up(&ed, 50, 20);
+    EXPECT(aim_doc_sel_alpha_at(ed.doc, 35, 15) == 255 &&
+           aim_doc_sel_alpha_at(ed.doc, 25, 15) == 0 &&
+           aim_doc_sel_alpha_at(ed.doc, 35, 25) == 0, "Shift+Alt+Marquee intersected selection");
+
+    /* 2. Selection Operations: Grow, Shrink, Border, Smooth, From Layer Alpha */
+    aim_doc_set_selection(ed.doc, aim_rect_make(20, 20, 12, 12));
+    aim_doc_sel_grow(ed.doc, 3);
+    EXPECT(aim_doc_sel_alpha_at(ed.doc, 18, 25) == 255 &&
+           aim_doc_sel_alpha_at(ed.doc, 15, 25) == 0, "Selection Grow expanded boundary");
+
+    aim_doc_sel_shrink(ed.doc, 3);
+    EXPECT(aim_doc_sel_alpha_at(ed.doc, 18, 25) == 0 &&
+           aim_doc_sel_alpha_at(ed.doc, 25, 25) == 255, "Selection Shrink contracted boundary");
+
+    aim_doc_sel_border(ed.doc, 2);
+    EXPECT(aim_doc_sel_alpha_at(ed.doc, 20, 25) == 255 &&
+           aim_doc_sel_alpha_at(ed.doc, 25, 25) == 0, "Selection Border hollowed interior");
+
+    aim_doc_set_selection(ed.doc, aim_rect_make(20, 20, 12, 12));
+    aim_doc_sel_smooth(ed.doc, 2);
+    EXPECT(ed.doc->has_selection && aim_doc_sel_alpha_at(ed.doc, 26, 26) == 255,
+           "Selection Smooth preserved interior");
+
+    aim_layer_clear(ed.doc->layers[0]);
+    aim_layer_fill_rect(ed.doc->layers[0], aim_rect_make(5, 5, 10, 10), aim_rgba(0, 200, 0, 180));
+    EXPECT(aim_doc_sel_from_layer_alpha(ed.doc, 0, AIM_SEL_REPLACE), "Selection from Layer Alpha");
+    EXPECT(aim_doc_sel_alpha_at(ed.doc, 8, 8) == 180 &&
+           aim_doc_sel_alpha_at(ed.doc, 30, 30) == 0, "Layer alpha copied to selection mask");
+
+    /* 3. Quick Mask Mode: paint black to mask (rubylith red), white/eraser to unmask */
+    aim_doc_clear_selection(ed.doc);
+    aim_layer_fill(ed.doc->layers[0], aim_rgba(200, 200, 200, 255));
+    aim_doc_set_quick_mask(ed.doc, true);
+    ed.active_tool = AIM_TOOL_BRUSH;
+    ed.brush.diameter = 10; ed.brush.hardness = 255; ed.brush.opacity = 255;
+    ed.fg_color = aim_rgba(0, 0, 0, 255); /* Black = paint red mask (deselect) */
+    aim_editor_pointer_down(&ed, 32, 32);
+    aim_editor_pointer_up(&ed, 32, 32);
+    aim_doc_composite(ed.doc);
+    AimPixel q_masked = ed.doc->display[32 * 64 + 32]; /* masked: rubylith red tint */
+    AimPixel q_open   = ed.doc->display[4  * 64 + 4];  /* unmasked: clean neutral gray */
+    EXPECT(q_masked.r > q_masked.g + 40 && q_open.r == q_open.g,
+           "Quick Mask rendered rubylith red overlay over painted mask region");
+    aim_doc_set_quick_mask(ed.doc, false);
+    EXPECT(ed.doc->has_selection && aim_doc_sel_alpha_at(ed.doc, 32, 32) < 30 &&
+           aim_doc_sel_alpha_at(ed.doc, 4, 4) == 255,
+           "Exiting Quick Mask converted painted mask into active selection");
+    aim_editor_shutdown(&ed);
+
+    /* 4. Layer Groups (visibility + isolated opacity), Clipping Masks & Adjustment Layers */
+    AimDocument *doc = aim_doc_create(32, 32, false);
+    aim_layer_fill(doc->layers[0], aim_rgba(0, 0, 200, 255)); /* Blue background */
+
+    /* Create a Layer Group with 2 overlapping red/green child layers at group opacity 128 */
+    int32_t c1 = aim_doc_add_layer(doc, "Child1", aim_rgba(200, 0, 0, 255));
+    int32_t c2 = aim_doc_add_layer(doc, "Child2", aim_rgba(0, 200, 0, 255));
+    int32_t gidx = aim_doc_add_group(doc, "Effects");
+    EXPECT(gidx >= 0 && doc->layers[gidx]->is_group, "Created Layer Group");
+    uint16_t gid = doc->layers[gidx]->group_id;
+    aim_doc_set_layer_group(doc, c1, gid);
+    aim_doc_set_layer_group(doc, c2, gid);
+    EXPECT(doc->layers[c1]->parent_group_id == gid && doc->layers[c2]->parent_group_id == gid,
+           "Assigned children to Layer Group");
+    aim_doc_set_layer_opacity(doc, gidx, 128);
+    aim_doc_composite(doc);
+    /* Isolated group: Child2 (opaque green) completely covers Child1 (red) inside group,
+       then blends over blue at 50% -> R must be 0, G ~100, B ~100! */
+    AimPixel gp = doc->composite[16 * 32 + 16];
+    EXPECT(gp.r == 0 && gp.g >= 90 && gp.g <= 110 && gp.b >= 90 && gp.b <= 110,
+           "Isolated Layer Group blended children as a single unit (no double-blending)");
+
+    /* Hiding group hides all children */
+    aim_doc_set_layer_visible(doc, gidx, false);
+    aim_doc_composite(doc);
+    AimPixel hp = doc->composite[16 * 32 + 16];
+    EXPECT(hp.r == 0 && hp.g == 0 && hp.b == 200, "Hiding Layer Group hid all child layers");
+    aim_doc_set_layer_visible(doc, gidx, true);
+    aim_doc_set_layer_opacity(doc, gidx, 255);
+
+    /* 5. Clipping Masks (base layer + clipped layer + chained clipped adjustment layer) */
+    int32_t base = aim_doc_add_layer(doc, "ClipBase", aim_rgba(0, 0, 0, 0));
+    aim_layer_fill_rect(doc->layers[base], aim_rect_make(8, 8, 16, 16), aim_rgba(100, 100, 100, 255));
+    int32_t over = aim_doc_add_layer(doc, "ClipOver", aim_rgba(240, 20, 20, 255));
+    aim_doc_set_layer_clipped(doc, over, true);
+    EXPECT(doc->layers[over]->clipped, "Enabled Clipping Mask on upper layer");
+    aim_doc_composite(doc);
+    AimPixel cp_in  = doc->composite[16 * 32 + 16]; /* inside base alpha -> red */
+    AimPixel cp_out = doc->composite[2  * 32 + 2];  /* outside base alpha -> green from group */
+    EXPECT(cp_in.r > 220 && cp_in.g < 40 && cp_out.g > 180 && cp_out.r < 20,
+           "Clipping Mask restricted upper layer to base layer alpha");
+
+    /* 6. Non-Destructive Adjustment Layers (Invert, B/C, HSL, Levels + live edit + Undo + .AIM v5) */
+    int32_t adj_inv = aim_doc_add_adjustment_layer(doc, AIM_ADJ_INVERT, 0, 0, 0);
+    EXPECT(adj_inv >= 0 && doc->layers[adj_inv]->adj_kind == AIM_ADJ_INVERT, "Added Invert Adjustment Layer");
+    aim_doc_set_layer_clipped(doc, adj_inv, true); /* Chained clip to ClipBase! */
+    aim_doc_composite(doc);
+    cp_in  = doc->composite[16 * 32 + 16]; /* red (240,20,20) inverted -> cyan (15,235,235) */
+    cp_out = doc->composite[2  * 32 + 2];  /* outside base -> still untouched green */
+    EXPECT(cp_in.r < 30 && cp_in.g > 220 && cp_in.b > 220 && cp_out.g > 180 && cp_out.b < 20,
+           "Chained Clipped Invert Adjustment Layer affected only clipped base region");
+
+    int32_t adj_bc = aim_doc_add_adjustment_layer(doc, AIM_ADJ_BC, 0, 0, 0);
+    EXPECT(aim_doc_update_adjustment_layer(doc, adj_bc, 40, 20, 0), "Updated B/C Adjustment Layer");
+    aim_doc_composite(doc);
+    AimPixel bc_p = doc->composite[2 * 32 + 2]; /* brightened green */
+    EXPECT(bc_p.g > 220, "Live Brightness/Contrast Adjustment Layer brightened composite");
+    EXPECT(aim_doc_undo(doc), "Undo Adjustment Layer parameter edit");
+    EXPECT(doc->layers[adj_bc]->adj_p0 == 0, "Undo restored previous Adjustment Layer params");
+    EXPECT(aim_doc_redo(doc), "Redo Adjustment Layer parameter edit");
+    EXPECT(doc->layers[adj_bc]->adj_p0 == 40, "Redo re-applied Adjustment Layer params");
+
+    /* 7. .AIM v5 roundtrip persistence for Groups, Clipping Masks & Adjustment Layers */
+    EXPECT(aim_io_save(doc, "/tmp/aim_test_m4_v5.aim", AIM_FMT_AIM) == AIM_OK, "Saved .AIM v5 with Mod4 layers");
+    AimDocument *reloaded = aim_io_load("/tmp/aim_test_m4_v5.aim", NULL);
+    remove("/tmp/aim_test_m4_v5.aim");
+    EXPECT(reloaded != NULL && reloaded->layer_count == doc->layer_count, "Reloaded .AIM v5 document");
+    if (reloaded) {
+        EXPECT(reloaded->layers[gidx]->is_group && reloaded->layers[gidx]->group_id == gid &&
+               reloaded->layers[c1]->parent_group_id == gid &&
+               reloaded->layers[over]->clipped &&
+               reloaded->layers[adj_inv]->adj_kind == AIM_ADJ_INVERT &&
+               reloaded->layers[adj_inv]->clipped &&
+               reloaded->layers[adj_bc]->adj_kind == AIM_ADJ_BC &&
+               reloaded->layers[adj_bc]->adj_p0 == 40 &&
+               reloaded->layers[adj_bc]->adj_p1 == 20,
+               ".AIM v5 preserved Group, Clipping Mask & Adjustment Layer metadata");
+        aim_doc_composite(reloaded);
+        AimPixel r_in = reloaded->composite[16 * 32 + 16];
+        AimPixel o_in = doc->composite[16 * 32 + 16];
+        EXPECT(r_in.r == o_in.r && r_in.g == o_in.g && r_in.b == o_in.b && r_in.a == o_in.a,
+               "Reloaded .AIM v5 composited bit-identically");
+        aim_doc_destroy(reloaded);
+    }
+
+    /* 8. Group-constrained Adjustment Layer, Paste-in-Group, and Group-aware Drag Reorder */
+    AimDocument *g2 = aim_doc_create(32, 32, false);
+    aim_layer_fill(g2->layers[0], aim_rgba(0, 0, 200, 255)); /* Blue background outside group */
+    int32_t gc = aim_doc_add_layer(g2, "GrpChild", aim_rgba(0, 0, 0, 0));
+    aim_layer_fill_rect(g2->layers[gc], aim_rect_make(16, 0, 16, 32), aim_rgba(0, 200, 0, 255));
+    int32_t gh = aim_doc_add_group(g2, "ScopedGrp");
+    uint16_t sgid = g2->layers[gh]->group_id;
+    aim_doc_set_layer_group(g2, gc, sgid);
+
+    /* Add Invert Adjustment Layer while active on GrpChild -> automatically grouped inside ScopedGrp! */
+    g2->active_layer = gc;
+    int32_t gadj = aim_doc_add_adjustment_layer(g2, AIM_ADJ_INVERT, 0, 0, 0);
+    EXPECT(gadj >= 0 && g2->layers[gadj]->parent_group_id == sgid,
+           "Adjustment Layer added on grouped child auto-joined the group");
+    aim_doc_composite(g2);
+    AimPixel p_outside = g2->composite[16 * 32 + 4];  /* Left half: outside group content -> stays blue! */
+    AimPixel p_inside  = g2->composite[16 * 32 + 24]; /* Right half: inside group green -> inverted to magenta! */
+    EXPECT(p_outside.r < 10 && p_outside.g < 10 && p_outside.b > 190,
+           "Group-scoped Adjustment Layer did NOT affect layers below the group");
+    EXPECT(p_inside.r > 240 && p_inside.g < 65 && p_inside.b > 240,
+           "Group-scoped Adjustment Layer transformed layers inside the group");
+
+    /* Paste while on grouped child -> auto-grouped; Paste while on group header -> above group (ungrouped) */
+    AimClipboard cb;
+    aim_clip_init(&cb);
+    g2->active_layer = 0;
+    EXPECT(aim_clip_copy(g2, &cb), "Copied background for paste-in-group test");
+
+    g2->active_layer = gc;
+    int32_t p_in_grp = aim_clip_paste(g2, &cb);
+    EXPECT(p_in_grp >= 0 && g2->layers[p_in_grp]->parent_group_id == sgid,
+           "Pasting while on a grouped layer automatically grouped the pasted layer");
+
+    /* Find current group header index and paste on it */
+    int32_t hdr_idx = -1;
+    for (int32_t i = 0; i < g2->layer_count; i++) {
+        if (g2->layers[i]->is_group && g2->layers[i]->group_id == sgid) { hdr_idx = i; break; }
+    }
+    g2->active_layer = hdr_idx;
+    int32_t p_above = aim_clip_paste(g2, &cb);
+    EXPECT(p_above == hdr_idx + 1 && g2->layers[p_above]->parent_group_id == 0,
+           "Pasting while on a group header placed the pasted layer ABOVE the group");
+
+    /* Drag-and-drop reorder: drag p_above down onto group header -> joins group */
+    EXPECT(aim_doc_move_layer(g2, p_above, hdr_idx), "Dragged layer down onto group header");
+    EXPECT(g2->layers[hdr_idx]->parent_group_id == sgid && g2->layers[hdr_idx + 1]->is_group,
+           "Dragging layer down onto group header placed it inside the group");
+
+    /* Drag it back up onto the group header -> exits group above header */
+    EXPECT(aim_doc_move_layer(g2, hdr_idx, hdr_idx + 1), "Dragged grouped layer up past group header");
+    EXPECT(g2->layers[hdr_idx + 1]->parent_group_id == 0 && g2->layers[hdr_idx]->is_group,
+           "Dragging grouped layer up onto group header ungrouped it above the group");
+
+    aim_clip_free(&cb);
+    aim_doc_destroy(g2);
+
+    aim_doc_destroy(doc);
+    printf("  [PASS] Module 4: Selection Ops/Modifiers, Quick Mask, Layer Groups, Clipping Masks, Adjustment Layers & .AIM v5\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -1535,6 +1760,7 @@ int main(void) {
     test_module1_perf_cache_tiles_and_undo_budget();
     test_module2_painting_retouch_typography();
     test_module3_color_and_tone();
+    test_module4_layers_masks_selections();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

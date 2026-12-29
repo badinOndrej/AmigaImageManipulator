@@ -82,6 +82,9 @@ void aim_editor_shutdown(AimEditorState *ed) {
     free(ed->lasso_pts);
     ed->lasso_pts = NULL;
     ed->lasso_count = 0;
+    free(ed->sel_op_backup);
+    ed->sel_op_backup = NULL;
+    ed->sel_op_w = ed->sel_op_h = 0;
     aim_doc_destroy(ed->doc);
     ed->doc = NULL;
 }
@@ -286,11 +289,34 @@ void aim_editor_set_pressure(AimEditorState *ed, uint8_t pressure, bool is_table
     ed->tablet_pressure = (pressure == 0) ? 1 : pressure;
 }
 
+static void capture_sel_backup(AimEditorState *ed) {
+    if (!ed || !ed->doc || !ed->doc->sel_mask) return;
+    int32_t w = ed->doc->width, h = ed->doc->height;
+    size_t sz = (size_t)w * (size_t)h;
+    if (ed->sel_op_w != w || ed->sel_op_h != h || !ed->sel_op_backup) {
+        free(ed->sel_op_backup);
+        ed->sel_op_backup = (uint8_t *)malloc(sz);
+        ed->sel_op_w = ed->sel_op_backup ? w : 0;
+        ed->sel_op_h = ed->sel_op_backup ? h : 0;
+    }
+    if (!ed->sel_op_backup) return;
+    if (ed->doc->has_selection) {
+        memcpy(ed->sel_op_backup, ed->doc->sel_mask, sz);
+    } else {
+        memset(ed->sel_op_backup, 0, sz);
+    }
+}
+
 void aim_editor_pointer_down(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
-    aim_editor_pointer_down_ex(ed, doc_x, doc_y, false);
+    aim_editor_pointer_down_mod(ed, doc_x, doc_y, false, false);
 }
 
 void aim_editor_pointer_down_ex(AimEditorState *ed, int32_t doc_x, int32_t doc_y, bool alt_held) {
+    aim_editor_pointer_down_mod(ed, doc_x, doc_y, false, alt_held);
+}
+
+void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_y,
+                                 bool shift_held, bool alt_held) {
     if (!ed || !ed->doc) return;
     ed->dragging = true;
     ed->drag_start_x = doc_x;
@@ -300,6 +326,11 @@ void aim_editor_pointer_down_ex(AimEditorState *ed, int32_t doc_x, int32_t doc_y
     ed->hover_valid = true;
     ed->hover_doc_x = doc_x;
     ed->hover_doc_y = doc_y;
+
+    AimSelOp sop = AIM_SEL_REPLACE;
+    if (shift_held && alt_held) sop = AIM_SEL_INTERSECT;
+    else if (shift_held)        sop = AIM_SEL_ADD;
+    else if (alt_held)          sop = AIM_SEL_SUBTRACT;
 
     switch (ed->active_tool) {
     case AIM_TOOL_BRUSH:
@@ -397,12 +428,24 @@ void aim_editor_pointer_down_ex(AimEditorState *ed, int32_t doc_x, int32_t doc_y
         break;
     }
     case AIM_TOOL_MARQUEE:
+        ed->active_sel_op = sop;
+        if (sop != AIM_SEL_REPLACE) capture_sel_backup(ed);
         aim_doc_set_selection(ed->doc, aim_rect_make(doc_x, doc_y, 1, 1));
+        if (sop != AIM_SEL_REPLACE && ed->sel_op_backup) {
+            aim_doc_sel_combine(ed->doc, ed->sel_op_backup, sop);
+        }
         break;
     case AIM_TOOL_ELLIPSE_SEL:
+        ed->active_sel_op = sop;
+        if (sop != AIM_SEL_REPLACE) capture_sel_backup(ed);
         aim_doc_sel_ellipse(ed->doc, aim_rect_make(doc_x, doc_y, 2, 2));
+        if (sop != AIM_SEL_REPLACE && ed->sel_op_backup) {
+            aim_doc_sel_combine(ed->doc, ed->sel_op_backup, sop);
+        }
         break;
     case AIM_TOOL_LASSO:
+        ed->active_sel_op = sop;
+        if (sop != AIM_SEL_REPLACE) capture_sel_backup(ed);
         ed->poly_active = false;
         ed->lasso_count = 0;
         if (ed->lasso_pts) {
@@ -411,6 +454,10 @@ void aim_editor_pointer_down_ex(AimEditorState *ed, int32_t doc_x, int32_t doc_y
         break;
     case AIM_TOOL_POLY_SEL:
         ed->dragging = false;
+        if (!ed->poly_active) {
+            ed->active_sel_op = sop;
+            if (sop != AIM_SEL_REPLACE) capture_sel_backup(ed);
+        }
         aim_editor_poly_add_vertex(ed, doc_x, doc_y);
         break;
     case AIM_TOOL_CROP:
@@ -418,7 +465,11 @@ void aim_editor_pointer_down_ex(AimEditorState *ed, int32_t doc_x, int32_t doc_y
         ed->crop_rect = aim_rect_make(doc_x, doc_y, 1, 1);
         break;
     case AIM_TOOL_WAND:
+        if (sop != AIM_SEL_REPLACE) capture_sel_backup(ed);
         aim_doc_sel_magic_wand(ed->doc, doc_x, doc_y, ed->wand_tolerance, ed->wand_sample_merged);
+        if (sop != AIM_SEL_REPLACE && ed->sel_op_backup) {
+            aim_doc_sel_combine(ed->doc, ed->sel_op_backup, sop);
+        }
         ed->dragging = false;
         break;
     case AIM_TOOL_MOVE: {
@@ -515,6 +566,9 @@ void aim_editor_pointer_move(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
         int32_t x1 = ed->drag_start_x > doc_x ? ed->drag_start_x : doc_x;
         int32_t y1 = ed->drag_start_y > doc_y ? ed->drag_start_y : doc_y;
         aim_doc_set_selection(ed->doc, aim_rect_make(x0, y0, x1 - x0 + 1, y1 - y0 + 1));
+        if (ed->active_sel_op != AIM_SEL_REPLACE && ed->sel_op_backup) {
+            aim_doc_sel_combine(ed->doc, ed->sel_op_backup, ed->active_sel_op);
+        }
         break;
     }
     case AIM_TOOL_ELLIPSE_SEL: {
@@ -523,6 +577,9 @@ void aim_editor_pointer_move(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
         int32_t x1 = ed->drag_start_x > doc_x ? ed->drag_start_x : doc_x;
         int32_t y1 = ed->drag_start_y > doc_y ? ed->drag_start_y : doc_y;
         aim_doc_sel_ellipse(ed->doc, aim_rect_make(x0, y0, x1 - x0 + 1, y1 - y0 + 1));
+        if (ed->active_sel_op != AIM_SEL_REPLACE && ed->sel_op_backup) {
+            aim_doc_sel_combine(ed->doc, ed->sel_op_backup, ed->active_sel_op);
+        }
         break;
     }
     case AIM_TOOL_LASSO:
@@ -645,17 +702,23 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
     }
     case AIM_TOOL_MARQUEE:
     case AIM_TOOL_ELLIPSE_SEL:
-        if (ed->drag_start_x == doc_x && ed->drag_start_y == doc_y) {
+        if (ed->drag_start_x == doc_x && ed->drag_start_y == doc_y &&
+            ed->active_sel_op == AIM_SEL_REPLACE) {
             aim_doc_clear_selection(ed->doc);
         }
+        ed->active_sel_op = AIM_SEL_REPLACE;
         break;
     case AIM_TOOL_LASSO:
         if (ed->lasso_pts && ed->lasso_count >= 3) {
             aim_doc_sel_polygon(ed->doc, ed->lasso_pts, ed->lasso_count);
-        } else {
+            if (ed->active_sel_op != AIM_SEL_REPLACE && ed->sel_op_backup) {
+                aim_doc_sel_combine(ed->doc, ed->sel_op_backup, ed->active_sel_op);
+            }
+        } else if (ed->active_sel_op == AIM_SEL_REPLACE) {
             aim_doc_clear_selection(ed->doc);
         }
         ed->lasso_count = 0;
+        ed->active_sel_op = AIM_SEL_REPLACE;
         break;
     case AIM_TOOL_MOVE:
         aim_doc_undo_commit(ed->doc);
@@ -699,10 +762,14 @@ bool aim_editor_poly_finish(AimEditorState *ed) {
     bool ok = false;
     if (ed->poly_active && ed->lasso_pts && ed->lasso_count >= 3) {
         aim_doc_sel_polygon(ed->doc, ed->lasso_pts, ed->lasso_count);
+        if (ed->active_sel_op != AIM_SEL_REPLACE && ed->sel_op_backup) {
+            aim_doc_sel_combine(ed->doc, ed->sel_op_backup, ed->active_sel_op);
+        }
         ok = true;
     }
     ed->poly_active = false;
     ed->lasso_count = 0;
+    ed->active_sel_op = AIM_SEL_REPLACE;
     return ok;
 }
 

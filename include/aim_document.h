@@ -32,6 +32,10 @@ typedef struct AimCompressedLayer {
     int32_t text_size, text_x, text_y;
     AimPixel text_color;
     AimTextAlign text_align;
+    bool is_group, group_collapsed, clipped;
+    uint16_t group_id, parent_group_id;
+    AimAdjKind adj_kind;
+    int32_t adj_p0, adj_p1, adj_p2;
     AimRleBuf pixels_rle;
     AimRleBuf mask_rle;
 } AimCompressedLayer;
@@ -99,10 +103,12 @@ typedef struct AimDocument {
     bool show_checkerboard;
     AimPixel backdrop_color;
 
-    /* 8-bit selection mask (width * height, 0..255) + tight bounding box */
+    /* 8-bit selection mask (width * height, 0..255) + tight bounding box + Quick Mask */
     uint8_t *sel_mask;
     AimRect selection;
     bool has_selection;
+    bool quick_mask;
+    uint16_t next_group_id;
 
     /* Full structural + pixel Undo/Redo stack with configurable RAM budget & T: swap */
     AimUndoEntry undo_stack[AIM_MAX_UNDO];
@@ -136,6 +142,17 @@ void aim_doc_set_layer_offset(AimDocument *doc, int32_t index, int32_t ox, int32
 void aim_doc_set_layer_offset_tight(AimDocument *doc, int32_t index, int32_t ox, int32_t oy, AimRect local_bbox);
 void aim_doc_set_layer_locked(AimDocument *doc, int32_t index, bool locked);
 void aim_doc_set_layer_alpha_lock(AimDocument *doc, int32_t index, bool alpha_locked);
+void aim_doc_set_layer_clipped(AimDocument *doc, int32_t index, bool clipped);
+
+/* Layer Groups & Non-Destructive Adjustment Layers (Module 4) */
+int32_t aim_doc_add_group(AimDocument *doc, const char *name);
+void aim_doc_set_layer_group(AimDocument *doc, int32_t index, uint16_t parent_group_id);
+void aim_doc_toggle_group_collapse(AimDocument *doc, int32_t index);
+int32_t aim_doc_add_adjustment_layer(AimDocument *doc, AimAdjKind kind,
+                                     int32_t p0, int32_t p1, int32_t p2);
+bool aim_doc_update_adjustment_layer(AimDocument *doc, int32_t index,
+                                     int32_t p0, int32_t p1, int32_t p2);
+const char *aim_adj_kind_name(AimAdjKind kind);
 
 bool aim_doc_layer_add_mask(AimDocument *doc, int32_t index, bool from_selection, uint8_t fill_val);
 bool aim_doc_layer_remove_mask(AimDocument *doc, int32_t index);
@@ -153,7 +170,7 @@ bool aim_doc_resize_surfaces(AimDocument *doc, int32_t new_w, int32_t new_h);
 AimRect aim_doc_composite(AimDocument *doc);
 AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool half_y);
 
-/* Selection API (rectangular, elliptical, lasso polygon, magic wand, invert, feather) */
+/* Selection API (modifiers, grow/shrink/border/smooth, layer alpha & Quick Mask) */
 void aim_doc_set_selection(AimDocument *doc, AimRect rect);
 void aim_doc_clear_selection(AimDocument *doc);
 void aim_doc_sel_all(AimDocument *doc);
@@ -162,6 +179,14 @@ void aim_doc_sel_polygon(AimDocument *doc, const AimPoint *pts, int32_t count);
 void aim_doc_sel_magic_wand(AimDocument *doc, int32_t x, int32_t y, uint8_t tolerance, bool sample_merged);
 void aim_doc_sel_invert(AimDocument *doc);
 void aim_doc_sel_feather(AimDocument *doc, int32_t radius_fp8);
+void aim_doc_sel_combine(AimDocument *doc, const uint8_t *base_mask, AimSelOp op);
+void aim_doc_sel_grow(AimDocument *doc, int32_t px);
+void aim_doc_sel_shrink(AimDocument *doc, int32_t px);
+void aim_doc_sel_border(AimDocument *doc, int32_t width_px);
+void aim_doc_sel_smooth(AimDocument *doc, int32_t radius_px);
+bool aim_doc_sel_from_layer_alpha(AimDocument *doc, int32_t layer_index, AimSelOp op);
+void aim_doc_set_quick_mask(AimDocument *doc, bool enabled);
+void aim_doc_sel_recompute_bounds(AimDocument *doc);
 uint8_t aim_doc_sel_alpha_at(const AimDocument *doc, int32_t x, int32_t y);
 AimRect aim_doc_effective_clip(const AimDocument *doc);
 
