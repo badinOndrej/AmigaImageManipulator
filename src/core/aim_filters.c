@@ -23,6 +23,7 @@ static AimPixel *extract_region(const AimLayer *layer, AimRect r) {
 
 /* Write filtered buffer back respecting 8-bit feathered selection mask & alpha_locked */
 static void write_region_masked(const AimDocument *doc, AimLayer *layer, AimRect r, const AimPixel *buf) {
+    if (layer && layer->is_text_layer) aim_layer_rasterize(layer);
     for (int32_t y = 0; y < r.h; y++) {
         int32_t dy = r.y + y;
         for (int32_t x = 0; x < r.w; x++) {
@@ -1118,5 +1119,511 @@ bool aim_filter_shear(AimDocument *doc, int32_t shear_x_pct, int32_t shear_y_pct
     aim_doc_undo_commit(doc);
     aim_doc_mark_dirty(doc, r);
     free(src); free(dst);
+    return true;
+}
+
+/* ==================== Module 3: Color & Tone Adjustments ==================== */
+
+void aim_curves_init(AimCurvesParams *p) {
+    if (!p) return;
+    memset(p, 0, sizeof(*p));
+    for (int c = 0; c < AIM_CURVE_CHANNEL_COUNT; c++) {
+        p->ch[c].count = 2;
+        p->ch[c].pts[0] = (AimCurvePoint){   0,   0 };
+        p->ch[c].pts[1] = (AimCurvePoint){ 255, 255 };
+    }
+}
+
+void aim_curve_sort_points(AimCurveChannelData *cd) {
+    if (!cd || cd->count < 2) return;
+    if (cd->count > AIM_MAX_CURVE_PTS) cd->count = AIM_MAX_CURVE_PTS;
+    for (int32_t i = 1; i < cd->count; i++) {
+        AimCurvePoint key = cd->pts[i];
+        int32_t j = i - 1;
+        while (j >= 0 && cd->pts[j].x > key.x) {
+            cd->pts[j + 1] = cd->pts[j];
+            j--;
+        }
+        cd->pts[j + 1] = key;
+    }
+}
+
+/* Pure-integer Fritsch-Carlson monotone cubic Hermite spline -> 256-entry LUT */
+void aim_curve_build_lut(const AimCurveChannelData *cd, uint8_t lut[256]) {
+    if (!lut) return;
+    if (!cd || cd->count <= 0) {
+        for (int i = 0; i < 256; i++) lut[i] = (uint8_t)i;
+        return;
+    }
+    AimCurveChannelData s = *cd;
+    if (s.count > AIM_MAX_CURVE_PTS) s.count = AIM_MAX_CURVE_PTS;
+    aim_curve_sort_points(&s);
+
+    if (s.count == 1) {
+        memset(lut, s.pts[0].y, 256);
+        return;
+    }
+
+    int32_t n = s.count;
+    int32_t sec[AIM_MAX_CURVE_PTS]; /* segment secant slopes in Q8 */
+    int32_t tan[AIM_MAX_CURVE_PTS]; /* node tangents in Q8 */
+    memset(sec, 0, sizeof(sec));
+    memset(tan, 0, sizeof(tan));
+
+    for (int32_t i = 0; i < n - 1; i++) {
+        int32_t dx = (int32_t)s.pts[i + 1].x - (int32_t)s.pts[i].x;
+        int32_t dy = (int32_t)s.pts[i + 1].y - (int32_t)s.pts[i].y;
+        sec[i] = (dx > 0) ? ((dy * 256) / dx) : 0;
+    }
+
+    tan[0] = sec[0];
+    tan[n - 1] = sec[n - 2];
+    for (int32_t i = 1; i < n - 1; i++) {
+        int32_t d0 = sec[i - 1];
+        int32_t d1 = sec[i];
+        if ((d0 <= 0 && d1 >= 0) || (d0 >= 0 && d1 <= 0)) {
+            tan[i] = 0;
+        } else {
+            int32_t m = (d0 + d1) / 2;
+            int32_t a0 = d0 < 0 ? -d0 : d0;
+            int32_t a1 = d1 < 0 ? -d1 : d1;
+            int32_t lim = 3 * (a0 < a1 ? a0 : a1);
+            if (m > lim) m = lim;
+            if (m < -lim) m = -lim;
+            tan[i] = m;
+        }
+    }
+
+    for (int32_t x = 0; x <= s.pts[0].x; x++) lut[x] = s.pts[0].y;
+    for (int32_t x = s.pts[n - 1].x; x < 256; x++) lut[x] = s.pts[n - 1].y;
+
+    for (int32_t i = 0; i < n - 1; i++) {
+        int32_t x0 = s.pts[i].x, x1 = s.pts[i + 1].x;
+        int32_t y0 = s.pts[i].y, y1 = s.pts[i + 1].y;
+        int32_t dx = x1 - x0;
+        if (dx <= 0) continue;
+        int64_t dx2 = (int64_t)dx * dx;
+        int64_t dx3 = dx2 * dx;
+        int64_t denom = dx3 * 256LL;
+        int64_t m0 = tan[i];
+        int64_t m1 = tan[i + 1];
+
+        for (int32_t x = x0; x <= x1; x++) {
+            int64_t ds = x - x0;
+            int64_t du = dx - ds;
+            /* Exact integer cubic Hermite numerator over (dx^3 * 256) */
+            int64_t num = du * du * (2 * ds + dx) * y0 * 256LL
+                        + ds * ds * (2 * du + dx) * y1 * 256LL
+                        + ds * du * du * dx * m0
+                        - ds * ds * du * dx * m1;
+            int32_t v = (int32_t)((num >= 0 ? (num + denom / 2) : (num - denom / 2)) / denom);
+            lut[x] = aim_clamp_u8(v);
+        }
+    }
+}
+
+bool aim_filter_curves(AimDocument *doc, const AimCurvesParams *params) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked || !params) return false;
+    AimRect r = aim_doc_effective_clip(doc);
+    if (aim_rect_empty(r)) return false;
+
+    uint8_t lut_rgb[256], lut_r[256], lut_g[256], lut_b[256], lut_a[256];
+    aim_curve_build_lut(&params->ch[AIM_CURVE_RGB],   lut_rgb);
+    aim_curve_build_lut(&params->ch[AIM_CURVE_RED],   lut_r);
+    aim_curve_build_lut(&params->ch[AIM_CURVE_GREEN], lut_g);
+    aim_curve_build_lut(&params->ch[AIM_CURVE_BLUE],  lut_b);
+    aim_curve_build_lut(&params->ch[AIM_CURVE_ALPHA], lut_a);
+
+    uint8_t cr[256], cg[256], cb[256];
+    bool alpha_changed = false;
+    for (int i = 0; i < 256; i++) {
+        cr[i] = lut_rgb[lut_r[i]];
+        cg[i] = lut_rgb[lut_g[i]];
+        cb[i] = lut_rgb[lut_b[i]];
+        if (lut_a[i] != (uint8_t)i) alpha_changed = true;
+    }
+
+    AimPixel *buf = extract_region(layer, r);
+    if (!buf) return false;
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Curves");
+    int32_t count = r.w * r.h;
+    for (int32_t i = 0; i < count; i++) {
+        buf[i].r = cr[buf[i].r];
+        buf[i].g = cg[buf[i].g];
+        buf[i].b = cb[buf[i].b];
+        if (alpha_changed) buf[i].a = lut_a[buf[i].a];
+    }
+    write_region_masked(doc, layer, r, buf);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(buf);
+    return true;
+}
+
+void aim_color_balance_init(AimColorBalanceParams *p) {
+    if (!p) return;
+    memset(p, 0, sizeof(*p));
+    p->preserve_luma = true;
+}
+
+bool aim_filter_color_balance(AimDocument *doc, const AimColorBalanceParams *params) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked || !params) return false;
+    AimRect r = aim_doc_effective_clip(doc);
+    if (aim_rect_empty(r)) return false;
+
+    uint8_t lut[3][256];
+    for (int v = 0; v < 256; v++) {
+        int32_t sw = (v < 170) ? (((170 - v) * (170 - v) * 256) / (170 * 170)) : 0;
+        int32_t hw = (v > 85)  ? (((v - 85) * (v - 85) * 256) / (170 * 170)) : 0;
+        int32_t dm = v - 128; if (dm < 0) dm = -dm;
+        int32_t mw = (dm < 128) ? (((128 - dm) * (128 - dm) * 256) / (128 * 128)) : 0;
+
+        for (int c = 0; c < 3; c++) {
+            int32_t ds   = (params->shadows[c]    * sw * 178) / (100 * 256);
+            int32_t dm_v = (params->midtones[c]   * mw * 178) / (100 * 256);
+            int32_t dh   = (params->highlights[c] * hw * 178) / (100 * 256);
+            lut[c][v] = aim_clamp_u8(v + ds + dm_v + dh);
+        }
+    }
+
+    AimPixel *buf = extract_region(layer, r);
+    if (!buf) return false;
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Color Balance");
+    int32_t count = r.w * r.h;
+    for (int32_t i = 0; i < count; i++) {
+        uint8_t or_v = buf[i].r, og_v = buf[i].g, ob_v = buf[i].b;
+        uint8_t nr = lut[0][or_v];
+        uint8_t ng = lut[1][og_v];
+        uint8_t nb = lut[2][ob_v];
+        if (params->preserve_luma) {
+            int32_t ol = (int32_t)((54U * or_v + 183U * og_v + 19U * ob_v + 128U) >> 8);
+            int32_t nl = (int32_t)((54U * nr   + 183U * ng   + 19U * nb   + 128U) >> 8);
+            int32_t dl = ol - nl;
+            nr = aim_clamp_u8((int32_t)nr + dl);
+            ng = aim_clamp_u8((int32_t)ng + dl);
+            nb = aim_clamp_u8((int32_t)nb + dl);
+        }
+        buf[i].r = nr;
+        buf[i].g = ng;
+        buf[i].b = nb;
+    }
+    write_region_masked(doc, layer, r, buf);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(buf);
+    return true;
+}
+
+static void find_hist_bounds(const uint32_t hist[256], uint32_t total,
+                             uint8_t *out_lo, uint8_t *out_hi) {
+    uint32_t clip = total / 200U; /* 0.5% low & high clip */
+    uint32_t acc = 0;
+    uint8_t lo = 0, hi = 255;
+    for (int i = 0; i < 256; i++) {
+        acc += hist[i];
+        if (acc > clip) { lo = (uint8_t)i; break; }
+    }
+    acc = 0;
+    for (int i = 255; i >= 0; i--) {
+        acc += hist[i];
+        if (acc > clip) { hi = (uint8_t)i; break; }
+    }
+    if (hi <= lo) { lo = 0; hi = 255; }
+    *out_lo = lo;
+    *out_hi = hi;
+}
+
+static void build_stretch_lut(uint8_t lut[256], uint8_t lo, uint8_t hi) {
+    if (hi <= lo) {
+        for (int i = 0; i < 256; i++) lut[i] = (uint8_t)i;
+        return;
+    }
+    int32_t span = (int32_t)hi - (int32_t)lo;
+    for (int i = 0; i < 256; i++) {
+        if (i <= lo)      lut[i] = 0;
+        else if (i >= hi) lut[i] = 255;
+        else              lut[i] = aim_clamp_u8(((i - (int32_t)lo) * 255 + (span >> 1)) / span);
+    }
+}
+
+bool aim_filter_auto_levels(AimDocument *doc) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = aim_doc_effective_clip(doc);
+    if (aim_rect_empty(r)) return false;
+
+    AimPixel *buf = extract_region(layer, r);
+    if (!buf) return false;
+
+    uint32_t hr[256], hg[256], hb[256];
+    memset(hr, 0, sizeof(hr));
+    memset(hg, 0, sizeof(hg));
+    memset(hb, 0, sizeof(hb));
+    uint32_t total = 0;
+    int32_t count = r.w * r.h;
+    for (int32_t i = 0; i < count; i++) {
+        if (buf[i].a == 0) continue;
+        hr[buf[i].r]++; hg[buf[i].g]++; hb[buf[i].b]++;
+        total++;
+    }
+    if (total == 0) { free(buf); return false; }
+
+    uint8_t lor, hir, log_v, hig, lob, hib;
+    find_hist_bounds(hr, total, &lor, &hir);
+    find_hist_bounds(hg, total, &log_v, &hig);
+    find_hist_bounds(hb, total, &lob, &hib);
+
+    uint8_t lr[256], lg[256], lb[256];
+    build_stretch_lut(lr, lor, hir);
+    build_stretch_lut(lg, log_v, hig);
+    build_stretch_lut(lb, lob, hib);
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Auto Levels");
+    for (int32_t i = 0; i < count; i++) {
+        buf[i].r = lr[buf[i].r];
+        buf[i].g = lg[buf[i].g];
+        buf[i].b = lb[buf[i].b];
+    }
+    write_region_masked(doc, layer, r, buf);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(buf);
+    return true;
+}
+
+bool aim_filter_auto_contrast(AimDocument *doc) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = aim_doc_effective_clip(doc);
+    if (aim_rect_empty(r)) return false;
+
+    AimPixel *buf = extract_region(layer, r);
+    if (!buf) return false;
+
+    uint32_t hlum[256];
+    memset(hlum, 0, sizeof(hlum));
+    uint32_t total = 0;
+    int32_t count = r.w * r.h;
+    for (int32_t i = 0; i < count; i++) {
+        if (buf[i].a == 0) continue;
+        uint8_t l = (uint8_t)((54U * buf[i].r + 183U * buf[i].g + 19U * buf[i].b + 128U) >> 8);
+        hlum[l]++;
+        total++;
+    }
+    if (total == 0) { free(buf); return false; }
+
+    uint8_t lo, hi;
+    find_hist_bounds(hlum, total, &lo, &hi);
+    uint8_t lut[256];
+    build_stretch_lut(lut, lo, hi);
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Auto Contrast");
+    for (int32_t i = 0; i < count; i++) {
+        buf[i].r = lut[buf[i].r];
+        buf[i].g = lut[buf[i].g];
+        buf[i].b = lut[buf[i].b];
+    }
+    write_region_masked(doc, layer, r, buf);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(buf);
+    return true;
+}
+
+bool aim_filter_auto_white_balance(AimDocument *doc) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = aim_doc_effective_clip(doc);
+    if (aim_rect_empty(r)) return false;
+
+    AimPixel *buf = extract_region(layer, r);
+    if (!buf) return false;
+
+    uint64_t sum_r = 0, sum_g = 0, sum_b = 0;
+    uint32_t total = 0;
+    int32_t count = r.w * r.h;
+    for (int32_t i = 0; i < count; i++) {
+        if (buf[i].a == 0) continue;
+        sum_r += buf[i].r;
+        sum_g += buf[i].g;
+        sum_b += buf[i].b;
+        total++;
+    }
+    if (total == 0) { free(buf); return false; }
+
+    uint32_t ar = (uint32_t)(sum_r / total);
+    uint32_t ag = (uint32_t)(sum_g / total);
+    uint32_t ab = (uint32_t)(sum_b / total);
+    if (ar < 1U) ar = 1U;
+    if (ag < 1U) ag = 1U;
+    if (ab < 1U) ab = 1U;
+    uint32_t avg_gray = (ar + ag + ab + 1U) / 3U;
+
+    uint32_t gr = (avg_gray << 8) / ar;
+    uint32_t gg = (avg_gray << 8) / ag;
+    uint32_t gb = (avg_gray << 8) / ab;
+    if (gr < 128U) gr = 128U;
+    if (gr > 512U) gr = 512U;
+    if (gg < 128U) gg = 128U;
+    if (gg > 512U) gg = 512U;
+    if (gb < 128U) gb = 128U;
+    if (gb > 512U) gb = 512U;
+
+    uint8_t lr[256], lg[256], lb[256];
+    for (int i = 0; i < 256; i++) {
+        lr[i] = aim_clamp_u8((int32_t)(((uint32_t)i * gr + 128U) >> 8));
+        lg[i] = aim_clamp_u8((int32_t)(((uint32_t)i * gg + 128U) >> 8));
+        lb[i] = aim_clamp_u8((int32_t)(((uint32_t)i * gb + 128U) >> 8));
+    }
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Auto White Balance");
+    for (int32_t i = 0; i < count; i++) {
+        buf[i].r = lr[buf[i].r];
+        buf[i].g = lg[buf[i].g];
+        buf[i].b = lb[buf[i].b];
+    }
+    write_region_masked(doc, layer, r, buf);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(buf);
+    return true;
+}
+
+bool aim_filter_threshold(AimDocument *doc, uint8_t level) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = aim_doc_effective_clip(doc);
+    if (aim_rect_empty(r)) return false;
+
+    AimPixel *buf = extract_region(layer, r);
+    if (!buf) return false;
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Threshold");
+    int32_t count = r.w * r.h;
+    for (int32_t i = 0; i < count; i++) {
+        uint8_t lum = (uint8_t)((54U * buf[i].r + 183U * buf[i].g + 19U * buf[i].b + 128U) >> 8);
+        uint8_t v = (lum >= level) ? 255 : 0;
+        buf[i].r = v; buf[i].g = v; buf[i].b = v;
+    }
+    write_region_masked(doc, layer, r, buf);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(buf);
+    return true;
+}
+
+bool aim_filter_posterize(AimDocument *doc, int32_t levels) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = aim_doc_effective_clip(doc);
+    if (aim_rect_empty(r)) return false;
+
+    if (levels < 2) levels = 2;
+    if (levels > 32) levels = 32;
+    uint8_t lut[256];
+    for (int i = 0; i < 256; i++) {
+        int32_t bin = (i * levels) / 256;
+        if (bin >= levels) bin = levels - 1;
+        lut[i] = (uint8_t)((bin * 255) / (levels - 1));
+    }
+
+    AimPixel *buf = extract_region(layer, r);
+    if (!buf) return false;
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Posterize");
+    int32_t count = r.w * r.h;
+    for (int32_t i = 0; i < count; i++) {
+        buf[i].r = lut[buf[i].r];
+        buf[i].g = lut[buf[i].g];
+        buf[i].b = lut[buf[i].b];
+    }
+    write_region_masked(doc, layer, r, buf);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(buf);
+    return true;
+}
+
+bool aim_filter_channel_mixer(AimDocument *doc,
+                              const int32_t r_mix[4],
+                              const int32_t g_mix[4],
+                              const int32_t b_mix[4],
+                              bool monochrome) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked || !r_mix || !g_mix || !b_mix) return false;
+    AimRect r = aim_doc_effective_clip(doc);
+    if (aim_rect_empty(r)) return false;
+
+    AimPixel *buf = extract_region(layer, r);
+    if (!buf) return false;
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Channel Mixer");
+    int32_t rc = (r_mix[3] * 255) / 100;
+    int32_t gc = (g_mix[3] * 255) / 100;
+    int32_t bc = (b_mix[3] * 255) / 100;
+
+    int32_t count = r.w * r.h;
+    for (int32_t i = 0; i < count; i++) {
+        int32_t pr = buf[i].r, pg = buf[i].g, pb = buf[i].b;
+        int32_t nr = (pr * r_mix[0] + pg * r_mix[1] + pb * r_mix[2]) / 100 + rc;
+        uint8_t or_u = aim_clamp_u8(nr);
+        if (monochrome) {
+            buf[i].r = or_u;
+            buf[i].g = or_u;
+            buf[i].b = or_u;
+        } else {
+            int32_t ng = (pr * g_mix[0] + pg * g_mix[1] + pb * g_mix[2]) / 100 + gc;
+            int32_t nb = (pr * b_mix[0] + pg * b_mix[1] + pb * b_mix[2]) / 100 + bc;
+            buf[i].r = or_u;
+            buf[i].g = aim_clamp_u8(ng);
+            buf[i].b = aim_clamp_u8(nb);
+        }
+    }
+    write_region_masked(doc, layer, r, buf);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(buf);
+    return true;
+}
+
+bool aim_filter_gradient_map(AimDocument *doc, const AimGradientRamp *ramp, bool reverse) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked || !ramp || ramp->count < 1) return false;
+    AimRect r = aim_doc_effective_clip(doc);
+    if (aim_rect_empty(r)) return false;
+
+    AimGradientRamp sorted = *ramp;
+    aim_grad_ramp_sort(&sorted);
+    AimPixel lut[256];
+    for (int i = 0; i < 256; i++) {
+        uint8_t t = reverse ? (uint8_t)(255 - i) : (uint8_t)i;
+        lut[i] = aim_grad_ramp_sample(&sorted, t);
+    }
+
+    AimPixel *buf = extract_region(layer, r);
+    if (!buf) return false;
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Gradient Map");
+    int32_t count = r.w * r.h;
+    for (int32_t i = 0; i < count; i++) {
+        uint8_t lum = (uint8_t)((54U * buf[i].r + 183U * buf[i].g + 19U * buf[i].b + 128U) >> 8);
+        AimPixel mp = lut[lum];
+        if (mp.a == 255) {
+            buf[i].r = mp.r; buf[i].g = mp.g; buf[i].b = mp.b;
+        } else if (mp.a > 0) {
+            uint32_t a = mp.a, inv = 255U - a;
+            buf[i].r = (uint8_t)div255(mp.r * a + buf[i].r * inv);
+            buf[i].g = (uint8_t)div255(mp.g * a + buf[i].g * inv);
+            buf[i].b = (uint8_t)div255(mp.b * a + buf[i].b * inv);
+        }
+    }
+    write_region_masked(doc, layer, r, buf);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(buf);
     return true;
 }

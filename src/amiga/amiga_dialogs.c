@@ -397,7 +397,9 @@ typedef enum FilterDlgKind {
     FDLG_PIXELATE,
     FDLG_LENS_FLARE,
     FDLG_NOISE,
-    FDLG_BEVEL
+    FDLG_BEVEL,
+    FDLG_THRESHOLD,
+    FDLG_POSTERIZE
 } FilterDlgKind;
 
 static void format_filter_slider_label(FilterDlgKind kind, int idx, int32_t val,
@@ -464,6 +466,12 @@ static void format_filter_slider_label(FilterDlgKind kind, int idx, int32_t val,
         else if (idx == 1) snprintf(buf, sz, "Bevel Depth: %ld%%", (long)val);
         else               snprintf(buf, sz, "Light Angle: %ld deg", (long)val);
         break;
+    case FDLG_THRESHOLD:
+        snprintf(buf, sz, "Threshold Level: %ld", (long)val);
+        break;
+    case FDLG_POSTERIZE:
+        snprintf(buf, sz, "Posterize Levels: %ld", (long)val);
+        break;
     }
 }
 
@@ -486,6 +494,8 @@ static void apply_filter_kind(AimDocument *doc, FilterDlgKind kind,
     case FDLG_LENS_FLARE:  aim_filter_lens_flare(doc, vals[0], vals[1], vals[2], mode_flag ? 160 : 110); break;
     case FDLG_NOISE:       aim_filter_add_noise(doc, vals[0], (mode_flag & 1) != 0, (mode_flag & 2) != 0); break;
     case FDLG_BEVEL:       aim_filter_bevel_chamfer(doc, vals[0], vals[1], vals[2], mode_flag); break;
+    case FDLG_THRESHOLD:   aim_filter_threshold(doc, (uint8_t)vals[0]); break;
+    case FDLG_POSTERIZE:   aim_filter_posterize(doc, vals[0]); break;
     }
 }
 
@@ -639,6 +649,16 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
         smin[0] = 1;  smax[0] = 24;  vals[0] = 6;
         smin[1] = 10; smax[1] = 200; vals[1] = 110;
         smin[2] = 0;  smax[2] = 360; vals[2] = 135;
+        break;
+    case FDLG_THRESHOLD:
+        title = "Threshold";
+        nsliders = 1; fast_live = TRUE;
+        smin[0] = 0; smax[0] = 255; vals[0] = 128;
+        break;
+    case FDLG_POSTERIZE:
+        title = "Posterize";
+        nsliders = 1; fast_live = TRUE;
+        smin[0] = 2; smax[0] = 32; vals[0] = 6;
         break;
     }
 
@@ -817,6 +837,8 @@ void amiga_dialog_pixelate(AmigaApp *app)            { run_slider_filter_dialog(
 void amiga_dialog_lens_flare(AmigaApp *app)          { run_slider_filter_dialog(app, FDLG_LENS_FLARE); }
 void amiga_dialog_add_noise(AmigaApp *app)           { run_slider_filter_dialog(app, FDLG_NOISE); }
 void amiga_dialog_bevel_chamfer(AmigaApp *app)       { run_slider_filter_dialog(app, FDLG_BEVEL); }
+void amiga_dialog_threshold(AmigaApp *app)           { run_slider_filter_dialog(app, FDLG_THRESHOLD); }
+void amiga_dialog_posterize(AmigaApp *app)           { run_slider_filter_dialog(app, FDLG_POSTERIZE); }
 
 /* ==================== Photoshop-Style Levels Dialog (Unified Dark) ==================== */
 #define LVL_W      256
@@ -2629,4 +2651,825 @@ void amiga_dialog_gradient_editor(AmigaApp *app) {
         app->editor.grad_ramp = edit;
         app->editor.grad_mode = AIM_GRAD_MULTI_STOP;
     }
+}
+
+/* ==================== Curves Spline Dialog (Module 3) ==================== */
+
+#define CRV_SZ 200
+
+static void draw_curves_dlg(struct Window *dlg, const AimCurvesParams *cp,
+                            const uint32_t hist[256], AimCurveChannel ch,
+                            int32_t sel_pt, int32_t gx, int32_t gy,
+                            int32_t ch_y, int32_t act_y, int32_t by, BOOL full_bg) {
+    struct RastPort *rp = dlg->RPort;
+    static const char *ch_names[AIM_CURVE_CHANNEL_COUNT] = {
+        "Master (RGB)", "Red", "Green", "Blue", "Alpha"
+    };
+    static const ULONG ch_colors[AIM_CURVE_CHANNEL_COUNT] = {
+        0xFFF2F6FFUL, 0xFFFF5858UL, 0xFF56E278UL, 0xFF5EA4FFUL, 0xFF5CE2E6UL
+    };
+
+    if (full_bg) {
+        dlg_fill_bg(dlg);
+        dlg_button(rp, gx,       by, 64, 22, "Apply",  TRUE);
+        dlg_button(rp, gx + 68,  by, 64, 22, "Reset",  FALSE);
+        dlg_button(rp, gx + 136, by, 64, 22, "Cancel", FALSE);
+    }
+
+    amiga_dropdown_draw(dlg, gx, ch_y, CRV_SZ, 20, ch_names[ch]);
+
+    /* Graph well + 4x4 grid */
+    FillPixelArray(rp, (UWORD)(gx - 1), (UWORD)(gy - 1), CRV_SZ + 2, CRV_SZ + 2, AIM_UI_CTRL_LO);
+    FillPixelArray(rp, (UWORD)gx, (UWORD)gy, CRV_SZ, CRV_SZ, AIM_UI_WELL);
+    for (int q = 1; q <= 3; q++) {
+        int32_t off = (q * CRV_SZ) / 4;
+        FillPixelArray(rp, (UWORD)(gx + off), (UWORD)gy, 1, CRV_SZ, 0xFF303546UL);
+        FillPixelArray(rp, (UWORD)gx, (UWORD)(gy + off), CRV_SZ, 1, 0xFF303546UL);
+    }
+
+    /* Live luminance histogram backdrop */
+    uint32_t max_h = 1;
+    for (int i = 0; i < 256; i++) if (hist[i] > max_h) max_h = hist[i];
+    for (int x = 0; x < CRV_SZ; x++) {
+        int32_t bin = (x * 255) / (CRV_SZ - 1);
+        int32_t bh = (int32_t)(((uint64_t)hist[bin] * (uint64_t)(CRV_SZ - 8)) / max_h);
+        if (bh > 0) {
+            FillPixelArray(rp, (UWORD)(gx + x), (UWORD)(gy + CRV_SZ - bh), 1, (UWORD)bh, 0xFF3D455CUL);
+        }
+    }
+
+    /* Faint reference diagonal */
+    for (int x = 0; x < CRV_SZ; x += 2) {
+        int32_t y = (CRV_SZ - 1) - x;
+        FillPixelArray(rp, (UWORD)(gx + x), (UWORD)(gy + y), 1, 1, 0xFF565E76UL);
+    }
+
+    /* Spline LUT curve (connected vertical spans so steep segments never break) */
+    uint8_t lut[256];
+    aim_curve_build_lut(&cp->ch[ch], lut);
+    ULONG ccol = ch_colors[ch];
+    int32_t prev_py = -1;
+    for (int x = 0; x < CRV_SZ; x++) {
+        int32_t ix = (x * 255 + (CRV_SZ - 1) / 2) / (CRV_SZ - 1);
+        int32_t py = (CRV_SZ - 1) - (((int32_t)lut[ix] * (CRV_SZ - 1) + 127) / 255);
+        if (prev_py < 0) prev_py = py;
+        int32_t y0 = prev_py < py ? prev_py : py;
+        int32_t y1 = prev_py > py ? prev_py : py;
+        int32_t span = y1 - y0 + 2;
+        if (y0 + span > CRV_SZ) span = CRV_SZ - y0;
+        if (span < 1) span = 1;
+        FillPixelArray(rp, (UWORD)(gx + x), (UWORD)(gy + y0), 1, (UWORD)span, ccol);
+        prev_py = py;
+    }
+
+    /* Control point handles */
+    const AimCurveChannelData *cd = &cp->ch[ch];
+    for (int32_t i = 0; i < cd->count; i++) {
+        int32_t px = gx + (((int32_t)cd->pts[i].x * (CRV_SZ - 1) + 127) / 255);
+        int32_t py = gy + (CRV_SZ - 1) - (((int32_t)cd->pts[i].y * (CRV_SZ - 1) + 127) / 255);
+        ULONG rim = (i == sel_pt) ? 0xFFFFD840UL : 0xFFFFFFFFUL;
+        ULONG ctr = (i == sel_pt) ? ccol : AIM_UI_WELL;
+        FillPixelArray(rp, (UWORD)(px - 3), (UWORD)(py - 3), 7, 7, rim);
+        FillPixelArray(rp, (UWORD)(px - 2), (UWORD)(py - 2), 5, 5, ctr);
+    }
+
+    /* Status readout + Del Point / Reset Ch buttons */
+    FillPixelArray(rp, (UWORD)gx, (UWORD)(act_y - 16), CRV_SZ, 14, AIM_UI_BG);
+    char info[48];
+    if (sel_pt >= 0 && sel_pt < cd->count) {
+        snprintf(info, sizeof(info), "In:%3u  Out:%3u  (%ld pts)",
+                 cd->pts[sel_pt].x, cd->pts[sel_pt].y, (long)cd->count);
+    } else {
+        snprintf(info, sizeof(info), "Click curve to add pt");
+    }
+    dlg_label(rp, gx, act_y - 5, info);
+    BOOL can_del = (sel_pt > 0 && sel_pt < cd->count - 1 && cd->count > 2);
+    dlg_button(rp, gx,       act_y, 96, 18, "Del Pt",   can_del);
+    dlg_button(rp, gx + 104, act_y, 96, 18, "Reset Ch", FALSE);
+}
+
+void amiga_dialog_curves(AmigaApp *app) {
+    AimDocument *doc = app->editor.doc;
+    if (!doc) return;
+    size_t nb = 0;
+    AimPixel *backup = backup_active_layer(doc, &nb);
+    if (!backup) return;
+
+    aim_widget_compute_histogram(doc, g_dlg_hist);
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t gx    = app->screen->WBorLeft + 14;
+    int32_t ch_y  = top_off + 2;
+    int32_t gy    = ch_y + 26;
+    int32_t act_y = gy + CRV_SZ + 22;
+    int32_t by    = act_y + 26;
+    int32_t ww    = gx + CRV_SZ + app->screen->WBorRight + 14;
+    int32_t wh    = by + 34;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,   app->screen->Width - ww - 16,
+        WA_Top,    app->screen->Height - wh - 16,
+        WA_Width,  ww,
+        WA_Height, wh,
+        WA_Title,  (ULONG)"Curves (RGB / R / G / B / A)",
+        WA_Flags,  WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                   WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
+        WA_IDCMP,  IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE |
+                   IDCMP_REFRESHWINDOW | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) { free(backup); return; }
+
+    AimCurvesParams cp;
+    aim_curves_init(&cp);
+    AimCurveChannel cur_ch = AIM_CURVE_RGB;
+    int32_t sel_pt = -1;
+    BOOL dragging = FALSE;
+    BOOL apply_preview = FALSE, apply_draft = FALSE;
+    BOOL ok = FALSE, done = FALSE;
+
+    draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, TRUE);
+
+    FilterDraftPreview dp;
+    draft_preview_init(&dp, doc, backup);
+
+    while (!done) {
+        if (apply_preview) {
+            restore_active_layer(doc, backup, nb);
+            int32_t sp = doc->undo_pos, sc = doc->undo_count;
+            aim_filter_curves(doc, &cp);
+            if (doc->undo_pos > sp) { doc->undo_pos = sp; doc->undo_count = sc; }
+            amiga_canvas_flush_dirty(app);
+            apply_preview = FALSE;
+            apply_draft = FALSE;
+        } else if (apply_draft && dp.active) {
+            memcpy(dp.draft_doc->layers[0]->pixels, dp.draft_backup,
+                   (size_t)dp.dw * (size_t)dp.dh * sizeof(AimPixel));
+            aim_filter_curves(dp.draft_doc, &cp);
+            dp.draft_doc->undo_pos = 0; dp.draft_doc->undo_count = 0;
+            draft_preview_upscale_to_layer(&dp, doc, backup);
+            amiga_canvas_flush_dirty(app);
+            apply_draft = FALSE;
+        }
+
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+                else if (code == 0x41) {
+                    /* Backspace deletes selected interior control point */
+                    AimCurveChannelData *cd = &cp.ch[cur_ch];
+                    if (sel_pt > 0 && sel_pt < cd->count - 1 && cd->count > 2) {
+                        for (int32_t i = sel_pt; i < cd->count - 1; i++) cd->pts[i] = cd->pts[i + 1];
+                        cd->count--;
+                        sel_pt = -1;
+                        draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, FALSE);
+                        apply_preview = TRUE;
+                    }
+                }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, TRUE);
+            } else if (cl == IDCMP_MOUSEBUTTONS) {
+                if (code == SELECTDOWN) {
+                    if (mx >= gx && mx < gx + CRV_SZ && my >= ch_y && my < ch_y + 20) {
+                        static const char *ch_names[AIM_CURVE_CHANNEL_COUNT] = {
+                            "Master (RGB)", "Red", "Green", "Blue", "Alpha"
+                        };
+                        int32_t sel = amiga_dropdown_popup(app, dlg, gx, ch_y + 20, CRV_SZ,
+                                                           ch_names, AIM_CURVE_CHANNEL_COUNT, (int32_t)cur_ch);
+                        if (sel >= 0) {
+                            cur_ch = (AimCurveChannel)sel;
+                            sel_pt = -1;
+                            draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, FALSE);
+                        }
+                    } else if (mx >= gx - 4 && mx <= gx + CRV_SZ + 4 &&
+                               my >= gy - 4 && my <= gy + CRV_SZ + 4) {
+                        int32_t cx = ((mx - gx) * 255) / (CRV_SZ - 1);
+                        int32_t cy = 255 - (((my - gy) * 255) / (CRV_SZ - 1));
+                        if (cx < 0) cx = 0;
+                        if (cx > 255) cx = 255;
+                        if (cy < 0) cy = 0;
+                        if (cy > 255) cy = 255;
+
+                        AimCurveChannelData *cd = &cp.ch[cur_ch];
+                        int32_t hit = -1;
+                        int32_t best_d = 12;
+                        for (int32_t i = 0; i < cd->count; i++) {
+                            int32_t px = gx + (((int32_t)cd->pts[i].x * (CRV_SZ - 1) + 127) / 255);
+                            int32_t py = gy + (CRV_SZ - 1) - (((int32_t)cd->pts[i].y * (CRV_SZ - 1) + 127) / 255);
+                            int32_t dx = mx - px; if (dx < 0) dx = -dx;
+                            int32_t dy = my - py; if (dy < 0) dy = -dy;
+                            if (dx + dy < best_d) { best_d = dx + dy; hit = i; }
+                        }
+                        if (hit >= 0) {
+                            sel_pt = hit;
+                            dragging = TRUE;
+                        } else if (cd->count < AIM_MAX_CURVE_PTS) {
+                            cd->pts[cd->count] = (AimCurvePoint){ (uint8_t)cx, (uint8_t)cy };
+                            cd->count++;
+                            aim_curve_sort_points(cd);
+                            /* Find inserted point index */
+                            sel_pt = 0;
+                            for (int32_t i = 0; i < cd->count; i++) {
+                                if (cd->pts[i].x == (uint8_t)cx && cd->pts[i].y == (uint8_t)cy) {
+                                    sel_pt = i; break;
+                                }
+                            }
+                            dragging = TRUE;
+                        }
+                        draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, FALSE);
+                        if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                    } else if (my >= act_y && my < act_y + 18) {
+                        AimCurveChannelData *cd = &cp.ch[cur_ch];
+                        if (mx >= gx && mx < gx + 96) {
+                            if (sel_pt > 0 && sel_pt < cd->count - 1 && cd->count > 2) {
+                                for (int32_t i = sel_pt; i < cd->count - 1; i++) cd->pts[i] = cd->pts[i + 1];
+                                cd->count--;
+                                sel_pt = -1;
+                                draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, FALSE);
+                                apply_preview = TRUE;
+                            }
+                        } else if (mx >= gx + 104 && mx < gx + CRV_SZ) {
+                            cd->count = 2;
+                            cd->pts[0] = (AimCurvePoint){   0,   0 };
+                            cd->pts[1] = (AimCurvePoint){ 255, 255 };
+                            sel_pt = -1;
+                            draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, FALSE);
+                            apply_preview = TRUE;
+                        }
+                    } else if (my >= by && my < by + 22) {
+                        if (mx >= gx && mx < gx + 64) { ok = TRUE; done = TRUE; }
+                        else if (mx >= gx + 68 && mx < gx + 132) {
+                            aim_curves_init(&cp);
+                            sel_pt = -1;
+                            draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, FALSE);
+                            apply_preview = TRUE;
+                        } else if (mx >= gx + 136 && mx < gx + CRV_SZ) {
+                            done = TRUE;
+                        }
+                    }
+                } else if (code == SELECTUP && dragging) {
+                    dragging = FALSE;
+                    apply_preview = TRUE;
+                }
+            } else if (cl == IDCMP_MOUSEMOVE && dragging && sel_pt >= 0) {
+                AimCurveChannelData *cd = &cp.ch[cur_ch];
+                if (sel_pt < cd->count) {
+                    int32_t cx = ((mx - gx) * 255) / (CRV_SZ - 1);
+                    int32_t cy = 255 - (((my - gy) * 255) / (CRV_SZ - 1));
+                    if (cy < 0) cy = 0;
+                    if (cy > 255) cy = 255;
+                    int32_t min_x = (sel_pt == 0) ? 0 : ((int32_t)cd->pts[sel_pt - 1].x + 2);
+                    int32_t max_x = (sel_pt == cd->count - 1) ? 255 : ((int32_t)cd->pts[sel_pt + 1].x - 2);
+                    if (cx < min_x) cx = min_x;
+                    if (cx > max_x) cx = max_x;
+                    if (cd->pts[sel_pt].x != (uint8_t)cx || cd->pts[sel_pt].y != (uint8_t)cy) {
+                        cd->pts[sel_pt].x = (uint8_t)cx;
+                        cd->pts[sel_pt].y = (uint8_t)cy;
+                        draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, FALSE);
+                        if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                    }
+                }
+            }
+        }
+    }
+
+    draft_preview_free(&dp);
+    CloseWindow(dlg);
+    restore_active_layer(doc, backup, nb);
+    free(backup);
+
+    if (ok) {
+        aim_filter_curves(doc, &cp);
+        amiga_panels_draw_layers(app);
+    }
+    amiga_canvas_flush_dirty(app);
+}
+
+/* ==================== Color Balance Dialog (Module 3) ==================== */
+
+static void draw_color_bal_dlg(struct Window *dlg, const AimColorBalanceParams *cb,
+                               int32_t range_tab, int32_t lx, int32_t tab_y,
+                               int32_t sy, int32_t chk_y, int32_t by) {
+    dlg_fill_bg(dlg);
+    struct RastPort *rp = dlg->RPort;
+    dlg_label(rp, lx, tab_y - 4, "Tone Range");
+    dlg_button(rp, lx,       tab_y, 76, 20, "Shadows",    range_tab == 0);
+    dlg_button(rp, lx + 82,  tab_y, 76, 20, "Midtones",   range_tab == 1);
+    dlg_button(rp, lx + 164, tab_y, 76, 20, "Highlgt",    range_tab == 2);
+
+    const int32_t *v = (range_tab == 0) ? cb->shadows
+                       : (range_tab == 1 ? cb->midtones : cb->highlights);
+    char lbl[48];
+    snprintf(lbl, sizeof(lbl), "Cyan <-> Red: %+ld", (long)v[0]);
+    dlg_slider(rp, lx, sy +  0, 240, lbl, v[0], -100, 100);
+    snprintf(lbl, sizeof(lbl), "Magenta <-> Green: %+ld", (long)v[1]);
+    dlg_slider(rp, lx, sy + 36, 240, lbl, v[1], -100, 100);
+    snprintf(lbl, sizeof(lbl), "Yellow <-> Blue: %+ld", (long)v[2]);
+    dlg_slider(rp, lx, sy + 72, 240, lbl, v[2], -100, 100);
+
+    dlg_button(rp, lx, chk_y, 240, 20,
+               cb->preserve_luma ? "[X] Preserve Luminosity" : "[ ] Preserve Luminosity",
+               cb->preserve_luma);
+
+    dlg_button(rp, lx,       by, 76, 22, "Apply",  TRUE);
+    dlg_button(rp, lx + 82,  by, 76, 22, "Reset",  FALSE);
+    dlg_button(rp, lx + 164, by, 76, 22, "Cancel", FALSE);
+}
+
+void amiga_dialog_color_balance(AmigaApp *app) {
+    AimDocument *doc = app->editor.doc;
+    if (!doc) return;
+    size_t nb = 0;
+    AimPixel *backup = backup_active_layer(doc, &nb);
+    if (!backup) return;
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx    = app->screen->WBorLeft + 12;
+    int32_t tab_y = top_off + 12;
+    int32_t sy    = tab_y + 42;
+    int32_t chk_y = sy + 104;
+    int32_t by    = chk_y + 28;
+    int32_t ww    = lx + 240 + app->screen->WBorRight + 12;
+    int32_t wh    = by + 34;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,   app->screen->Width - ww - 16,
+        WA_Top,    app->screen->Height - wh - 16,
+        WA_Width,  ww,
+        WA_Height, wh,
+        WA_Title,  (ULONG)"Color Balance",
+        WA_Flags,  WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                   WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
+        WA_IDCMP,  IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE |
+                   IDCMP_REFRESHWINDOW | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) { free(backup); return; }
+
+    AimColorBalanceParams cb;
+    aim_color_balance_init(&cb);
+    int32_t range_tab = 1; /* Midtones default */
+    int32_t drag_idx = -1;
+    BOOL apply_preview = FALSE, apply_draft = FALSE;
+    BOOL ok = FALSE, done = FALSE;
+
+    draw_color_bal_dlg(dlg, &cb, range_tab, lx, tab_y, sy, chk_y, by);
+
+    FilterDraftPreview dp;
+    draft_preview_init(&dp, doc, backup);
+
+    while (!done) {
+        if (apply_preview) {
+            restore_active_layer(doc, backup, nb);
+            int32_t sp = doc->undo_pos, sc = doc->undo_count;
+            aim_filter_color_balance(doc, &cb);
+            if (doc->undo_pos > sp) { doc->undo_pos = sp; doc->undo_count = sc; }
+            amiga_canvas_flush_dirty(app);
+            apply_preview = FALSE; apply_draft = FALSE;
+        } else if (apply_draft && dp.active) {
+            memcpy(dp.draft_doc->layers[0]->pixels, dp.draft_backup,
+                   (size_t)dp.dw * (size_t)dp.dh * sizeof(AimPixel));
+            aim_filter_color_balance(dp.draft_doc, &cb);
+            dp.draft_doc->undo_pos = 0; dp.draft_doc->undo_count = 0;
+            draft_preview_upscale_to_layer(&dp, doc, backup);
+            amiga_canvas_flush_dirty(app);
+            apply_draft = FALSE;
+        }
+
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_color_bal_dlg(dlg, &cb, range_tab, lx, tab_y, sy, chk_y, by);
+            } else if (cl == IDCMP_MOUSEBUTTONS) {
+                if (code == SELECTDOWN) {
+                    if (my >= tab_y && my < tab_y + 20) {
+                        int32_t nt = range_tab;
+                        if (mx >= lx && mx < lx + 76) nt = 0;
+                        else if (mx >= lx + 82 && mx < lx + 158) nt = 1;
+                        else if (mx >= lx + 164 && mx < lx + 240) nt = 2;
+                        if (nt != range_tab) {
+                            range_tab = nt;
+                            draw_color_bal_dlg(dlg, &cb, range_tab, lx, tab_y, sy, chk_y, by);
+                        }
+                    } else if (my >= chk_y && my < chk_y + 20 && mx >= lx && mx < lx + 240) {
+                        cb.preserve_luma = !cb.preserve_luma;
+                        draw_color_bal_dlg(dlg, &cb, range_tab, lx, tab_y, sy, chk_y, by);
+                        apply_preview = TRUE;
+                    } else if (my >= by && my < by + 22) {
+                        if (mx >= lx && mx < lx + 76) { ok = TRUE; done = TRUE; }
+                        else if (mx >= lx + 82 && mx < lx + 158) {
+                            aim_color_balance_init(&cb);
+                            draw_color_bal_dlg(dlg, &cb, range_tab, lx, tab_y, sy, chk_y, by);
+                            apply_preview = TRUE;
+                        } else if (mx >= lx + 164 && mx < lx + 240) {
+                            done = TRUE;
+                        }
+                    } else {
+                        int32_t *v = (range_tab == 0) ? cb.shadows
+                                     : (range_tab == 1 ? cb.midtones : cb.highlights);
+                        for (int i = 0; i < 3; i++) {
+                            int32_t y0 = sy + i * 36;
+                            if (mx >= lx && mx < lx + 240 && my >= y0 - 4 && my <= y0 + 18) {
+                                drag_idx = i;
+                                v[i] = dlg_slider_at(mx, lx, 240, -100, 100);
+                                draw_color_bal_dlg(dlg, &cb, range_tab, lx, tab_y, sy, chk_y, by);
+                                if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                                break;
+                            }
+                        }
+                    }
+                } else if (code == SELECTUP && drag_idx >= 0) {
+                    drag_idx = -1;
+                    apply_preview = TRUE;
+                }
+            } else if (cl == IDCMP_MOUSEMOVE && drag_idx >= 0) {
+                int32_t *v = (range_tab == 0) ? cb.shadows
+                             : (range_tab == 1 ? cb.midtones : cb.highlights);
+                int32_t nv = dlg_slider_at(mx, lx, 240, -100, 100);
+                if (nv != v[drag_idx]) {
+                    v[drag_idx] = nv;
+                    draw_color_bal_dlg(dlg, &cb, range_tab, lx, tab_y, sy, chk_y, by);
+                    if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                }
+            }
+        }
+    }
+
+    draft_preview_free(&dp);
+    CloseWindow(dlg);
+    restore_active_layer(doc, backup, nb);
+    free(backup);
+
+    if (ok) {
+        aim_filter_color_balance(doc, &cb);
+        amiga_panels_draw_layers(app);
+    }
+    amiga_canvas_flush_dirty(app);
+}
+
+/* ==================== Channel Mixer Dialog (Module 3) ==================== */
+
+static void draw_ch_mixer_dlg(struct Window *dlg, int32_t out_ch, BOOL mono,
+                              const int32_t mix[3][4], int32_t lx, int32_t tab_y,
+                              int32_t sy, int32_t chk_y, int32_t by) {
+    dlg_fill_bg(dlg);
+    struct RastPort *rp = dlg->RPort;
+    dlg_label(rp, lx, tab_y - 4, mono ? "Output: Monochrome (Gray)" : "Output Channel");
+    dlg_button(rp, lx,       tab_y, 76, 20, "Red",   !mono && out_ch == 0);
+    dlg_button(rp, lx + 82,  tab_y, 76, 20, "Green", !mono && out_ch == 1);
+    dlg_button(rp, lx + 164, tab_y, 76, 20, "Blue",  !mono && out_ch == 2);
+
+    const int32_t *cur = mix[mono ? 0 : out_ch];
+    char lbl[48];
+    snprintf(lbl, sizeof(lbl), "Red Input: %+ld%%", (long)cur[0]);
+    dlg_slider(rp, lx, sy +   0, 240, lbl, cur[0], -200, 200);
+    snprintf(lbl, sizeof(lbl), "Green Input: %+ld%%", (long)cur[1]);
+    dlg_slider(rp, lx, sy +  34, 240, lbl, cur[1], -200, 200);
+    snprintf(lbl, sizeof(lbl), "Blue Input: %+ld%%", (long)cur[2]);
+    dlg_slider(rp, lx, sy +  68, 240, lbl, cur[2], -200, 200);
+    snprintf(lbl, sizeof(lbl), "Constant: %+ld%%", (long)cur[3]);
+    dlg_slider(rp, lx, sy + 102, 240, lbl, cur[3], -100, 100);
+
+    dlg_button(rp, lx, chk_y, 240, 20,
+               mono ? "[X] Monochrome B&W Mode" : "[ ] Monochrome B&W Mode", mono);
+
+    dlg_button(rp, lx,       by, 76, 22, "Apply",  TRUE);
+    dlg_button(rp, lx + 82,  by, 76, 22, "Reset",  FALSE);
+    dlg_button(rp, lx + 164, by, 76, 22, "Cancel", FALSE);
+}
+
+void amiga_dialog_channel_mixer(AmigaApp *app) {
+    AimDocument *doc = app->editor.doc;
+    if (!doc) return;
+    size_t nb = 0;
+    AimPixel *backup = backup_active_layer(doc, &nb);
+    if (!backup) return;
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx    = app->screen->WBorLeft + 12;
+    int32_t tab_y = top_off + 12;
+    int32_t sy    = tab_y + 42;
+    int32_t chk_y = sy + 134;
+    int32_t by    = chk_y + 28;
+    int32_t ww    = lx + 240 + app->screen->WBorRight + 12;
+    int32_t wh    = by + 34;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,   app->screen->Width - ww - 16,
+        WA_Top,    app->screen->Height - wh - 16,
+        WA_Width,  ww,
+        WA_Height, wh,
+        WA_Title,  (ULONG)"Channel Mixer",
+        WA_Flags,  WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                   WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
+        WA_IDCMP,  IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE |
+                   IDCMP_REFRESHWINDOW | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) { free(backup); return; }
+
+    int32_t mix[3][4] = {
+        { 100,   0,   0, 0 },
+        {   0, 100,   0, 0 },
+        {   0,   0, 100, 0 }
+    };
+    int32_t out_ch = 0;
+    BOOL mono = FALSE;
+    int32_t drag_idx = -1;
+    BOOL apply_preview = FALSE, apply_draft = FALSE;
+    BOOL ok = FALSE, done = FALSE;
+
+    draw_ch_mixer_dlg(dlg, out_ch, mono, mix, lx, tab_y, sy, chk_y, by);
+
+    FilterDraftPreview dp;
+    draft_preview_init(&dp, doc, backup);
+
+    while (!done) {
+        if (apply_preview) {
+            restore_active_layer(doc, backup, nb);
+            int32_t sp = doc->undo_pos, sc = doc->undo_count;
+            aim_filter_channel_mixer(doc, mix[0], mix[1], mix[2], mono != FALSE);
+            if (doc->undo_pos > sp) { doc->undo_pos = sp; doc->undo_count = sc; }
+            amiga_canvas_flush_dirty(app);
+            apply_preview = FALSE; apply_draft = FALSE;
+        } else if (apply_draft && dp.active) {
+            memcpy(dp.draft_doc->layers[0]->pixels, dp.draft_backup,
+                   (size_t)dp.dw * (size_t)dp.dh * sizeof(AimPixel));
+            aim_filter_channel_mixer(dp.draft_doc, mix[0], mix[1], mix[2], mono != FALSE);
+            dp.draft_doc->undo_pos = 0; dp.draft_doc->undo_count = 0;
+            draft_preview_upscale_to_layer(&dp, doc, backup);
+            amiga_canvas_flush_dirty(app);
+            apply_draft = FALSE;
+        }
+
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_ch_mixer_dlg(dlg, out_ch, mono, mix, lx, tab_y, sy, chk_y, by);
+            } else if (cl == IDCMP_MOUSEBUTTONS) {
+                if (code == SELECTDOWN) {
+                    if (!mono && my >= tab_y && my < tab_y + 20) {
+                        if (mx >= lx && mx < lx + 76) out_ch = 0;
+                        else if (mx >= lx + 82 && mx < lx + 158) out_ch = 1;
+                        else if (mx >= lx + 164 && mx < lx + 240) out_ch = 2;
+                        draw_ch_mixer_dlg(dlg, out_ch, mono, mix, lx, tab_y, sy, chk_y, by);
+                    } else if (my >= chk_y && my < chk_y + 20 && mx >= lx && mx < lx + 240) {
+                        mono = !mono;
+                        if (mono) {
+                            mix[0][0] = 30; mix[0][1] = 59; mix[0][2] = 11; mix[0][3] = 0;
+                        } else {
+                            mix[0][0] = 100; mix[0][1] = 0; mix[0][2] = 0; mix[0][3] = 0;
+                        }
+                        draw_ch_mixer_dlg(dlg, out_ch, mono, mix, lx, tab_y, sy, chk_y, by);
+                        apply_preview = TRUE;
+                    } else if (my >= by && my < by + 22) {
+                        if (mx >= lx && mx < lx + 76) { ok = TRUE; done = TRUE; }
+                        else if (mx >= lx + 82 && mx < lx + 158) {
+                            mono = FALSE; out_ch = 0;
+                            mix[0][0]=100; mix[0][1]=0; mix[0][2]=0; mix[0][3]=0;
+                            mix[1][0]=0; mix[1][1]=100; mix[1][2]=0; mix[1][3]=0;
+                            mix[2][0]=0; mix[2][1]=0; mix[2][2]=100; mix[2][3]=0;
+                            draw_ch_mixer_dlg(dlg, out_ch, mono, mix, lx, tab_y, sy, chk_y, by);
+                            apply_preview = TRUE;
+                        } else if (mx >= lx + 164 && mx < lx + 240) {
+                            done = TRUE;
+                        }
+                    } else {
+                        int32_t *cur = mix[mono ? 0 : out_ch];
+                        for (int i = 0; i < 4; i++) {
+                            int32_t y0 = sy + i * 34;
+                            if (mx >= lx && mx < lx + 240 && my >= y0 - 4 && my <= y0 + 18) {
+                                drag_idx = i;
+                                int32_t lim = (i == 3) ? 100 : 200;
+                                cur[i] = dlg_slider_at(mx, lx, 240, -lim, lim);
+                                draw_ch_mixer_dlg(dlg, out_ch, mono, mix, lx, tab_y, sy, chk_y, by);
+                                if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                                break;
+                            }
+                        }
+                    }
+                } else if (code == SELECTUP && drag_idx >= 0) {
+                    drag_idx = -1;
+                    apply_preview = TRUE;
+                }
+            } else if (cl == IDCMP_MOUSEMOVE && drag_idx >= 0) {
+                int32_t *cur = mix[mono ? 0 : out_ch];
+                int32_t lim = (drag_idx == 3) ? 100 : 200;
+                int32_t nv = dlg_slider_at(mx, lx, 240, -lim, lim);
+                if (nv != cur[drag_idx]) {
+                    cur[drag_idx] = nv;
+                    draw_ch_mixer_dlg(dlg, out_ch, mono, mix, lx, tab_y, sy, chk_y, by);
+                    if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                }
+            }
+        }
+    }
+
+    draft_preview_free(&dp);
+    CloseWindow(dlg);
+    restore_active_layer(doc, backup, nb);
+    free(backup);
+
+    if (ok) {
+        aim_filter_channel_mixer(doc, mix[0], mix[1], mix[2], mono != FALSE);
+        amiga_panels_draw_layers(app);
+    }
+    amiga_canvas_flush_dirty(app);
+}
+
+/* ==================== Gradient Map Dialog (Module 3) ==================== */
+
+static void build_gmap_ramp(AmigaApp *app, int32_t src_idx, AimGradientRamp *out) {
+    if (src_idx == 0) {
+        memset(out, 0, sizeof(*out));
+        snprintf(out->name, sizeof(out->name), "FG -> BG");
+        out->count = 2;
+        out->stops[0] = (AimGradStop){   0, app->editor.fg_color };
+        out->stops[1] = (AimGradStop){ 255, app->editor.bg_color };
+    } else if (src_idx == 1) {
+        *out = app->editor.grad_ramp;
+        if (out->count < 2) aim_grad_ramp_preset(out, 1, app->editor.fg_color, app->editor.bg_color);
+    } else {
+        aim_grad_ramp_preset(out, src_idx - 2, app->editor.fg_color, app->editor.bg_color);
+    }
+}
+
+static void draw_grad_map_dlg(struct Window *dlg, const AimGradientRamp *ramp,
+                              const char *src_lbl, BOOL reverse,
+                              int32_t lx, int32_t dd_y, int32_t bar_y,
+                              int32_t opt_y, int32_t by) {
+    dlg_fill_bg(dlg);
+    struct RastPort *rp = dlg->RPort;
+    dlg_label(rp, lx, dd_y - 3, "Gradient Ramp");
+    amiga_dropdown_draw(dlg, lx, dd_y, GEDIT_BAR_W, 20, src_lbl);
+
+    AimGradientRamp sorted = *ramp;
+    aim_grad_ramp_sort(&sorted);
+    for (int32_t py = 0; py < GEDIT_BAR_H; py++) {
+        AimPixel *row = g_gedit_bar + (size_t)py * (size_t)GEDIT_BAR_W;
+        for (int32_t px = 0; px < GEDIT_BAR_W; px++) {
+            if (px == 0 || py == 0 || px == GEDIT_BAR_W - 1 || py == GEDIT_BAR_H - 1) {
+                row[px] = aim_rgba(29, 32, 41, 255);
+                continue;
+            }
+            uint8_t t = reverse ? (uint8_t)(255 - px) : (uint8_t)px;
+            AimPixel gp = aim_grad_ramp_sample(&sorted, t);
+            uint8_t chk = (((px >> 2) ^ (py >> 2)) & 1) ? 184 : 228;
+            uint32_t a = gp.a, inv = 255U - a;
+            row[px] = aim_rgba((uint8_t)((gp.r * a + chk * inv) / 255U),
+                               (uint8_t)((gp.g * a + chk * inv) / 255U),
+                               (uint8_t)((gp.b * a + chk * inv) / 255U), 255);
+        }
+    }
+    WritePixelArray((APTR)g_gedit_bar, 0, 0, (UWORD)(GEDIT_BAR_W * sizeof(AimPixel)),
+                    rp, (UWORD)lx, (UWORD)bar_y, GEDIT_BAR_W, GEDIT_BAR_H, RECTFMT_RGBA);
+
+    dlg_button(rp, lx,       opt_y, 124, 20, reverse ? "[X] Reverse" : "[ ] Reverse", reverse);
+    dlg_button(rp, lx + 132, opt_y, 124, 20, "Edit Stops...", FALSE);
+
+    dlg_button(rp, lx,       by, 124, 22, "Apply",  TRUE);
+    dlg_button(rp, lx + 132, by, 124, 22, "Cancel", FALSE);
+}
+
+void amiga_dialog_gradient_map(AmigaApp *app) {
+    AimDocument *doc = app->editor.doc;
+    if (!doc) return;
+    size_t nb = 0;
+    AimPixel *backup = backup_active_layer(doc, &nb);
+    if (!backup) return;
+
+    static const char *src_names[AIM_GRAD_PRESET_COUNT + 2] = {
+        "FG -> BG", "Custom Multi-Stop",
+        "Rainbow", "Sunset", "Amiga Copper", "Chrome", "Boing Red/Wht", "Fade Out"
+    };
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx    = app->screen->WBorLeft + 10;
+    int32_t dd_y  = top_off + 12;
+    int32_t bar_y = dd_y + 28;
+    int32_t opt_y = bar_y + GEDIT_BAR_H + 10;
+    int32_t by    = opt_y + 28;
+    int32_t ww    = lx + GEDIT_BAR_W + app->screen->WBorRight + 10;
+    int32_t wh    = by + 34;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,   app->screen->Width - ww - 16,
+        WA_Top,    app->screen->Height - wh - 16,
+        WA_Width,  ww,
+        WA_Height, wh,
+        WA_Title,  (ULONG)"Gradient Map",
+        WA_Flags,  WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SMART_REFRESH,
+        WA_IDCMP,  IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_REFRESHWINDOW | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) { free(backup); return; }
+
+    int32_t src_idx = 1; /* Custom Multi-Stop default */
+    BOOL reverse = FALSE;
+    AimGradientRamp ramp;
+    build_gmap_ramp(app, src_idx, &ramp);
+    draw_grad_map_dlg(dlg, &ramp, src_names[src_idx], reverse, lx, dd_y, bar_y, opt_y, by);
+
+    BOOL apply_preview = TRUE, ok = FALSE, done = FALSE;
+    while (!done) {
+        if (apply_preview) {
+            restore_active_layer(doc, backup, nb);
+            int32_t sp = doc->undo_pos, sc = doc->undo_count;
+            aim_filter_gradient_map(doc, &ramp, reverse != FALSE);
+            if (doc->undo_pos > sp) { doc->undo_pos = sp; doc->undo_count = sc; }
+            amiga_canvas_flush_dirty(app);
+            apply_preview = FALSE;
+        }
+
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_grad_map_dlg(dlg, &ramp, src_names[src_idx], reverse, lx, dd_y, bar_y, opt_y, by);
+            } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (mx >= lx && mx < lx + GEDIT_BAR_W && my >= dd_y && my < dd_y + 20) {
+                    int32_t sel = amiga_dropdown_popup(app, dlg, lx, dd_y + 20, GEDIT_BAR_W,
+                                                       src_names, AIM_GRAD_PRESET_COUNT + 2, src_idx);
+                    if (sel >= 0) {
+                        src_idx = sel;
+                        build_gmap_ramp(app, src_idx, &ramp);
+                        draw_grad_map_dlg(dlg, &ramp, src_names[src_idx], reverse, lx, dd_y, bar_y, opt_y, by);
+                        apply_preview = TRUE;
+                    }
+                } else if (my >= opt_y && my < opt_y + 20) {
+                    if (mx >= lx && mx < lx + 124) {
+                        reverse = !reverse;
+                        draw_grad_map_dlg(dlg, &ramp, src_names[src_idx], reverse, lx, dd_y, bar_y, opt_y, by);
+                        apply_preview = TRUE;
+                    } else if (mx >= lx + 132 && mx < lx + GEDIT_BAR_W) {
+                        app->editor.grad_ramp = ramp;
+                        amiga_dialog_gradient_editor(app);
+                        src_idx = 1;
+                        build_gmap_ramp(app, src_idx, &ramp);
+                        draw_grad_map_dlg(dlg, &ramp, src_names[src_idx], reverse, lx, dd_y, bar_y, opt_y, by);
+                        apply_preview = TRUE;
+                    }
+                } else if (my >= by && my < by + 22) {
+                    if (mx >= lx && mx < lx + 124) { ok = TRUE; done = TRUE; }
+                    else if (mx >= lx + 132 && mx < lx + GEDIT_BAR_W) { done = TRUE; }
+                }
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    restore_active_layer(doc, backup, nb);
+    free(backup);
+
+    if (ok) {
+        aim_filter_gradient_map(doc, &ramp, reverse != FALSE);
+        amiga_panels_draw_layers(app);
+    }
+    amiga_canvas_flush_dirty(app);
 }

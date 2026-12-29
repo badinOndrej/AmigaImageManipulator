@@ -1387,6 +1387,137 @@ static void test_module2_painting_retouch_typography(void) {
     printf("  [PASS] Module 2: Editable Text (.AIM v4), Dodge/Burn/Sponge, Healing Brush, Symmetry, Bezier Path, .abr Picker & Multi-Stop Gradient\n");
 }
 
+static void test_module3_color_and_tone(void) {
+    /* 1. Curves: identity, monotone cubic S-curve, Master + Red + Alpha + Undo */
+    AimCurvesParams cp;
+    aim_curves_init(&cp);
+    uint8_t lut[256];
+    aim_curve_build_lut(&cp.ch[AIM_CURVE_RGB], lut);
+    bool id_ok = true;
+    for (int i = 0; i < 256; i++) if (lut[i] != (uint8_t)i) id_ok = false;
+    EXPECT(id_ok, "Curves linear default produces exact identity LUT");
+
+    /* Add S-curve control points */
+    cp.ch[AIM_CURVE_RGB].pts[2] = (AimCurvePoint){  64,  36 };
+    cp.ch[AIM_CURVE_RGB].pts[3] = (AimCurvePoint){ 192, 224 };
+    cp.ch[AIM_CURVE_RGB].count = 4;
+    aim_curve_build_lut(&cp.ch[AIM_CURVE_RGB], lut);
+    bool mono_ok = true;
+    for (int i = 1; i < 256; i++) if (lut[i] < lut[i - 1]) mono_ok = false;
+    EXPECT(mono_ok && lut[64] == 36 && lut[192] == 224,
+           "Fritsch-Carlson cubic S-curve is strictly monotone & hits control points");
+
+    AimDocument *doc = aim_doc_create(32, 32, false);
+    aim_layer_fill(doc->layers[0], aim_rgba(64, 128, 192, 200));
+    cp.ch[AIM_CURVE_ALPHA].pts[1] = (AimCurvePoint){ 255, 128 };
+    EXPECT(aim_filter_curves(doc, &cp), "Apply Curves (RGB + Alpha)");
+    AimPixel p;
+    aim_layer_get_pixel(doc->layers[0], 10, 10, &p);
+    EXPECT(p.r == 36 && p.b == 224 && p.a < 150, "Curves transformed RGB and Alpha accurately");
+    EXPECT(aim_doc_undo(doc), "Undo Curves");
+    aim_layer_get_pixel(doc->layers[0], 10, 10, &p);
+    EXPECT(p.r == 64 && p.b == 192 && p.a == 200, "Undo restored pre-Curves pixels");
+
+    /* 2. Color Balance (Shadows/Midtones/Highlights + Preserve Luma) */
+    AimColorBalanceParams cb;
+    aim_color_balance_init(&cb);
+    cb.highlights[0] = 80; /* Warm red highlights */
+    cb.shadows[2]    = 80; /* Cool blue shadows */
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(0, 0, 16, 32), aim_rgba(40, 40, 40, 255));
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(16, 0, 16, 32), aim_rgba(210, 210, 210, 255));
+    EXPECT(aim_filter_color_balance(doc, &cb), "Apply Color Balance");
+    AimPixel p_sh, p_hi;
+    aim_layer_get_pixel(doc->layers[0], 4, 4, &p_sh);
+    aim_layer_get_pixel(doc->layers[0], 24, 4, &p_hi);
+    EXPECT(p_sh.b > p_sh.r + 15, "Color Balance cooled shadows toward blue");
+    EXPECT(p_hi.r > p_hi.b + 15, "Color Balance warmed highlights toward red");
+
+    /* 3. Auto Contrast, Auto Levels, Auto White Balance */
+    for (int32_t y = 0; y < 32; y++) {
+        for (int32_t x = 0; x < 32; x++) {
+            uint8_t v = (uint8_t)(80 + (x * 80) / 31);
+            doc->layers[0]->pixels[(size_t)y * 32 + x] = aim_rgba(v, v, v, 255);
+        }
+    }
+    EXPECT(aim_filter_auto_contrast(doc), "Apply Auto Contrast");
+    aim_layer_get_pixel(doc->layers[0], 0, 0, &p_sh);
+    aim_layer_get_pixel(doc->layers[0], 31, 0, &p_hi);
+    EXPECT(p_sh.r <= 5 && p_hi.r >= 250, "Auto Contrast stretched 80..160 to 0..255");
+
+    /* Auto Levels independent per-channel stretch */
+    for (int32_t y = 0; y < 32; y++) {
+        for (int32_t x = 0; x < 32; x++) {
+            uint8_t vr = (uint8_t)(100 + (x * 60) / 31);
+            uint8_t vg = (uint8_t)(40  + (x * 60) / 31);
+            uint8_t vb = (uint8_t)(140 + (x * 60) / 31);
+            doc->layers[0]->pixels[(size_t)y * 32 + x] = aim_rgba(vr, vg, vb, 255);
+        }
+    }
+    EXPECT(aim_filter_auto_levels(doc), "Apply Auto Levels");
+    aim_layer_get_pixel(doc->layers[0], 0, 0, &p_sh);
+    aim_layer_get_pixel(doc->layers[0], 31, 0, &p_hi);
+    EXPECT(p_sh.r <= 5 && p_sh.b <= 5 && p_hi.g >= 250, "Auto Levels stretched R/G/B independently");
+
+    /* Auto White Balance neutralizes strong warm cast */
+    aim_layer_fill(doc->layers[0], aim_rgba(180, 120, 90, 255));
+    EXPECT(aim_filter_auto_white_balance(doc), "Apply Auto White Balance");
+    aim_layer_get_pixel(doc->layers[0], 10, 10, &p);
+    EXPECT(abs((int)p.r - (int)p.b) <= 4 && abs((int)p.r - (int)p.g) <= 4,
+           "Auto White Balance neutralized warm color cast");
+
+    /* 4. Threshold, Posterize & Channel Mixer */
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(0, 0, 16, 32), aim_rgba(60, 60, 60, 200));
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(16, 0, 16, 32), aim_rgba(200, 200, 200, 200));
+    EXPECT(aim_filter_threshold(doc, 128), "Apply Threshold 128");
+    aim_layer_get_pixel(doc->layers[0], 4, 4, &p_sh);
+    aim_layer_get_pixel(doc->layers[0], 24, 4, &p_hi);
+    EXPECT(p_sh.r == 0 && p_hi.r == 255 && p_sh.a == 200, "Threshold binarized & preserved alpha");
+
+    for (int32_t x = 0; x < 32; x++) {
+        uint8_t v = (uint8_t)((x * 255) / 31);
+        for (int32_t y = 0; y < 32; y++) {
+            doc->layers[0]->pixels[(size_t)y * 32 + x] = aim_rgba(v, v, v, 255);
+        }
+    }
+    EXPECT(aim_filter_posterize(doc, 4), "Apply Posterize 4 levels");
+    bool post_ok = true;
+    for (int32_t x = 0; x < 32; x++) {
+        uint8_t v = doc->layers[0]->pixels[x].r;
+        if (v != 0 && v != 85 && v != 170 && v != 255) post_ok = false;
+    }
+    EXPECT(post_ok, "Posterize(4) quantized cleanly to {0,85,170,255}");
+
+    aim_layer_fill(doc->layers[0], aim_rgba(200, 80, 40, 255));
+    const int32_t rm[4] = {   0,   0, 100, 0 };
+    const int32_t gm[4] = {   0, 100,   0, 0 };
+    const int32_t bm[4] = { 100,   0,   0, 0 };
+    EXPECT(aim_filter_channel_mixer(doc, rm, gm, bm, false), "Channel Mixer R<->B swap");
+    aim_layer_get_pixel(doc->layers[0], 4, 4, &p);
+    EXPECT(p.r == 40 && p.g == 80 && p.b == 200, "Channel Mixer swapped Red and Blue");
+
+    const int32_t mono_r[4] = { 100, 0, 0, 0 };
+    EXPECT(aim_filter_channel_mixer(doc, mono_r, gm, bm, true), "Channel Mixer Monochrome");
+    aim_layer_get_pixel(doc->layers[0], 4, 4, &p);
+    EXPECT(p.r == 40 && p.g == 40 && p.b == 40, "Channel Mixer Monochrome used red channel weight");
+
+    /* 5. Gradient Map (normal & reversed) */
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(0, 0, 16, 32), aim_rgba(10, 10, 10, 255));
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(16, 0, 16, 32), aim_rgba(245, 245, 245, 255));
+    AimGradientRamp ramp;
+    memset(&ramp, 0, sizeof(ramp));
+    ramp.count = 2;
+    ramp.stops[0] = (AimGradStop){   0, aim_rgba( 20,  40, 220, 255) };
+    ramp.stops[1] = (AimGradStop){ 255, aim_rgba(250, 200,  30, 255) };
+    EXPECT(aim_filter_gradient_map(doc, &ramp, false), "Apply Gradient Map");
+    aim_layer_get_pixel(doc->layers[0], 4, 4, &p_sh);
+    aim_layer_get_pixel(doc->layers[0], 24, 4, &p_hi);
+    EXPECT(p_sh.b > 190 && p_hi.r > 220 && p_hi.b < 60,
+           "Gradient Map mapped dark->blue and bright->gold");
+
+    aim_doc_destroy(doc);
+    printf("  [PASS] Module 3: Curves (RGB/R/G/B/A), Color Balance, Auto Levels/Contrast/WB, Threshold/Posterize/Mixer & Gradient Map\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -1403,6 +1534,7 @@ int main(void) {
     test_nice_to_haves();
     test_module1_perf_cache_tiles_and_undo_budget();
     test_module2_painting_retouch_typography();
+    test_module3_color_and_tone();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

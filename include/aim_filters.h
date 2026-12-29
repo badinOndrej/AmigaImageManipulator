@@ -3,6 +3,39 @@
 
 #include "aim_types.h"
 #include "aim_document.h"
+#include "aim_tools.h"
+
+#define AIM_MAX_CURVE_PTS 12
+
+typedef enum AimCurveChannel {
+    AIM_CURVE_RGB = 0,
+    AIM_CURVE_RED,
+    AIM_CURVE_GREEN,
+    AIM_CURVE_BLUE,
+    AIM_CURVE_ALPHA,
+    AIM_CURVE_CHANNEL_COUNT
+} AimCurveChannel;
+
+typedef struct AimCurvePoint {
+    uint8_t x;
+    uint8_t y;
+} AimCurvePoint;
+
+typedef struct AimCurveChannelData {
+    AimCurvePoint pts[AIM_MAX_CURVE_PTS];
+    int32_t count;
+} AimCurveChannelData;
+
+typedef struct AimCurvesParams {
+    AimCurveChannelData ch[AIM_CURVE_CHANNEL_COUNT];
+} AimCurvesParams;
+
+typedef struct AimColorBalanceParams {
+    int32_t shadows[3];     /* -100..+100: [0]=Cyan/Red, [1]=Magenta/Green, [2]=Yellow/Blue */
+    int32_t midtones[3];    /* -100..+100 */
+    int32_t highlights[3];  /* -100..+100 */
+    bool preserve_luma;
+} AimColorBalanceParams;
 
 /* All filters operate on the active layer (clipped to active selection if set)
  * and automatically record an undo entry + mark the document dirty. */
@@ -39,5 +72,27 @@ bool aim_filter_pixelate(AimDocument *doc, int32_t block_px);
 bool aim_filter_pinch(AimDocument *doc, int32_t amount_pct);
 bool aim_filter_ripple(AimDocument *doc, int32_t amp_px, int32_t wavelength_px);
 bool aim_filter_shear(AimDocument *doc, int32_t shear_x_pct, int32_t shear_y_pct);
+
+/* Module 3: Color & Tone Adjustments */
+void aim_curves_init(AimCurvesParams *p);
+void aim_curve_sort_points(AimCurveChannelData *cd);
+void aim_curve_build_lut(const AimCurveChannelData *cd, uint8_t lut[256]);
+bool aim_filter_curves(AimDocument *doc, const AimCurvesParams *params);
+
+void aim_color_balance_init(AimColorBalanceParams *p);
+bool aim_filter_color_balance(AimDocument *doc, const AimColorBalanceParams *params);
+
+bool aim_filter_auto_levels(AimDocument *doc);
+bool aim_filter_auto_contrast(AimDocument *doc);
+bool aim_filter_auto_white_balance(AimDocument *doc);
+
+bool aim_filter_threshold(AimDocument *doc, uint8_t level);
+bool aim_filter_posterize(AimDocument *doc, int32_t levels);
+bool aim_filter_channel_mixer(AimDocument *doc,
+                              const int32_t r_mix[4],
+                              const int32_t g_mix[4],
+                              const int32_t b_mix[4],
+                              bool monochrome);
+bool aim_filter_gradient_map(AimDocument *doc, const AimGradientRamp *ramp, bool reverse);
 
 #endif /* AIM_FILTERS_H */

@@ -157,6 +157,15 @@ enum {
     MID_FLT_BC_DLG,
     MID_FLT_HSL_DLG,
     MID_FLT_LEVELS_DLG,
+    MID_FLT_CURVES_DLG,
+    MID_FLT_COLOR_BAL_DLG,
+    MID_FLT_CH_MIXER_DLG,
+    MID_FLT_GRAD_MAP_DLG,
+    MID_FLT_THRESHOLD_DLG,
+    MID_FLT_POSTERIZE_DLG,
+    MID_FLT_AUTO_LEVELS,
+    MID_FLT_AUTO_CONTRAST,
+    MID_FLT_AUTO_WB,
     MID_FLT_COLOR_TO_ALPHA,
     MID_FLT_SHARPEN,
     MID_FLT_UNSHARP,
@@ -407,6 +416,12 @@ void amiga_dialog_pixelate(AmigaApp *app);
 void amiga_dialog_brush_dynamics(AmigaApp *app);
 BOOL amiga_dialog_abr_picker(AmigaApp *app, const char *path);
 void amiga_dialog_gradient_editor(AmigaApp *app);
+void amiga_dialog_curves(AmigaApp *app);
+void amiga_dialog_color_balance(AmigaApp *app);
+void amiga_dialog_threshold(AmigaApp *app);
+void amiga_dialog_posterize(AmigaApp *app);
+void amiga_dialog_channel_mixer(AmigaApp *app);
+void amiga_dialog_gradient_map(AmigaApp *app);
 
 /* amiga_text.c */
 BOOL amiga_request_text_settings(AmigaApp *app);

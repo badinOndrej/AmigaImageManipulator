@@ -24,12 +24,12 @@ Everything from Milestones 1–7 and the original Nice-to-Haves is shipped in **
 
 ---
 
-## 3. Color & Tone Adjustments
-- [ ] **Curves Tool**: Interactive spline curve editor with live histogram backdrop and independent Master (RGB), Red, Green, Blue, and Alpha channels.
-- [ ] **Color Balance**: Cyan/Red, Magenta/Green, and Yellow/Blue sliders split across Shadows, Midtones, and Highlights.
-- [ ] **Auto Levels / Auto Contrast / Auto White Balance**: One-click histogram stretch and gray-world / white-patch color balancing.
-- [ ] **Threshold, Posterize & Channel Mixer**: Classic stylization and monochrome channel-weighted conversion tools.
-- [ ] **Gradient Map**: Map image luminance to foreground/background or custom gradient ramps.
+## 3. Color & Tone Adjustments (Completed)
+- [x] **Curves Tool**: Interactive Fritsch-Carlson monotone cubic spline editor (`Filter -> Color & Tone -> Curves...`, `Amiga+K`) with live 256-bin histogram backdrop and independent Master (RGB), Red, Green, Blue, and Alpha channels.
+- [x] **Color Balance**: Cyan/Red, Magenta/Green, and Yellow/Blue bipolar sliders split across Shadows, Midtones, and Highlights with Preserve Luminosity toggle.
+- [x] **Auto Levels / Auto Contrast / Auto White Balance**: One-click per-channel histogram stretch, unified luminance contrast stretch, and gray-world color balance (`Filter -> Auto Adjust`).
+- [x] **Threshold, Posterize & Channel Mixer**: Interactive Threshold (0–255), Posterize (2–32 levels), and Channel Mixer (R/G/B weights `-200..+200%`, Constant `-100..+100%`, plus Monochrome B&W mode).
+- [x] **Gradient Map**: Map image luminance to FG/BG, custom Multi-Stop ramps, or built-in presets with Reverse toggle and direct `Edit Stops...` integration.
 
 ---
 

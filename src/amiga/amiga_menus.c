@@ -108,10 +108,21 @@ static struct NewMenu g_new_menus[] = {
     { NM_SUB,   (STRPTR)"Brightness/Contrast...", NULL, 0, 0, (APTR)MID_FLT_BC_DLG },
     { NM_SUB,   (STRPTR)"Hue/Saturation...",  (STRPTR)"U", 0, 0, (APTR)MID_FLT_HSL_DLG },
     { NM_SUB,   (STRPTR)"Levels & Histogram...", NULL, 0, 0, (APTR)MID_FLT_LEVELS_DLG },
+    { NM_SUB,   (STRPTR)"Curves...",          (STRPTR)"K", 0, 0, (APTR)MID_FLT_CURVES_DLG },
+    { NM_SUB,   (STRPTR)"Color Balance...",   NULL, 0, 0, (APTR)MID_FLT_COLOR_BAL_DLG },
+    { NM_SUB,   (STRPTR)"Channel Mixer...",   NULL, 0, 0, (APTR)MID_FLT_CH_MIXER_DLG },
+    { NM_SUB,   (STRPTR)"Gradient Map...",    NULL, 0, 0, (APTR)MID_FLT_GRAD_MAP_DLG },
     { NM_SUB,   (STRPTR)"Color to Alpha...",  NULL, 0, 0, (APTR)MID_FLT_COLOR_TO_ALPHA },
     { NM_SUB,   NM_BARLABEL,                  NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Threshold...",       NULL, 0, 0, (APTR)MID_FLT_THRESHOLD_DLG },
+    { NM_SUB,   (STRPTR)"Posterize...",       NULL, 0, 0, (APTR)MID_FLT_POSTERIZE_DLG },
     { NM_SUB,   (STRPTR)"Grayscale",          NULL, 0, 0, (APTR)MID_FLT_GRAYSCALE },
     { NM_SUB,   (STRPTR)"Invert",             (STRPTR)"I", 0, 0, (APTR)MID_FLT_INVERT },
+
+    { NM_ITEM,  (STRPTR)"Auto Adjust",    NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Auto Levels",        NULL, 0, 0, (APTR)MID_FLT_AUTO_LEVELS },
+    { NM_SUB,   (STRPTR)"Auto Contrast",      NULL, 0, 0, (APTR)MID_FLT_AUTO_CONTRAST },
+    { NM_SUB,   (STRPTR)"Auto White Balance", NULL, 0, 0, (APTR)MID_FLT_AUTO_WB },
 
     { NM_ITEM,  (STRPTR)"Blur & Sharpen", NULL, 0, 0, NULL },
     { NM_SUB,   (STRPTR)"Gaussian Blur...",   (STRPTR)"B", 0, 0, (APTR)MID_FLT_BLUR_DLG },
@@ -801,6 +812,33 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
         case MID_FLT_INVERT:
             if (doc && aim_filter_invert(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            break;
+        case MID_FLT_CURVES_DLG:
+            amiga_dialog_curves(app);
+            break;
+        case MID_FLT_COLOR_BAL_DLG:
+            amiga_dialog_color_balance(app);
+            break;
+        case MID_FLT_CH_MIXER_DLG:
+            amiga_dialog_channel_mixer(app);
+            break;
+        case MID_FLT_GRAD_MAP_DLG:
+            amiga_dialog_gradient_map(app);
+            break;
+        case MID_FLT_THRESHOLD_DLG:
+            amiga_dialog_threshold(app);
+            break;
+        case MID_FLT_POSTERIZE_DLG:
+            amiga_dialog_posterize(app);
+            break;
+        case MID_FLT_AUTO_LEVELS:
+            if (doc && aim_filter_auto_levels(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            break;
+        case MID_FLT_AUTO_CONTRAST:
+            if (doc && aim_filter_auto_contrast(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            break;
+        case MID_FLT_AUTO_WB:
+            if (doc && aim_filter_auto_white_balance(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
             break;
 
         case MID_ZOOM_IN:

@@ -155,6 +155,14 @@ with instant cancel/undo rollback (@{b}Return@{ub} = Apply, @{b}ESC@{ub} = Cance
  * @{b}Hue / Saturation...@{ub}     : Hue shift (-180..+180 deg), Saturation, Lightness
  * @{b}Levels & Histogram...@{ub}   : 256-bin luminance histogram with 3 draggable
                              Photoshop triangle pointers (Black / Gamma / White)
+ * @{b}Curves...@{ub}               : Monotone cubic spline editor with live histogram
+                             backdrop & independent RGB, R, G, B, Alpha channels
+ * @{b}Color Balance...@{ub}        : Cyan/Red, Magenta/Green, Yellow/Blue across
+                             Shadows, Midtones, Highlights (+Preserve Luminosity)
+ * @{b}Auto Adjust@{ub}             : One-click Auto Levels, Auto Contrast & Auto WB
+ * @{b}Threshold / Posterize@{ub}   : Live B&W threshold (0-255) & 2-32 level posterize
+ * @{b}Channel Mixer...@{ub}        : Per-channel R/G/B/Constant weights + Monochrome B&W
+ * @{b}Gradient Map...@{ub}         : Map luminance to FG/BG, Multi-Stop or built-in ramps
  * @{b}Color to Alpha...@{ub}       : GIMP-style inverse alpha solver (FG/White/Black +
                              Transparency & Opacity thresholds)
  * @{b}Sharpen / Unsharp Mask@{ub}  : Sharpen strength + Radius/Amount/Threshold USM
