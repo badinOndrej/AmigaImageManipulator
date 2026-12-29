@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AIM: Amiga Image Manipulator</title>
+    <meta name="description" content="Amiga Image Manipulator (AIM), a multi-layer 32-bit RGBA image editor for AmigaOS 3.0+ RTG.">
+    <link rel="icon" type="image/png" href="images/aimLogo.png">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="page-shell">
+        <header class="site-header" id="top">
+            <div class="brand">
+                <a class="logo-link" href="#top">
+                    <img src="images/aimLogo.png" alt="AIM logo" width="128" height="128">
+                </a>
+                <div>
+                    <h1>Amiga Image Manipulator</h1>
+                    <p class="subtitle">Multi-layer 32-bit RGBA image editor for AmigaOS 3.0+ RTG (v1.5.0)</p>
+                </div>
+            </div>
+
+            <nav class="site-nav" aria-label="Navigation">
+                <ul>
+                    <li><a href="#main">[ main ]</a></li>
+                    <li><a href="#features">[ features ]</a></li>
+                    <li><a href="#propaganda">[ propaganda ]</a></li>
+                    <li><a href="#download">[ download ]</a></li>
+                    <li class="nav-external nav-split"><a href="https://github.com/badinOndrej/AmigaImageManipulator/releases" target="_blank" rel="noopener noreferrer">[ releases &#8599; ]</a></li>
+                    <li class="nav-external"><a href="https://github.com/badinOndrej/AmigaImageManipulator" target="_blank" rel="noopener noreferrer">[ source &#8599; ]</a></li>
+                </ul>
+            </nav>
+        </header>
+
+        <main>
+            <section id="main">
+                <h2>Main</h2>
+
+                <p>
+                    AIM is a multi-layer 32-bit RGBA image editor written in C99 for AmigaOS 3.0+
+                    with RTG graphics (<code>cybergraphics.library</code> V41+, compatible with both
+                    CyberGraphX and Picasso96). The interface is built directly on standard AmigaOS
+                    libraries, so no third-party GUI toolkits like MUI or ReAction are required.
+                </p>
+
+                <p>
+                    A single 68020+ binary detects hardware FPUs (68881/68882/68040/68060) at runtime
+                    and falls back to integer/fixed-point math on machines without one.
+                </p>
+
+                <p class="perf-note">
+                    Note: 32-bit RGBA compositing and live-preview filters need CPU and memory bandwidth.
+                    AIM runs on any 68020+ RTG setup, but is meant for accelerated Amigas (fast 68060,
+                    PiStorm/Emu68, Vampire) or emulators (WinUAE, FS-UAE, Amiberry).
+                </p>
+
+                <table class="specs">
+                    <tbody>
+                        <tr>
+                            <th>Version</th>
+                            <td>1.5.0</td>
+                        </tr>
+                        <tr>
+                            <th>Requires</th>
+                            <td>68020+, AmigaOS 3.0+, CyberGraphX V41+ or Picasso96, 4 MB+ Fast RAM</td>
+                        </tr>
+                        <tr>
+                            <th>FPU</th>
+                            <td>Optional 68881/68882/68040/68060 (auto-detected at runtime)</td>
+                        </tr>
+                        <tr>
+                            <th>Formats</th>
+                            <td>.AIM v5 (v1-v4 compatible), 32-bit PNG, Baseline JPEG, IFF-ILBM (24-bit, HAM8, HAM6, EHB, 1-8 bit), TGA, BMP, PPM, DataTypes</td>
+                        </tr>
+                        <tr>
+                            <th>Integration</th>
+                            <td>ARexx (<code>AIM.1</code>), Workbench ToolTypes, AppWindow drag-and-drop, <code>ENVARC:AIM.prefs</code>, Intuition TabletData</td>
+                        </tr>
+                        <tr>
+                            <th>License</th>
+                            <td>MIT</td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                <h3>CLI and ToolTypes</h3>
+                <pre><code>AIM [filename] [SCREEN] [NOFPU | FPU]</code></pre>
+                <ul class="compact-list">
+                    <li><code>SCREEN</code>: open a dedicated 24-bit CyberGraphX public screen instead of reusing Workbench.</li>
+                    <li><code>NOFPU</code>: force the integer math path even if an FPU is present.</li>
+                    <li><code>FPU</code>: request the FPU path (falls back to integer if no FPU is found).</li>
+                </ul>
+            </section>
+
+            <section id="features">
+                <h2>Features</h2>
+
+                <div class="shot-full">
+                    <a class="lightbox-trigger" href="images/screen_full.png">
+                        <img src="images/screen_full.png" alt="Full AIM workspace on AmigaOS 3 RTG" width="1908" height="1164">
+                    </a>
+                    <p class="shot-note">
+                        Multi-document workspace (up to 8 open windows with drag-and-drop layer transfer),
+                        24-bit HSV color wheel, ASL file and font requesters, spacebar panning, mouse-wheel zoom.
+                    </p>
+                </div>
+
+                <div class="feature-row">
+                    <a class="lightbox-trigger shot-side" href="images/screen_tools.png">
+                        <img src="images/screen_tools.png" alt="Tools and brush options window" width="349" height="742" loading="lazy">
+                    </a>
+                    <div class="feature-body">
+                        <h3>Tools, Brushes, and Selections</h3>
+                        <ul>
+                            <li>23 tools: Move, Marquee, Ellipse Sel, Lasso, Polygon Sel, Magic Wand, Crop, Bezier Pen/Paths, Brush, Eraser, Flood Fill, Gradient, Eyedropper, Clone Stamp, Healing Brush, Smudge, Dodge, Burn, Sponge, Line, Rectangle, Ellipse, and Editable Text Layers.</li>
+                            <li>Selections support Shift/Alt/Shift+Alt (add, subtract, intersect), Grow, Shrink, Border, Smooth, Feather, From Layer Alpha, marching ants, and Quick Mask mode (<code>Q</code>).</li>
+                            <li>Built-in Round, Calligraphy, Square, Chalk, Star, and Splatter brush tips plus multi-tip Photoshop <code>.abr</code> (v1/v2) support, spacing/rotation/scatter/jitter dynamics, and soft airbrush falloff.</li>
+                            <li>Multi-stop gradient editor with 6 presets, symmetry guides (Horizontal, Vertical, Quad, Radial 6/8), and <code>diskfont.library</code> text layers with live editing on canvas.</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="feature-row feature-row-reverse">
+                    <div class="feature-body">
+                        <h3>Layers, Masks, and Compositing</h3>
+                        <ul>
+                            <li>Up to 64 32-bit RGBA layers per document with 12 Photoshop blend modes, opacity, visibility, lock, and alpha lock.</li>
+                            <li>Per-layer 8-bit alpha masks, collapsible Layer Groups (pass-through and isolated), Clipping Masks, and drag-and-drop reordering.</li>
+                            <li>Non-destructive Adjustment Layers (Brightness/Contrast, HSL, Levels, Invert) saved in <code>.AIM</code> v5 files.</li>
+                            <li>Split-stack composite cache, 64x64 dirty tile compositor, 68020 assembly hot loops, and RLE-compressed Undo/Redo with configurable Fast RAM budget and optional <code>T:</code> disk swap.</li>
+                        </ul>
+                    </div>
+                    <a class="lightbox-trigger shot-side shot-side-layers" href="images/screen_layers.png">
+                        <img src="images/screen_layers.png" alt="Layers and masks window" width="474" height="870" loading="lazy">
+                    </a>
+                </div>
+
+                <div class="feature-row feature-row-wide">
+                    <a class="lightbox-trigger shot-canvas" href="images/screen_canvas.png">
+                        <img src="images/screen_canvas.png" alt="Pinch / Spherize live-preview filter dialog on canvas" width="1020" height="794" loading="lazy">
+                    </a>
+                    <div class="feature-body">
+                        <h3>Filters and Transforms</h3>
+                        <ul>
+                            <li>Live-preview filter dialogs with automatic 2x/3x draft preview on large canvases.</li>
+                            <li>Color adjustments: Curves (RGB/R/G/B/A + histogram), 3-pointer Levels, Brightness/Contrast, HSL, Color Balance, Channel Mixer (+Monochrome), Gradient Map, Threshold, Posterize, Auto Levels/Contrast/White Balance, Color to Alpha.</li>
+                            <li>Effects: Gaussian/Motion/Radial Blur, Sharpen, Unsharp Mask, Twirl, Wave, Pinch/Spherize, Concentric Ripple, Shear, Pixelate, Add Noise, Lens Flare, Drop Shadow, Bevel and Chamfer, Edge Detect, Emboss, Grayscale, Invert.</li>
+                            <li>Transforms: Flip H/V, Rotate 90/180, arbitrary rotate/scale, bilinear and bicubic resize, canvas and layer crop.</li>
+                        </ul>
+                    </div>
+                </div>
+            </section>
+
+            <section id="propaganda">
+                <h2>Propaganda</h2>
+                <p class="section-lead">
+                    Made in AIM. Multi-layer <code>.AIM</code> sources are bundled in <code>AIM/Samples/</code>.
+                </p>
+
+                <div class="propaganda-grid">
+                    <a class="lightbox-trigger" href="images/propaganda/aimAhead.jpg">
+                        <img src="images/propaganda/aimAhead.jpg" alt="AiM ahead..." width="720" height="406" loading="lazy">
+                    </a>
+                    <a class="lightbox-trigger" href="images/propaganda/aimForward.jpg">
+                        <img src="images/propaganda/aimForward.jpg" alt="AiM forward..." width="597" height="454" loading="lazy">
+                    </a>
+                    <a class="lightbox-trigger" href="images/propaganda/aimSkyHigh.jpg">
+                        <img src="images/propaganda/aimSkyHigh.jpg" alt="AiM sky-high..." width="720" height="482" loading="lazy">
+                    </a>
+                    <a class="lightbox-trigger" href="images/propaganda/aimToTheFuture.jpg">
+                        <img src="images/propaganda/aimToTheFuture.jpg" alt="AiM to the future..." width="720" height="479" loading="lazy">
+                    </a>
+                </div>
+            </section>
+
+            <section id="download">
+                <h2>Download</h2>
+
+                <p>
+                    Release archives (<code>AIM.lha</code>) and release notes are on GitHub:
+                </p>
+
+            <p class="download-links">
+                <a class="btn btn-primary" href="https://github.com/badinOndrej/AmigaImageManipulator/releases" target="_blank" rel="noopener noreferrer">Download from GitHub Releases &#8599;</a>
+                <a class="btn" href="https://github.com/badinOndrej/AmigaImageManipulator" target="_blank" rel="noopener noreferrer">Source repository &#8599;</a>
+            </p>
+
+                <h3>Archive contents (AIM.lha)</h3>
+                <pre><code>AIM.info            Workbench drawer icon (Planar + GlowIcon)
+AIM/AIM             AmigaOS 3 m68k RTG binary (68020+ / FPU)
+AIM/AIM.info        Workbench icon (Stack=65536, ToolTypes)
+AIM/AIM_Test        CLI self-test and EClock INT-vs-FPU benchmark
+AIM/AIM.guide       AmigaGuide manual
+AIM/AIM.guide.info  MultiView guide icon
+AIM/AIM.readme      Aminet readme
+AIM/LICENSE         MIT License and sample image credits
+AIM/Samples/        .AIM project files and exports</code></pre>
+            </section>
+        </main>
+
+        <footer class="site-footer">
+            <span>AIM (Amiga Image Manipulator) / MIT License / Ond&#345;ej Bad&iacute;n</span>
+            <span>
+                <a href="https://github.com/badinOndrej/AmigaImageManipulator/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">license</a>
+                /
+                <a href="https://github.com/badinOndrej/AmigaImageManipulator/releases" target="_blank" rel="noopener noreferrer">releases</a>
+                /
+                <a href="https://github.com/badinOndrej/AmigaImageManipulator" target="_blank" rel="noopener noreferrer">github</a>
+            </span>
+        </footer>
+    </div>
+
+    <dialog class="lightbox" id="lightbox" aria-label="Image viewer">
+        <div class="lightbox-inner">
+            <img id="lightbox-img" src="" alt="">
+            <div class="lightbox-bar">
+                <a id="lightbox-raw" href="#" target="_blank" rel="noopener noreferrer">open image</a>
+                <button type="button" id="lightbox-close">close [esc]</button>
+            </div>
+        </div>
+    </dialog>
+
+    <script>
+        (function () {
+            var dialog = document.getElementById('lightbox');
+            if (!dialog || typeof dialog.showModal !== 'function') return;
+
+            var img = document.getElementById('lightbox-img');
+            var raw = document.getElementById('lightbox-raw');
+            var closeBtn = document.getElementById('lightbox-close');
+
+            document.querySelectorAll('.lightbox-trigger').forEach(function (link) {
+                link.addEventListener('click', function (ev) {
+                    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
+                    ev.preventDefault();
+                    var href = link.getAttribute('href');
+                    var thumb = link.querySelector('img');
+                    img.src = href;
+                    img.alt = thumb ? thumb.alt : '';
+                    raw.href = href;
+                    dialog.showModal();
+                });
+            });
+
+            closeBtn.addEventListener('click', function () {
+                dialog.close();
+            });
+
+            dialog.addEventListener('click', function (ev) {
+                if (ev.target === dialog) dialog.close();
+            });
+        })();
+    </script>
+</body>
+</html>
