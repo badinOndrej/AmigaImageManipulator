@@ -285,6 +285,25 @@ void aim_editor_pointer_down_ex(AimEditorState *ed, int32_t doc_x, int32_t doc_y
         if (l && !l->locked) {
             ed->move_orig_ox = l->offset_x;
             ed->move_orig_oy = l->offset_y;
+            /* Compute tight non-transparent content bounding box once so moving a
+             * sparse text/logo/brush layer only recomposites its painted pixels! */
+            int32_t bx0 = l->width, by0 = l->height, bx1 = -1, by1 = -1;
+            for (int32_t y = 0; y < l->height; y++) {
+                const AimPixel *row = l->pixels + (size_t)y * (size_t)l->width;
+                for (int32_t x = 0; x < l->width; x++) {
+                    if (row[x].a != 0U) {
+                        if (x < bx0) bx0 = x;
+                        if (x > bx1) bx1 = x;
+                        if (y < by0) by0 = y;
+                        if (y > by1) by1 = y;
+                    }
+                }
+            }
+            if (bx1 >= bx0 && by1 >= by0) {
+                ed->move_content_bbox = aim_rect_make(bx0, by0, bx1 - bx0 + 1, by1 - by0 + 1);
+            } else {
+                ed->move_content_bbox = aim_rect_make(0, 0, 0, 0);
+            }
             aim_doc_undo_begin_offset(ed->doc, ed->doc->active_layer, "Move Layer");
         } else {
             ed->dragging = false;
@@ -352,9 +371,10 @@ void aim_editor_pointer_move(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
         }
         break;
     case AIM_TOOL_MOVE:
-        aim_doc_set_layer_offset(ed->doc, ed->doc->active_layer,
-                                 ed->move_orig_ox + (doc_x - ed->drag_start_x),
-                                 ed->move_orig_oy + (doc_y - ed->drag_start_y));
+        aim_doc_set_layer_offset_tight(ed->doc, ed->doc->active_layer,
+                                       ed->move_orig_ox + (doc_x - ed->drag_start_x),
+                                       ed->move_orig_oy + (doc_y - ed->drag_start_y),
+                                       ed->move_content_bbox);
         break;
     case AIM_TOOL_CROP: {
         int32_t x0 = ed->drag_start_x < doc_x ? ed->drag_start_x : doc_x;

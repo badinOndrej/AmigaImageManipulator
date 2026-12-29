@@ -211,6 +211,10 @@ int32_t amiga_mdi_open_doc(AmigaApp *app, AimDocument *doc) {
     s->pan_x    = 0;
     s->pan_y    = 0;
 
+    aim_doc_set_undo_budget(doc,
+                            app->prefs.undo_budget_mb > 0
+                                ? ((size_t)app->prefs.undo_budget_mb * 1024U * 1024U) : 0U,
+                            app->prefs.undo_disk_swap);
     aim_doc_mark_all_dirty(doc);
     aim_doc_composite(doc);
     amiga_mdi_activate_slot(app, slot_idx);
@@ -575,6 +579,7 @@ static void blit_doc_rect_to(AmigaApp *app, struct Window *win, AimDocument *doc
     }
 
     const int32_t *xlut = app->zoom_x_lut;
+    const BOOL fast_half = (zoom == 50);
     int32_t vy = vy0;
     while (vy < vy1) {
         int32_t strip_start = vy;
@@ -582,7 +587,7 @@ static void blit_doc_rect_to(AmigaApp *app, struct Window *win, AimDocument *doc
         int32_t prev_dy     = -1;
 
         while (vy < vy1 && strip_rows < ZOOM_STRIP_ROWS) {
-            int32_t dy = ((vy - pan_y) * 100) / zoom;
+            int32_t dy = fast_half ? ((vy - pan_y) * 2) : (((vy - pan_y) * 100) / zoom);
             if (dy < 0 || dy >= doc->height) {
                 if (strip_rows > 0) break;
                 vy++;
@@ -595,7 +600,15 @@ static void blit_doc_rect_to(AmigaApp *app, struct Window *win, AimDocument *doc
             } else {
                 const uint32_t *s32 = (const uint32_t *)(doc->display + (size_t)dy * (size_t)doc->width);
                 uint32_t *d32 = (uint32_t *)drow;
-                for (int32_t i = 0; i < bw; i++) d32[i] = s32[xlut[i]];
+                if (fast_half && (vx0 - pan_x) >= 0 && ((vx0 - pan_x + bw - 1) * 2) < doc->width) {
+                    const uint32_t *sp = s32 + (vx0 - pan_x) * 2;
+                    for (int32_t i = 0; i < bw; i++) {
+                        d32[i] = *sp;
+                        sp += 2;
+                    }
+                } else {
+                    for (int32_t i = 0; i < bw; i++) d32[i] = s32[xlut[i]];
+                }
                 prev_dy = dy;
             }
             strip_rows++;
@@ -985,6 +998,26 @@ void amiga_canvas_update_overlay(AmigaApp *app) {
     }
 }
 
+static AimRect calc_visible_doc_rect(struct Window *win, const AimDocument *doc,
+                                     int32_t zoom, int32_t pan_x, int32_t pan_y) {
+    if (!win || !doc) return aim_rect_make(0, 0, 0, 0);
+    int32_t inner_w = win->Width - win->BorderLeft - win->BorderRight;
+    int32_t inner_h = win->Height - win->BorderTop - win->BorderBottom;
+    if (inner_w <= 0 || inner_h <= 0) return aim_rect_make(0, 0, 0, 0);
+    if (zoom <= 0) zoom = 100;
+
+    int32_t dx0 = ((-pan_x) * 100) / zoom - 2;
+    int32_t dy0 = ((-pan_y) * 100) / zoom - 2;
+    int32_t dx1 = ((inner_w - pan_x) * 100 + zoom - 1) / zoom + 2;
+    int32_t dy1 = ((inner_h - pan_y) * 100 + zoom - 1) / zoom + 2;
+    if (dx0 < 0) dx0 = 0;
+    if (dy0 < 0) dy0 = 0;
+    if (dx1 > doc->width)  dx1 = doc->width;
+    if (dy1 > doc->height) dy1 = doc->height;
+    if (dx1 <= dx0 || dy1 <= dy0) return aim_rect_make(0, 0, 0, 0);
+    return aim_rect_make(dx0, dy0, dx1 - dx0, dy1 - dy0);
+}
+
 void amiga_canvas_redraw_slot(AmigaApp *app, int32_t slot_idx) {
     if (!app || slot_idx < 0 || slot_idx >= AIM_MAX_DOCS) return;
     AmigaDocSlot *s = &app->docs[slot_idx];
@@ -1001,17 +1034,52 @@ void amiga_canvas_redraw_slot(AmigaApp *app, int32_t slot_idx) {
 
     int32_t inner_w = win->Width - win->BorderLeft - win->BorderRight;
     int32_t inner_h = win->Height - win->BorderTop - win->BorderBottom;
-    if (inner_w > 0 && inner_h > 0) {
-        FillPixelArray(win->RPort,
-                       (UWORD)win->BorderLeft, (UWORD)win->BorderTop,
-                       (UWORD)inner_w, (UWORD)inner_h, AIM_UI_WELL);
-    }
-
-    aim_doc_composite(doc);
     int32_t z  = is_active ? app->editor.zoom_pct : s->zoom_pct;
     int32_t px = is_active ? app->editor.pan_x    : s->pan_x;
     int32_t py = is_active ? app->editor.pan_y    : s->pan_y;
-    blit_doc_rect_to(app, win, doc, z, px, py, aim_rect_make(0, 0, doc->width, doc->height));
+    if (z <= 0) z = 100;
+
+    /* Fill ONLY the 0..4 margin strips outside the document (zero overdraw & zero flicker!) */
+    if (inner_w > 0 && inner_h > 0) {
+        int32_t bx0 = px;
+        int32_t by0 = py;
+        int32_t bx1 = (doc->width * z) / 100 + px;
+        int32_t by1 = (doc->height * z) / 100 + py;
+        int32_t cx0 = bx0 < 0 ? 0 : (bx0 > inner_w ? inner_w : bx0);
+        int32_t cy0 = by0 < 0 ? 0 : (by0 > inner_h ? inner_h : by0);
+        int32_t cx1 = bx1 < 0 ? 0 : (bx1 > inner_w ? inner_w : bx1);
+        int32_t cy1 = by1 < 0 ? 0 : (by1 > inner_h ? inner_h : by1);
+
+        if (cx1 <= cx0 || cy1 <= cy0) {
+            FillPixelArray(win->RPort, (UWORD)win->BorderLeft, (UWORD)win->BorderTop,
+                           (UWORD)inner_w, (UWORD)inner_h, AIM_UI_WELL);
+        } else {
+            if (cy0 > 0) {
+                FillPixelArray(win->RPort, (UWORD)win->BorderLeft, (UWORD)win->BorderTop,
+                               (UWORD)inner_w, (UWORD)cy0, AIM_UI_WELL);
+            }
+            if (cy1 < inner_h) {
+                FillPixelArray(win->RPort, (UWORD)win->BorderLeft, (UWORD)(win->BorderTop + cy1),
+                               (UWORD)inner_w, (UWORD)(inner_h - cy1), AIM_UI_WELL);
+            }
+            if (cx0 > 0) {
+                FillPixelArray(win->RPort, (UWORD)win->BorderLeft, (UWORD)(win->BorderTop + cy0),
+                               (UWORD)cx0, (UWORD)(cy1 - cy0), AIM_UI_WELL);
+            }
+            if (cx1 < inner_w) {
+                FillPixelArray(win->RPort, (UWORD)(win->BorderLeft + cx1), (UWORD)(win->BorderTop + cy0),
+                               (UWORD)(inner_w - cx1), (UWORD)(cy1 - cy0), AIM_UI_WELL);
+            }
+        }
+    }
+
+    AimRect vis = calc_visible_doc_rect(win, doc, z, px, py);
+    if (!aim_rect_empty(doc->dirty)) {
+        aim_doc_composite_viewport(doc, vis, false);
+    }
+    if (!aim_rect_empty(vis)) {
+        blit_doc_rect_to(app, win, doc, z, px, py, vis);
+    }
 
     if (is_active) {
         draw_selection_overlay(app);
@@ -1022,6 +1090,33 @@ void amiga_canvas_redraw_slot(AmigaApp *app, int32_t slot_idx) {
 void amiga_canvas_redraw_all(AmigaApp *app) {
     if (!app || app->active_doc_slot < 0) return;
     amiga_canvas_redraw_slot(app, app->active_doc_slot);
+}
+
+void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_half_y) {
+    AimDocument *doc = app->editor.doc;
+    struct Window *win = app->win_canvas;
+    if (!app || !doc || !win) return;
+    if (aim_rect_empty(doc->dirty)) return;
+
+    AimRect vis = calc_visible_doc_rect(win, doc, app->editor.zoom_pct,
+                                        app->editor.pan_x, app->editor.pan_y);
+    if (aim_rect_empty(vis)) return;
+
+    AimRect vis_dirty = aim_rect_intersect(doc->dirty, vis);
+    if (aim_rect_empty(vis_dirty)) return;
+
+    bool half_y = allow_half_y && ((int64_t)vis_dirty.w * (int64_t)vis_dirty.h > 48000);
+    AimRect done = aim_doc_composite_viewport(doc, vis, half_y);
+    if (!aim_rect_empty(done)) {
+        if (half_y) {
+            app->move_used_draft = TRUE;
+            app->move_draft_dirty = aim_rect_union(app->move_draft_dirty, done);
+        }
+        erase_overlay(app);
+        blit_doc_rect(app, done);
+        draw_selection_overlay(app);
+        amiga_canvas_update_overlay(app);
+    }
 }
 
 void amiga_canvas_flush_dirty(AmigaApp *app) {

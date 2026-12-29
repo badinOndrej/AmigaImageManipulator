@@ -1,0 +1,507 @@
+/*
+ * aim_math_m68k.S — Hand-tuned pure Motorola 68020/030/040/060 integer
+ * assembly hot loops for AIM (Amiga Image Manipulator).
+ *
+ * ZERO FPU instructions: safe on stock 68020/68030 machines without FPU.
+ * Big-endian AimPixel memory layout: [R, G, B, A] = 0xRRGGBBAA in a 32-bit reg.
+ *
+ * Exported C-callable functions (m68k-amigaos-gcc cdecl ABI):
+ *   void aim_m68k_blend_normal_255_row(AimPixel *dst, const AimPixel *src, int32_t count);
+ *   void aim_m68k_checker_row(AimPixel *dst, const AimPixel *src, int32_t count, int32_t x0, int32_t y);
+ *   void aim_m68k_blend_multiply_row(AimPixel *dst, const AimPixel *src, int32_t count, uint32_t opacity);
+ */
+
+        .text
+        .even
+
+        .globl  _aim_m68k_blend_normal_255_row
+        .globl  _aim_m68k_checker_row
+        .globl  _aim_m68k_blend_multiply_row
+
+/* ============================================================================
+ * void aim_m68k_blend_normal_255_row(AimPixel *dst, const AimPixel *src, int32_t count)
+ *   4(sp)  = dst
+ *   8(sp)  = src
+ *   12(sp) = count
+ *
+ * Bit-exact (0-LSB) match with C int_blend_row(dst, src, NULL, count, NORMAL, 255).
+ * ============================================================================ */
+_aim_m68k_blend_normal_255_row:
+        move.l  12(%sp), %d0
+        ble.w   .bn_ret
+        movem.l %d2-%d7/%a2, -(%sp)     /* 7 regs = 28 bytes pushed */
+        move.l  28+4(%sp), %a0          /* a0 = dst */
+        move.l  28+8(%sp), %a1          /* a1 = src */
+        move.l  28+12(%sp), %d7         /* d7 = count */
+        subq.l  #1, %d7                 /* count - 1 for dbf */
+        move.l  #255, %a2               /* a2 = constant 255 */
+
+.bn_loop:
+        move.l  (%a1)+, %d0             /* d0 = 0xRRGGBBAA (src) */
+        tst.b   %d0                     /* src.a == 0? */
+        beq.w   .bn_skip
+        cmp.b   #-1, %d0                /* src.a == 255? */
+        beq.w   .bn_copy
+
+        move.l  (%a0), %d1              /* d1 = 0xRRGGBBAA (dst) */
+        tst.b   %d1                     /* dst.a == 0? */
+        beq.w   .bn_copy
+
+        moveq   #0, %d2
+        move.b  %d0, %d2                /* d2 = sa (1..254) */
+        move.l  %a2, %d3
+        sub.w   %d2, %d3                /* d3 = inv_sa = 255 - sa */
+
+        cmp.b   #-1, %d1                /* dst.a == 255? (fast opaque-bg case) */
+        bne.w   .bn_semi_dst
+
+        /* --- Opaque destination (da == 255): blend R, G, B in registers --- */
+        /* Pack result into d6: R<<24 | G<<16 | B<<8 | 0xFF */
+        /* Blue: bytes [15:8] */
+        lsr.l   #8, %d0                 /* d0 = 0x00RRGGBB */
+        lsr.l   #8, %d1                 /* d1 = 0x00RRGGBB */
+
+        moveq   #0, %d4
+        move.b  %d0, %d4                /* sr_b */
+        mulu.w  %d2, %d4                /* sb * sa */
+        moveq   #0, %d5
+        move.b  %d1, %d5                /* db */
+        mulu.w  %d3, %d5                /* db * inv_sa */
+        add.w   %d5, %d4
+        addq.w  #1, %d4
+        move.w  %d4, %d5
+        lsr.w   #8, %d5
+        add.w   %d5, %d4
+        lsr.w   #8, %d4                 /* d4.b = out_b */
+        lsl.w   #8, %d4
+        move.b  #-1, %d4                /* d4.w = 0xBBFF */
+
+        /* Green */
+        lsr.l   #8, %d0                 /* d0 = 0x0000RRGG */
+        lsr.l   #8, %d1                 /* d1 = 0x0000RRGG */
+        moveq   #0, %d5
+        move.b  %d0, %d5                /* sg */
+        mulu.w  %d2, %d5
+        moveq   #0, %d6
+        move.b  %d1, %d6                /* dg */
+        mulu.w  %d3, %d6
+        add.w   %d6, %d5
+        addq.w  #1, %d5
+        move.w  %d5, %d6
+        lsr.w   #8, %d6
+        add.w   %d6, %d5
+        lsr.w   #8, %d5                 /* d5.b = out_g */
+
+        /* Red */
+        lsr.w   #8, %d0                 /* d0.b = sr */
+        lsr.w   #8, %d1                 /* d1.b = dr */
+        mulu.w  %d2, %d0
+        mulu.w  %d3, %d1
+        add.w   %d1, %d0
+        addq.w  #1, %d0
+        move.w  %d0, %d1
+        lsr.w   #8, %d1
+        add.w   %d1, %d0
+        and.w   #0xFF00, %d0            /* d0.w = 0xRR00 */
+        or.b    %d5, %d0                /* d0.w = 0xRRGG */
+        swap    %d0
+        move.w  %d4, %d0                /* d0 = 0xRRGGBBFF */
+        move.l  %d0, (%a0)+
+        dbf     %d7, .bn_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bn_loop
+        movem.l (%sp)+, %d2-%d7/%a2
+        rts
+
+.bn_copy:
+        move.l  %d0, (%a0)+
+        dbf     %d7, .bn_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bn_loop
+        movem.l (%sp)+, %d2-%d7/%a2
+        rts
+
+.bn_skip:
+        addq.l  #4, %a0
+        dbf     %d7, .bn_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bn_loop
+        movem.l (%sp)+, %d2-%d7/%a2
+        rts
+
+        /* --- Semi-transparent destination (1 <= da <= 254, 1 <= sa <= 254) --- */
+.bn_semi_dst:
+        /* wd = div255(da * inv_sa); out_a = sa + wd */
+        moveq   #0, %d4
+        move.b  %d1, %d4                /* d4 = da */
+        mulu.w  %d3, %d4                /* da * inv_sa */
+        addq.w  #1, %d4
+        move.w  %d4, %d5
+        lsr.w   #8, %d5
+        add.w   %d5, %d4
+        lsr.w   #8, %d4                 /* d4.w = wd */
+        move.w  %d2, %d3
+        add.w   %d4, %d3                /* d3.w = out_a (1..255) */
+        beq.s   .bn_skip
+
+        move.l  %d7, -(%sp)             /* Spill loop counter only on rare semi-dst */
+        moveq   #0, %d7
+        move.w  %d3, %d7
+        lsr.w   #1, %d7                 /* d7.l = out_a >> 1 (rounding bias) */
+
+        /* Blue */
+        lsr.l   #8, %d0
+        lsr.l   #8, %d1
+        moveq   #0, %d5
+        move.b  %d0, %d5
+        mulu.w  %d2, %d5                /* sb * sa */
+        moveq   #0, %d6
+        move.b  %d1, %d6
+        mulu.w  %d4, %d6                /* db * wd */
+        add.l   %d6, %d5
+        add.l   %d7, %d5
+        divu.w  %d3, %d5                /* d5.w = out_b */
+        lsl.w   #8, %d5
+        cmp.w   #255, %d3
+        ble.s   .bn_oa_ok
+        move.b  #-1, %d5
+        bra.s   .bn_oa_done
+.bn_oa_ok:
+        move.b  %d3, %d5                /* d5.w = 0xBBAA */
+.bn_oa_done:
+        move.w  %d5, -(%sp)             /* save 0xBBAA on stack */
+
+        /* Green */
+        lsr.l   #8, %d0
+        lsr.l   #8, %d1
+        moveq   #0, %d5
+        move.b  %d0, %d5
+        mulu.w  %d2, %d5
+        moveq   #0, %d6
+        move.b  %d1, %d6
+        mulu.w  %d4, %d6
+        add.l   %d6, %d5
+        add.l   %d7, %d5
+        divu.w  %d3, %d5                /* d5.w = out_g */
+
+        /* Red */
+        lsr.w   #8, %d0
+        lsr.w   #8, %d1
+        mulu.w  %d2, %d0
+        mulu.w  %d4, %d1
+        add.l   %d1, %d0
+        add.l   %d7, %d0
+        divu.w  %d3, %d0                /* d0.w = out_r */
+        lsl.w   #8, %d0
+        or.b    %d5, %d0                /* d0.w = 0xRRGG */
+        swap    %d0
+        move.w  (%sp)+, %d0             /* d0 = 0xRRGGBBAA */
+        move.l  %d0, (%a0)+
+
+        move.l  (%sp)+, %d7             /* restore loop counter */
+        dbf     %d7, .bn_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bn_loop
+        movem.l (%sp)+, %d2-%d7/%a2
+.bn_ret:
+        rts
+
+
+/* ============================================================================
+ * void aim_m68k_checker_row(AimPixel *dst, const AimPixel *src, int32_t count,
+ *                           int32_t x0, int32_t y)
+ *   4(sp)  = dst
+ *   8(sp)  = src
+ *   12(sp) = count
+ *   16(sp) = x0
+ *   20(sp) = y
+ *
+ * Bit-exact (0-LSB) match with C int_composite_checker_row.
+ * ============================================================================ */
+_aim_m68k_checker_row:
+        move.l  12(%sp), %d0
+        ble.w   .ck_ret
+        movem.l %d2-%d7/%a2-%a3, -(%sp) /* 8 regs = 32 bytes pushed */
+        move.l  32+4(%sp), %a0          /* a0 = dst */
+        move.l  32+8(%sp), %a1          /* a1 = src */
+        move.l  32+12(%sp), %d7         /* d7 = count */
+        move.l  32+16(%sp), %d6         /* d6 = x = x0 */
+        move.l  32+20(%sp), %d0         /* d0 = y */
+        and.l   #8, %d0
+        move.l  %d0, %a2                /* a2 = y & 8 */
+        move.l  #0xE4E4E4FF, %a3        /* a3 = light checker RGBA (228) */
+        subq.l  #1, %d7
+
+.ck_loop:
+        move.l  (%a1)+, %d0             /* d0 = 0xRRGGBBAA */
+        cmp.b   #-1, %d0                /* alpha == 255? (95% case!) */
+        beq.w   .ck_opaque
+        tst.b   %d0                     /* alpha == 0? */
+        beq.w   .ck_trans
+
+        /* Semi-transparent over checker gray (228=0xE4 or 184=0xB8) */
+        move.l  %d6, %d1
+        and.l   #8, %d1
+        cmp.l   %a2, %d1
+        beq.s   .ck_semi_light
+        move.w  #0xB8, %d4              /* bg = 184 */
+        bra.s   .ck_semi_go
+.ck_semi_light:
+        move.w  #0xE4, %d4              /* bg = 228 */
+.ck_semi_go:
+        moveq   #0, %d2
+        move.b  %d0, %d2                /* d2 = a (1..254) */
+        move.w  #255, %d3
+        sub.w   %d2, %d3                /* d3 = inv = 255 - a */
+        mulu.w  %d3, %d4                /* d4.l = bg * inv (shared for R,G,B!) */
+
+        /* Blue */
+        lsr.l   #8, %d0                 /* 0x00RRGGBB */
+        moveq   #0, %d5
+        move.b  %d0, %d5
+        mulu.w  %d2, %d5
+        add.w   %d4, %d5
+        addq.w  #1, %d5
+        move.w  %d5, %d1
+        lsr.w   #8, %d1
+        add.w   %d1, %d5
+        lsr.w   #8, %d5
+        lsl.w   #8, %d5
+        move.b  #-1, %d5                /* d5.w = 0xBBFF */
+
+        /* Green */
+        lsr.l   #8, %d0                 /* 0x0000RRGG */
+        moveq   #0, %d3
+        move.b  %d0, %d3
+        mulu.w  %d2, %d3
+        add.w   %d4, %d3
+        addq.w  #1, %d3
+        move.w  %d3, %d1
+        lsr.w   #8, %d1
+        add.w   %d1, %d3
+        lsr.w   #8, %d3                 /* d3.b = out_g */
+
+        /* Red */
+        lsr.w   #8, %d0                 /* d0.b = sr */
+        mulu.w  %d2, %d0
+        add.w   %d4, %d0
+        addq.w  #1, %d0
+        move.w  %d0, %d1
+        lsr.w   #8, %d1
+        add.w   %d1, %d0
+        and.w   #0xFF00, %d0            /* d0.w = 0xRR00 */
+        or.b    %d3, %d0                /* d0.w = 0xRRGG */
+        swap    %d0
+        move.w  %d5, %d0                /* d0 = 0xRRGGBBFF */
+        move.l  %d0, (%a0)+
+        addq.l  #1, %d6
+        dbf     %d7, .ck_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .ck_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a3
+        rts
+
+.ck_opaque:
+        move.l  %d0, (%a0)+
+        addq.l  #1, %d6
+        dbf     %d7, .ck_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .ck_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a3
+        rts
+
+.ck_trans:
+        move.l  %d6, %d1
+        and.l   #8, %d1
+        cmp.l   %a2, %d1
+        beq.s   .ck_t_light
+        move.l  #0xB8B8B8FF, (%a0)+
+        addq.l  #1, %d6
+        dbf     %d7, .ck_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .ck_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a3
+        rts
+.ck_t_light:
+        move.l  %a3, (%a0)+
+        addq.l  #1, %d6
+        dbf     %d7, .ck_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .ck_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a3
+.ck_ret:
+        rts
+
+
+/* ============================================================================
+ * void aim_m68k_blend_multiply_row(AimPixel *dst, const AimPixel *src,
+ *                                  int32_t count, uint32_t opacity)
+ *   4(sp)  = dst
+ *   8(sp)  = src
+ *   12(sp) = count
+ *   16(sp) = opacity (1..255)
+ *
+ * Fast 68020 register loop for unmasked Multiply (shadows/shading).
+ * Bit-exact (0-LSB) match with C int_blend_row(..., MULTIPLY, opacity).
+ * ============================================================================ */
+_aim_m68k_blend_multiply_row:
+        move.l  12(%sp), %d0
+        ble.w   .bm_ret
+        move.l  16(%sp), %d1
+        beq.w   .bm_ret
+        movem.l %d2-%d7/%a2-%a3, -(%sp) /* 8 regs = 32 bytes pushed */
+        move.l  32+4(%sp), %a0          /* a0 = dst */
+        move.l  32+8(%sp), %a1          /* a1 = src */
+        move.l  32+12(%sp), %d7         /* d7 = count */
+        move.l  32+16(%sp), %a2         /* a2 = opacity (1..255) */
+        subq.l  #1, %d7
+
+.bm_loop:
+        move.l  (%a1)+, %d0             /* d0 = src 0xRRGGBBAA */
+        moveq   #0, %d2
+        move.b  %d0, %d2                /* d2 = sa */
+        beq.w   .bm_skip
+
+        move.l  %a2, %d3                /* opacity */
+        cmp.w   #255, %d3
+        beq.s   .bm_sa_ready
+        mulu.w  %d3, %d2
+        addq.w  #1, %d2
+        move.w  %d2, %d3
+        lsr.w   #8, %d3
+        add.w   %d3, %d2
+        lsr.w   #8, %d2                 /* sa = div255(sa * opacity) */
+        beq.w   .bm_skip
+
+.bm_sa_ready:
+        move.l  (%a0), %d1              /* d1 = dst 0xRRGGBBAA */
+        tst.b   %d1                     /* da == 0? */
+        bne.s   .bm_has_dst
+        /* dst.a == 0 -> write src rgb with effective sa */
+        move.b  %d2, %d0
+        move.l  %d0, (%a0)+
+        dbf     %d7, .bm_loop
+        sub.l   #0x10000, %d7
+        bpl.s   .bm_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a3
+        rts
+
+.bm_has_dst:
+        cmp.b   #-1, %d1                /* da == 255? (fast opaque-bg case) */
+        bne.w   .bm_semi_dst
+
+        /* Opaque dst (da == 255): br = div255(dr * sr), then lerp by sa if sa < 255 */
+        move.w  #255, %d3
+        sub.w   %d2, %d3                /* d3 = inv_sa = 255 - sa */
+
+        /* Blue */
+        lsr.l   #8, %d0
+        lsr.l   #8, %d1
+        moveq   #0, %d4
+        move.b  %d0, %d4                /* sb */
+        moveq   #0, %d5
+        move.b  %d1, %d5                /* db */
+        mulu.w  %d5, %d4                /* db * sb */
+        addq.w  #1, %d4
+        move.w  %d4, %d6
+        lsr.w   #8, %d6
+        add.w   %d6, %d4
+        lsr.w   #8, %d4                 /* d4.w = bb */
+        tst.w   %d3                     /* inv_sa == 0 (sa == 255)? */
+        beq.s   .bm_b_done
+        mulu.w  %d2, %d4                /* bb * sa */
+        mulu.w  %d3, %d5                /* db * inv_sa */
+        add.w   %d5, %d4
+        addq.w  #1, %d4
+        move.w  %d4, %d6
+        lsr.w   #8, %d6
+        add.w   %d6, %d4
+        lsr.w   #8, %d4
+.bm_b_done:
+        lsl.w   #8, %d4
+        move.b  #-1, %d4                /* d4.w = 0xBBFF */
+        move.l  %d4, %a3                /* save 0xBBFF in a3 */
+
+        /* Green */
+        lsr.l   #8, %d0
+        lsr.l   #8, %d1
+        moveq   #0, %d4
+        move.b  %d0, %d4                /* sg */
+        moveq   #0, %d5
+        move.b  %d1, %d5                /* dg */
+        mulu.w  %d5, %d4
+        addq.w  #1, %d4
+        move.w  %d4, %d6
+        lsr.w   #8, %d6
+        add.w   %d6, %d4
+        lsr.w   #8, %d4                 /* d4.w = bg */
+        tst.w   %d3
+        beq.s   .bm_g_done
+        mulu.w  %d2, %d4
+        mulu.w  %d3, %d5
+        add.w   %d5, %d4
+        addq.w  #1, %d4
+        move.w  %d4, %d6
+        lsr.w   #8, %d6
+        add.w   %d6, %d4
+        lsr.w   #8, %d4
+.bm_g_done:
+        move.w  %d4, %d6                /* d6.b = out_g */
+
+        /* Red */
+        lsr.w   #8, %d0                 /* sr */
+        lsr.w   #8, %d1                 /* dr */
+        move.w  %d1, %d5                /* save dr */
+        mulu.w  %d1, %d0                /* dr * sr */
+        addq.w  #1, %d0
+        move.w  %d0, %d4
+        lsr.w   #8, %d4
+        add.w   %d4, %d0
+        lsr.w   #8, %d0                 /* d0.w = br */
+        tst.w   %d3
+        beq.s   .bm_r_done
+        mulu.w  %d2, %d0
+        mulu.w  %d3, %d5
+        add.w   %d5, %d0
+        addq.w  #1, %d0
+        move.w  %d0, %d4
+        lsr.w   #8, %d4
+        add.w   %d4, %d0
+        lsr.w   #8, %d0
+.bm_r_done:
+        lsl.w   #8, %d0
+        or.b    %d6, %d0                /* d0.w = 0xRRGG */
+        swap    %d0
+        move.w  %a3, %d0                /* d0 = 0xRRGGBBFF */
+        move.l  %d0, (%a0)+
+        dbf     %d7, .bm_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bm_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a3
+        rts
+
+.bm_skip:
+        addq.l  #4, %a0
+        dbf     %d7, .bm_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bm_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a3
+        rts
+
+        /* Semi-transparent dst (1 <= da <= 254): call C helper for exact Porter-Duff */
+.bm_semi_dst:
+        /* C prototype: void aim_c_blend_multiply_pixel(AimPixel *dst, uint32_t src_rgba, uint32_t eff_sa) */
+        movem.l %a0-%a1, -(%sp)
+        move.l  %d2, -(%sp)             /* eff_sa */
+        move.l  %d0, -(%sp)             /* src_rgba */
+        move.l  %a0, -(%sp)             /* dst ptr */
+        jsr     _aim_c_blend_multiply_pixel
+        lea     12(%sp), %sp
+        movem.l (%sp)+, %a0-%a1
+        addq.l  #4, %a0
+        dbf     %d7, .bm_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bm_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a3
+.bm_ret:
+        rts

@@ -38,6 +38,9 @@ typedef struct AimDocSnapshot {
     AimCompressedLayer *layers[AIM_MAX_LAYERS];
 } AimDocSnapshot;
 
+#define AIM_TILE_SIZE  64
+#define AIM_TILE_SHIFT 6
+
 typedef struct AimUndoEntry {
     AimUndoKind kind;
     int32_t layer_index;
@@ -49,6 +52,9 @@ typedef struct AimUndoEntry {
     int32_t new_ox, new_oy;
     AimDocSnapshot *before_snap;
     AimDocSnapshot *after_snap;
+    bool swapped;            /* True if RLE/snapshot payload is spilled to disk */
+    size_t swap_bytes;       /* Size of spilled payload on disk */
+    char swap_path[64];
     char label[32];
 } AimUndoEntry;
 
@@ -65,8 +71,25 @@ typedef struct AimDocument {
     AimPixel *composite;
     AimPixel *display;
 
-    /* Dirty rectangle needing recomposition */
+    /* 64x64 Tiled Dirty-Region Tracker & Split-Stack Composite Cache */
     AimRect dirty;
+    int32_t tile_cols;
+    int32_t tile_rows;
+    uint8_t *tile_dirty;        /* 1 byte per 64x64 tile */
+    AimPixel *below_cache;      /* Lazily populated composite of layers [0 .. active-1] */
+    uint8_t *below_tile_valid;  /* 1 byte per tile: 0=stale, 1=valid */
+    AimPixel *above_cache;      /* Lazily populated composite of Normal layers [active+1 .. N-1] */
+    uint8_t *above_tile_state;  /* 0=stale, 1=valid non-empty, 2=valid fully transparent */
+    int32_t cache_active_layer;
+    int32_t cache_layer_count;
+    int32_t cache_w, cache_h;
+    uint32_t below_sig;
+    uint32_t above_sig;
+    bool above_can_cache;
+    bool disable_cache;         /* Diagnostic/test toggle to force uncached compositing */
+    uint32_t cache_hits;
+    uint32_t cache_misses;
+
     bool show_checkerboard;
     AimPixel backdrop_color;
 
@@ -75,10 +98,12 @@ typedef struct AimDocument {
     AimRect selection;
     bool has_selection;
 
-    /* Full structural + pixel Undo/Redo stack */
+    /* Full structural + pixel Undo/Redo stack with configurable RAM budget & T: swap */
     AimUndoEntry undo_stack[AIM_MAX_UNDO];
     int32_t undo_count;
     int32_t undo_pos;
+    size_t undo_mem_limit;      /* Max in-RAM compressed undo bytes (0 = unlimited) */
+    bool undo_disk_swap;        /* Spill older entries to T: / /tmp when over budget */
 
     bool modified;
 } AimDocument;
@@ -102,6 +127,7 @@ void aim_doc_set_layer_visible(AimDocument *doc, int32_t index, bool visible);
 void aim_doc_set_layer_opacity(AimDocument *doc, int32_t index, uint8_t opacity);
 void aim_doc_set_layer_blend(AimDocument *doc, int32_t index, AimBlendMode mode);
 void aim_doc_set_layer_offset(AimDocument *doc, int32_t index, int32_t ox, int32_t oy);
+void aim_doc_set_layer_offset_tight(AimDocument *doc, int32_t index, int32_t ox, int32_t oy, AimRect local_bbox);
 void aim_doc_set_layer_locked(AimDocument *doc, int32_t index, bool locked);
 void aim_doc_set_layer_alpha_lock(AimDocument *doc, int32_t index, bool alpha_locked);
 
@@ -112,10 +138,14 @@ bool aim_doc_layer_invert_mask(AimDocument *doc, int32_t index);
 void aim_doc_layer_set_mask_enabled(AimDocument *doc, int32_t index, bool enabled);
 void aim_doc_layer_set_editing_mask(AimDocument *doc, int32_t index, bool editing);
 
-/* Dirty region tracking & compositing */
+/* Dirty region tracking, tiled split-stack cache & compositing */
 void aim_doc_mark_dirty(AimDocument *doc, AimRect rect);
 void aim_doc_mark_all_dirty(AimDocument *doc);
+void aim_doc_invalidate_caches(AimDocument *doc);
+void aim_doc_get_cache_stats(const AimDocument *doc, uint32_t *hits, uint32_t *misses);
+bool aim_doc_resize_surfaces(AimDocument *doc, int32_t new_w, int32_t new_h);
 AimRect aim_doc_composite(AimDocument *doc);
+AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool half_y);
 
 /* Selection API (rectangular, elliptical, lasso polygon, magic wand, invert, feather) */
 void aim_doc_set_selection(AimDocument *doc, AimRect rect);
@@ -142,6 +172,8 @@ bool aim_doc_can_redo(const AimDocument *doc);
 const char *aim_doc_undo_label(const AimDocument *doc);
 size_t aim_doc_undo_memory_bytes(const AimDocument *doc);
 size_t aim_doc_undo_raw_bytes(const AimDocument *doc);
+size_t aim_doc_undo_disk_bytes(const AimDocument *doc);
+void   aim_doc_set_undo_budget(AimDocument *doc, size_t max_ram_bytes, bool disk_swap);
 
 /* Sample composited pixel */
 AimPixel aim_doc_sample_pixel(const AimDocument *doc, int32_t x, int32_t y);

@@ -14,6 +14,33 @@ static inline uint32_t div255_u32(uint32_t x) {
     return (x + 1U + ((x + 1U) >> 8)) >> 8;
 }
 
+#if defined(__AMIGA__) && defined(__m68k__)
+extern void aim_m68k_blend_normal_255_row(AimPixel *dst, const AimPixel *src, int32_t count);
+extern void aim_m68k_checker_row(AimPixel *dst, const AimPixel *src, int32_t count, int32_t x0, int32_t y);
+extern void aim_m68k_blend_multiply_row(AimPixel *dst, const AimPixel *src, int32_t count, uint32_t opacity);
+
+/* C fallback helper called only by aim_m68k_blend_multiply_row for rare 1<=da<=254 pixels */
+void aim_c_blend_multiply_pixel(AimPixel *dst, uint32_t src_rgba, uint32_t sa) {
+    uint32_t sr = (src_rgba >> 24) & 255U;
+    uint32_t sg = (src_rgba >> 16) & 255U;
+    uint32_t sb = (src_rgba >> 8)  & 255U;
+    uint32_t da = dst->a;
+    uint32_t dr = dst->r, dg = dst->g, db = dst->b;
+    uint32_t br = div255_u32(dr * sr);
+    uint32_t bg = div255_u32(dg * sg);
+    uint32_t bb = div255_u32(db * sb);
+    uint32_t inv_sa = 255U - sa;
+    uint32_t out_a = sa + div255_u32(da * inv_sa);
+    if (out_a > 0U) {
+        uint32_t ws = sa * (255U - da), wb = sa * da, wd = inv_sa * da, den = out_a * 255U;
+        dst->r = (uint8_t)((ws * sr + wb * br + wd * dr + (den >> 1)) / den);
+        dst->g = (uint8_t)((ws * sg + wb * bg + wd * dg + (den >> 1)) / den);
+        dst->b = (uint8_t)((ws * sb + wb * bb + wd * db + (den >> 1)) / den);
+        dst->a = out_a > 255U ? 255U : (uint8_t)out_a;
+    }
+}
+#endif
+
 static inline int32_t iabs32(int32_t v) {
     return v < 0 ? -v : v;
 }
@@ -157,6 +184,10 @@ static void int_blend_row(AimPixel *dst, const AimPixel *src, const uint8_t *mas
      * movel on m68k!) and skips the blend-mode switch completely.
      */
     if (!mask_row && mode == AIM_BLEND_NORMAL && opacity == 255U) {
+#if defined(__AMIGA__) && defined(__m68k__)
+        aim_m68k_blend_normal_255_row(dst, src, count);
+        return;
+#else
         uint32_t *d32 = (uint32_t *)dst;
         const uint32_t *s32 = (const uint32_t *)src;
         for (int32_t i = 0; i < count; i++) {
@@ -184,12 +215,19 @@ static void int_blend_row(AimPixel *dst, const AimPixel *src, const uint8_t *mas
             }
         }
         return;
+#endif
     }
 
     /*
      * 68020+ Hot Loop #2: Unmasked Multiply & Screen without inner switch.
      */
     if (!mask_row && (mode == AIM_BLEND_MULTIPLY || mode == AIM_BLEND_SCREEN)) {
+#if defined(__AMIGA__) && defined(__m68k__)
+        if (mode == AIM_BLEND_MULTIPLY) {
+            aim_m68k_blend_multiply_row(dst, src, count, (uint32_t)opacity);
+            return;
+        }
+#endif
         const bool is_mul = (mode == AIM_BLEND_MULTIPLY);
         for (int32_t i = 0; i < count; i++) {
             uint32_t sa = src[i].a;
@@ -327,6 +365,10 @@ static void int_blend_row(AimPixel *dst, const AimPixel *src, const uint8_t *mas
 
 static void int_composite_checker_row(AimPixel *dst, const AimPixel *src,
                                       int32_t count, int32_t x0, int32_t y) {
+#if defined(__AMIGA__) && defined(__m68k__)
+    aim_m68k_checker_row(dst, src, count, x0, y);
+    return;
+#else
     uint32_t cy = (uint32_t)(y >> 3) & 1U;
     uint32_t *d32 = (uint32_t *)dst;
     const uint32_t *s32 = (const uint32_t *)src;
@@ -351,6 +393,7 @@ static void int_composite_checker_row(AimPixel *dst, const AimPixel *src,
             dst[i].a = 255U;
         }
     }
+#endif
 }
 
 static void int_build_brush_dab(uint8_t *alpha_buf, int32_t diameter,

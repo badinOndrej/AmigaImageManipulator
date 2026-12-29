@@ -177,11 +177,11 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
         } else if (cl == IDCMP_MOUSEMOVE && app->panning) {
             app->editor.pan_x = app->pan_orig_x + (mx - app->pan_start_mx);
             app->editor.pan_y = app->pan_orig_y + (my - app->pan_start_my);
-            amiga_canvas_sync_scrollbars(app);
             amiga_canvas_redraw_all(app);
             return;
         } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTUP && app->panning) {
             app->panning = FALSE;
+            amiga_canvas_sync_scrollbars(app);
             return;
         }
     }
@@ -249,6 +249,11 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
                 }
             }
             aim_editor_pointer_up(&app->editor, dx, dy);
+            if (app->move_used_draft && app->editor.doc) {
+                aim_doc_mark_dirty(app->editor.doc, app->move_draft_dirty);
+                app->move_used_draft = FALSE;
+                app->move_draft_dirty = aim_rect_make(0, 0, 0, 0);
+            }
             if (app->editor.active_tool == AIM_TOOL_CROP) {
                 amiga_panels_draw_tools(app);
                 amiga_canvas_update_title(app);
@@ -268,6 +273,8 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
             if (app->editor.active_tool == AIM_TOOL_CROP) {
                 amiga_canvas_update_overlay(app);
                 amiga_canvas_update_title(app);
+            } else if (app->editor.active_tool == AIM_TOOL_MOVE) {
+                amiga_canvas_flush_dirty_interactive(app, TRUE);
             } else if (is_sel_tool) {
                 amiga_canvas_redraw_all(app);
             } else if (aim_tool_has_rubberband(app->editor.active_tool)) {
@@ -526,7 +533,17 @@ int main(int argc, char **argv) {
             amiga_arexx_handle(&app);
         }
 
-        /* 1. Raw Intuition messages for MDI canvas windows (safe for ExtIntuiMessage / TabletData!) */
+        /* 1. Raw Intuition messages for MDI canvas windows (safe for ExtIntuiMessage / TabletData!)
+         *    Coalesce queued MOUSEMOVE events during Pan, Move, Crop, Rubber-band, and Hover
+         *    so dragging large multi-layer canvases NEVER builds an input-lag backlog! */
+        BOOL have_cmove = FALSE;
+        int32_t cm_slot = -1;
+        UWORD cm_code = 0, cm_qual = 0;
+        WORD cm_mx = 0, cm_my = 0;
+        BOOL have_cscroll = FALSE;
+        int32_t cs_slot = -1;
+        UWORD cs_gid = 0;
+
         struct IntuiMessage *cimsg;
         while ((cimsg = (struct IntuiMessage *)GetMsg(app.canvas_port)) != NULL) {
             ULONG cl   = cimsg->Class;
@@ -558,6 +575,40 @@ int main(int argc, char **argv) {
 
             int32_t doc_slot = amiga_mdi_find_window(&app, win);
             if (doc_slot < 0) continue;
+
+            BOOL is_freehand_drag = (app.editor.dragging && !app.panning &&
+                                     (app.editor.active_tool == AIM_TOOL_BRUSH ||
+                                      app.editor.active_tool == AIM_TOOL_ERASER ||
+                                      app.editor.active_tool == AIM_TOOL_CLONE ||
+                                      app.editor.active_tool == AIM_TOOL_SMUDGE ||
+                                      app.editor.active_tool == AIM_TOOL_LASSO));
+
+            if (cl == IDCMP_MOUSEMOVE && !is_freehand_drag) {
+                have_cmove = TRUE;
+                cm_slot = doc_slot; cm_code = code; cm_qual = qual; cm_mx = mx; cm_my = my;
+                continue;
+            }
+            if ((cl == IDCMP_GADGETDOWN || cl == IDCMP_GADGETUP) && iaddr) {
+                struct Gadget *g = (struct Gadget *)iaddr;
+                if (g->GadgetID == GID_CANVAS_HSCROLL || g->GadgetID == GID_CANVAS_VSCROLL) {
+                    have_cscroll = TRUE;
+                    cs_slot = doc_slot;
+                    cs_gid = g->GadgetID;
+                    continue;
+                }
+            }
+
+            /* Flush any pending coalesced move/scroll before processing a discrete event */
+            if (have_cmove) {
+                if (cm_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, cm_slot);
+                handle_canvas_mouse(&app, IDCMP_MOUSEMOVE, cm_code, cm_qual, cm_mx, cm_my);
+                have_cmove = FALSE;
+            }
+            if (have_cscroll) {
+                if (cs_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, cs_slot);
+                amiga_canvas_handle_scrollbar(&app, cs_gid);
+                have_cscroll = FALSE;
+            }
 
             if (cl == IDCMP_CLOSEWINDOW) {
                 amiga_mdi_close_slot(&app, doc_slot);
@@ -592,6 +643,14 @@ int main(int argc, char **argv) {
                 if (doc_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, doc_slot);
                 handle_rawkey(&app, code);
             }
+        }
+        if (have_cmove) {
+            if (cm_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, cm_slot);
+            handle_canvas_mouse(&app, IDCMP_MOUSEMOVE, cm_code, cm_qual, cm_mx, cm_my);
+        }
+        if (have_cscroll) {
+            if (cs_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, cs_slot);
+            amiga_canvas_handle_scrollbar(&app, cs_gid);
         }
 
         /* 2. GadTools-filtered messages for floating Studio panels (Tools, Layers, Color) */

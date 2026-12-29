@@ -183,6 +183,8 @@ enum {
     MID_ENG_INT,
     MID_ENG_FPU,
     MID_ENG_TABLET,
+    MID_ENG_UNDO_BUDGET,
+    MID_ENG_UNDO_SWAP,
     MID_ENG_BENCH,
     MID_ENG_INFO
 };
@@ -235,6 +237,8 @@ typedef struct AmigaApp {
     BOOL panning;
     int32_t pan_start_mx, pan_start_my;
     int32_t pan_orig_x, pan_orig_y;
+    BOOL move_used_draft;
+    AimRect move_draft_dirty;
 
     /* Tools window: custom 4x4 RTG icons + unified dark modal Tool Options */
     struct Gadget *glist_tools;
@@ -328,6 +332,7 @@ BOOL amiga_mdi_transfer_layer(AmigaApp *app, int32_t src_slot, int32_t dst_slot,
 void amiga_canvas_redraw_slot(AmigaApp *app, int32_t slot);
 void amiga_canvas_redraw_all(AmigaApp *app);
 void amiga_canvas_flush_dirty(AmigaApp *app);
+void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_half_y);
 void amiga_canvas_update_title(AmigaApp *app);
 void amiga_canvas_update_overlay(AmigaApp *app);
 void amiga_canvas_sync_scrollbars(AmigaApp *app);

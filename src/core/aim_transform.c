@@ -187,6 +187,7 @@ bool aim_transform_flip_layer(AimDocument *doc, int32_t layer_index, bool horiz,
     bool rec = aim_doc_undo_begin_snapshot(doc, horiz ? "Flip Layer H" : "Flip Layer V");
     flip_layer_inplace(l, horiz, vert);
     doc->modified = true;
+    if (layer_index != doc->active_layer) aim_doc_invalidate_caches(doc);
     aim_doc_mark_all_dirty(doc);
     if (rec) aim_doc_undo_commit(doc);
     return true;
@@ -203,31 +204,14 @@ bool aim_transform_flip_doc(AimDocument *doc, bool horiz, bool vert) {
     }
     aim_doc_clear_selection(doc);
     doc->modified = true;
+    aim_doc_invalidate_caches(doc);
     aim_doc_mark_all_dirty(doc);
     if (rec) aim_doc_undo_commit(doc);
     return true;
 }
 
 static bool reallocate_doc_surfaces(AimDocument *doc, int32_t nw, int32_t nh) {
-    size_t cnt = (size_t)nw * (size_t)nh;
-    AimPixel *comp = (AimPixel *)calloc(cnt, sizeof(AimPixel));
-    AimPixel *disp = (AimPixel *)calloc(cnt, sizeof(AimPixel));
-    uint8_t  *sm   = (uint8_t *)calloc(cnt, 1);
-    if (!comp || !disp || !sm) {
-        free(comp); free(disp); free(sm);
-        return false;
-    }
-    free(doc->composite);
-    free(doc->display);
-    free(doc->sel_mask);
-    doc->composite = comp;
-    doc->display   = disp;
-    doc->sel_mask  = sm;
-    doc->width = nw;
-    doc->height = nh;
-    doc->has_selection = false;
-    doc->selection = aim_rect_make(0, 0, 0, 0);
-    return true;
+    return aim_doc_resize_surfaces(doc, nw, nh);
 }
 
 bool aim_transform_rotate_90(AimDocument *doc, bool clockwise) {

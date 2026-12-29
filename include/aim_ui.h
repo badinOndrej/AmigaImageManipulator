@@ -65,6 +65,7 @@ typedef struct AimEditorState {
     int32_t last_doc_y;
     int32_t move_orig_ox;
     int32_t move_orig_oy;
+    AimRect move_content_bbox; /* Tight non-transparent local bbox of layer being moved */
 
     bool hover_valid;
     int32_t hover_doc_x;

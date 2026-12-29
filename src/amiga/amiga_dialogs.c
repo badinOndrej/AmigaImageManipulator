@@ -129,7 +129,136 @@ static void restore_active_layer(AimDocument *doc, const AimPixel *backup, size_
     AimLayer *l = aim_doc_active_layer(doc);
     if (!l || !backup) return;
     memcpy(l->pixels, backup, nb);
-    aim_doc_mark_all_dirty(doc);
+    aim_doc_mark_dirty(doc, aim_rect_make(l->offset_x, l->offset_y, l->width, l->height));
+}
+
+/* Fast downscaled (2x/3x -> 4x-9x fewer pixels) draft live preview for large canvases */
+typedef struct FilterDraftPreview {
+    BOOL active;
+    int32_t scale;
+    int32_t dw, dh;
+    AimDocument *draft_doc;
+    AimPixel *draft_backup;
+} FilterDraftPreview;
+
+static void draft_preview_init(FilterDraftPreview *dp, const AimDocument *doc, const AimPixel *backup) {
+    memset(dp, 0, sizeof(*dp));
+    if (!doc || !backup) return;
+    const AimLayer *l = aim_doc_active_layer((AimDocument *)doc);
+    if (!l) return;
+    int32_t pixels = l->width * l->height;
+    if (pixels <= 65536) return; /* Small layer: full-res is already fast */
+
+    int32_t scale = (pixels > 300000) ? 3 : 2;
+    int32_t dw = (l->width  + scale - 1) / scale;
+    int32_t dh = (l->height + scale - 1) / scale;
+    if (dw < 16 || dh < 16) return;
+
+    dp->draft_doc = aim_doc_create(dw, dh, false);
+    dp->draft_backup = (AimPixel *)malloc((size_t)dw * (size_t)dh * sizeof(AimPixel));
+    if (!dp->draft_doc || !dp->draft_backup) {
+        aim_doc_destroy(dp->draft_doc);
+        free(dp->draft_backup);
+        memset(dp, 0, sizeof(*dp));
+        return;
+    }
+
+    for (int32_t y = 0; y < dh; y++) {
+        int32_t sy = y * scale;
+        if (sy >= l->height) sy = l->height - 1;
+        const AimPixel *srow = backup + (size_t)sy * (size_t)l->width;
+        AimPixel *drow = dp->draft_backup + (size_t)y * (size_t)dw;
+        for (int32_t x = 0; x < dw; x++) {
+            int32_t sx = x * scale;
+            if (sx >= l->width) sx = l->width - 1;
+            drow[x] = srow[sx];
+        }
+    }
+
+    if (doc->has_selection && doc->sel_mask && dp->draft_doc->sel_mask) {
+        bool any = false;
+        int32_t min_x = dw, min_y = dh, max_x = -1, max_y = -1;
+        for (int32_t y = 0; y < dh; y++) {
+            int32_t dy = l->offset_y + y * scale;
+            uint8_t *drow = dp->draft_doc->sel_mask + (size_t)y * (size_t)dw;
+            for (int32_t x = 0; x < dw; x++) {
+                int32_t dx = l->offset_x + x * scale;
+                uint8_t sa = aim_doc_sel_alpha_at(doc, dx, dy);
+                drow[x] = sa;
+                if (sa > 0) {
+                    any = true;
+                    if (x < min_x) min_x = x;
+                    if (x > max_x) max_x = x;
+                    if (y < min_y) min_y = y;
+                    if (y > max_y) max_y = y;
+                }
+            }
+        }
+        if (any) {
+            dp->draft_doc->has_selection = true;
+            dp->draft_doc->selection = aim_rect_make(min_x, min_y, max_x - min_x + 1, max_y - min_y + 1);
+        }
+    }
+
+    dp->scale  = scale;
+    dp->dw     = dw;
+    dp->dh     = dh;
+    dp->active = TRUE;
+}
+
+static void draft_preview_free(FilterDraftPreview *dp) {
+    if (!dp) return;
+    aim_doc_destroy(dp->draft_doc);
+    free(dp->draft_backup);
+    memset(dp, 0, sizeof(*dp));
+}
+
+static void draft_preview_upscale_to_layer(const FilterDraftPreview *dp, AimDocument *doc,
+                                           const AimPixel *backup) {
+    AimLayer *l = aim_doc_active_layer(doc);
+    if (!l || !dp || !dp->active || !dp->draft_doc) return;
+    const uint32_t *src = (const uint32_t *)dp->draft_doc->layers[0]->pixels;
+    uint32_t *dst = (uint32_t *)l->pixels;
+    const uint32_t *bak = (const uint32_t *)backup;
+    int32_t lw = l->width, lh = l->height;
+    int32_t dw = dp->dw, dh = dp->dh, sc = dp->scale;
+
+    if (!doc->has_selection) {
+        for (int32_t dy = 0; dy < dh; dy++) {
+            const uint32_t *srow = src + (size_t)dy * (size_t)dw;
+            int32_t y0 = dy * sc;
+            int32_t y1 = y0 + sc;
+            if (y1 > lh) y1 = lh;
+            uint32_t *first_row = dst + (size_t)y0 * (size_t)lw;
+            int32_t x = 0;
+            for (int32_t dx = 0; dx < dw && x < lw; dx++) {
+                uint32_t p = srow[dx];
+                first_row[x++] = p;
+                if (x < lw) first_row[x++] = p;
+                if (sc == 3 && x < lw) first_row[x++] = p;
+            }
+            for (int32_t y = y0 + 1; y < y1; y++) {
+                memcpy(dst + (size_t)y * (size_t)lw, first_row, (size_t)lw * sizeof(uint32_t));
+            }
+        }
+    } else {
+        for (int32_t y = 0; y < lh; y++) {
+            int32_t sy = y / sc; if (sy >= dh) sy = dh - 1;
+            const uint32_t *srow = src + (size_t)sy * (size_t)dw;
+            const uint32_t *brow = bak + (size_t)y * (size_t)lw;
+            uint32_t *drow = dst + (size_t)y * (size_t)lw;
+            int32_t doc_y = l->offset_y + y;
+            for (int32_t x = 0; x < lw; x++) {
+                if (aim_doc_sel_alpha_at(doc, l->offset_x + x, doc_y) > 0) {
+                    int32_t sx = x / sc; if (sx >= dw) sx = dw - 1;
+                    drow[x] = srow[sx];
+                } else {
+                    drow[x] = brow[x];
+                }
+            }
+        }
+    }
+    aim_doc_mark_dirty(doc, aim_rect_make(l->offset_x, l->offset_y, l->width, l->height));
 }
 
 /* ==================== New Document Dialog (Unified Dark) ==================== */
@@ -537,8 +666,12 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
 
     draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals, mode_y, mode_flag, by);
 
+    FilterDraftPreview dp;
+    draft_preview_init(&dp, doc, backup);
+
     int32_t drag_idx = -1;
     BOOL apply_preview = TRUE;
+    BOOL apply_draft = FALSE;
     BOOL ok = FALSE, done = FALSE;
 
     while (!done) {
@@ -553,6 +686,27 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
             }
             amiga_canvas_flush_dirty(app);
             apply_preview = FALSE;
+            apply_draft = FALSE;
+        } else if (apply_draft && dp.active) {
+            memcpy(dp.draft_doc->layers[0]->pixels, dp.draft_backup,
+                   (size_t)dp.dw * (size_t)dp.dh * sizeof(AimPixel));
+            int32_t svals[3] = { vals[0], vals[1], vals[2] };
+            int32_t sc = dp.scale;
+            if (kind == FDLG_BLUR || kind == FDLG_UNSHARP || kind == FDLG_MOTION_BLUR ||
+                kind == FDLG_PIXELATE || kind == FDLG_BEVEL) {
+                svals[0] = (vals[0] + sc / 2) / sc;
+                if (svals[0] < 1) svals[0] = 1;
+                if (kind == FDLG_PIXELATE && svals[0] < 2) svals[0] = 2;
+            } else if (kind == FDLG_WAVE || kind == FDLG_RIPPLE) {
+                svals[0] = (vals[0] + sc / 2) / sc; if (svals[0] < 1) svals[0] = 1;
+                svals[1] = (vals[1] + sc / 2) / sc; if (svals[1] < 4) svals[1] = 4;
+            }
+            apply_filter_kind(dp.draft_doc, kind, svals, mode_flag);
+            dp.draft_doc->undo_pos = 0;
+            dp.draft_doc->undo_count = 0;
+            draft_preview_upscale_to_layer(&dp, doc, backup);
+            amiga_canvas_flush_dirty(app);
+            apply_draft = FALSE;
         }
 
         WaitPort(dlg->UserPort);
@@ -606,7 +760,8 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                             char lbl[48];
                             format_filter_slider_label(kind, i, nv, lbl, sizeof(lbl));
                             dlg_slider(dlg->RPort, lx, y0, 240, lbl, nv, smin[i], smax[i]);
-                            if (fast_live) apply_preview = TRUE;
+                            if (dp.active) apply_draft = TRUE;
+                            else if (fast_live) apply_preview = TRUE;
                             break;
                         }
                     }
@@ -627,12 +782,14 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                     format_filter_slider_label(kind, drag_idx, nv, lbl, sizeof(lbl));
                     dlg_slider(dlg->RPort, lx, sy + drag_idx * 36, 240, lbl, nv,
                                smin[drag_idx], smax[drag_idx]);
-                    if (fast_live) apply_preview = TRUE;
+                    if (dp.active) apply_draft = TRUE;
+                    else if (fast_live) apply_preview = TRUE;
                 }
             }
         }
     }
 
+    draft_preview_free(&dp);
     CloseWindow(dlg);
     restore_active_layer(doc, backup, nb);
     free(backup);
@@ -804,7 +961,11 @@ void amiga_dialog_levels(AmigaApp *app) {
 
     draw_levels_widget(dlg, g_dlg_hist, hx, hy, by, in_b, in_w, gamma_x100, 0, TRUE);
 
+    FilterDraftPreview dp;
+    draft_preview_init(&dp, doc, backup);
+
     BOOL apply_preview = FALSE;
+    BOOL apply_draft = FALSE;
     BOOL ok = FALSE, done = FALSE;
 
     while (!done) {
@@ -819,6 +980,16 @@ void amiga_dialog_levels(AmigaApp *app) {
             }
             amiga_canvas_flush_dirty(app);
             apply_preview = FALSE;
+            apply_draft = FALSE;
+        } else if (apply_draft && dp.active) {
+            memcpy(dp.draft_doc->layers[0]->pixels, dp.draft_backup,
+                   (size_t)dp.dw * (size_t)dp.dh * sizeof(AimPixel));
+            aim_filter_levels(dp.draft_doc, (uint8_t)in_b, (uint8_t)in_w, gamma_x100, 0, 255);
+            dp.draft_doc->undo_pos = 0;
+            dp.draft_doc->undo_count = 0;
+            draft_preview_upscale_to_layer(&dp, doc, backup);
+            amiga_canvas_flush_dirty(app);
+            apply_draft = FALSE;
         }
 
         WaitPort(dlg->UserPort);
@@ -873,14 +1044,15 @@ void amiga_dialog_levels(AmigaApp *app) {
                 int32_t rel = mx - hx;
                 if (rel < 0) rel = 0;
                 if (rel > 255) rel = 255;
+                BOOL changed = FALSE;
                 if (drag_handle == 1) {
                     if (rel > in_w - 4) rel = in_w - 4;
                     if (rel < 0) rel = 0;
-                    if (rel != in_b) { in_b = rel; apply_preview = TRUE; }
+                    if (rel != in_b) { in_b = rel; changed = TRUE; }
                 } else if (drag_handle == 3) {
                     if (rel < in_b + 4) rel = in_b + 4;
                     if (rel > 255) rel = 255;
-                    if (rel != in_w) { in_w = rel; apply_preview = TRUE; }
+                    if (rel != in_w) { in_w = rel; changed = TRUE; }
                 } else if (drag_handle == 2) {
                     int32_t span = in_w - in_b;
                     if (span > 2) {
@@ -888,17 +1060,20 @@ void amiga_dialog_levels(AmigaApp *app) {
                         int32_t ng_val = permille_to_gamma(pm);
                         if (ng_val != gamma_x100) {
                             gamma_x100 = ng_val;
-                            apply_preview = TRUE;
+                            changed = TRUE;
                         }
                     }
                 }
-                if (apply_preview) {
+                if (changed) {
                     draw_levels_widget(dlg, g_dlg_hist, hx, hy, by, in_b, in_w, gamma_x100, drag_handle, FALSE);
+                    if (dp.active) apply_draft = TRUE;
+                    else apply_preview = TRUE;
                 }
             }
         }
     }
 
+    draft_preview_free(&dp);
     CloseWindow(dlg);
     restore_active_layer(doc, backup, nb);
     free(backup);
@@ -1686,8 +1861,11 @@ void amiga_dialog_color_to_alpha(AmigaApp *app) {
 
     draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
 
+    FilterDraftPreview dp;
+    draft_preview_init(&dp, doc, backup);
+
     int32_t drag_idx = -1;
-    BOOL apply_preview = TRUE, ok = FALSE, done = FALSE;
+    BOOL apply_preview = TRUE, apply_draft = FALSE, ok = FALSE, done = FALSE;
     while (!done) {
         if (apply_preview) {
             restore_active_layer(doc, backup, nb);
@@ -1696,6 +1874,16 @@ void amiga_dialog_color_to_alpha(AmigaApp *app) {
             if (doc->undo_pos > sp) { doc->undo_pos = sp; doc->undo_count = sc; }
             amiga_canvas_flush_dirty(app);
             apply_preview = FALSE;
+            apply_draft = FALSE;
+        } else if (apply_draft && dp.active) {
+            memcpy(dp.draft_doc->layers[0]->pixels, dp.draft_backup,
+                   (size_t)dp.dw * (size_t)dp.dh * sizeof(AimPixel));
+            aim_filter_color_to_alpha(dp.draft_doc, key_col, (uint8_t)trans_t, (uint8_t)opaq_t);
+            dp.draft_doc->undo_pos = 0;
+            dp.draft_doc->undo_count = 0;
+            draft_preview_upscale_to_layer(&dp, doc, backup);
+            amiga_canvas_flush_dirty(app);
+            apply_draft = FALSE;
         }
 
         WaitPort(dlg->UserPort);
@@ -1735,13 +1923,15 @@ void amiga_dialog_color_to_alpha(AmigaApp *app) {
                         trans_t = dlg_slider_at(mx, lx, 240, 0, 254);
                         if (trans_t >= opaq_t) opaq_t = trans_t + 1;
                         draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
-                        apply_preview = TRUE;
+                        if (dp.active) apply_draft = TRUE;
+                        else apply_preview = TRUE;
                     } else if (mx >= lx && mx < lx + 240 && my >= sy + 32 && my <= sy + 54) {
                         drag_idx = 1;
                         opaq_t = dlg_slider_at(mx, lx, 240, 1, 255);
                         if (opaq_t <= trans_t) trans_t = opaq_t - 1;
                         draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
-                        apply_preview = TRUE;
+                        if (dp.active) apply_draft = TRUE;
+                        else apply_preview = TRUE;
                     } else if (my >= by && my < by + 22) {
                         if (mx >= lx && mx < lx + 114) { ok = TRUE; done = TRUE; }
                         else if (mx >= lx + 126 && mx < lx + 240) { done = TRUE; }
@@ -1757,7 +1947,8 @@ void amiga_dialog_color_to_alpha(AmigaApp *app) {
                         trans_t = nv;
                         if (trans_t >= opaq_t) opaq_t = trans_t + 1;
                         draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
-                        apply_preview = TRUE;
+                        if (dp.active) apply_draft = TRUE;
+                        else apply_preview = TRUE;
                     }
                 } else if (drag_idx == 1) {
                     int32_t nv = dlg_slider_at(mx, lx, 240, 1, 255);
@@ -1765,13 +1956,15 @@ void amiga_dialog_color_to_alpha(AmigaApp *app) {
                         opaq_t = nv;
                         if (opaq_t <= trans_t) trans_t = opaq_t - 1;
                         draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
-                        apply_preview = TRUE;
+                        if (dp.active) apply_draft = TRUE;
+                        else apply_preview = TRUE;
                     }
                 }
             }
         }
     }
 
+    draft_preview_free(&dp);
     CloseWindow(dlg);
     restore_active_layer(doc, backup, nb);
     free(backup);

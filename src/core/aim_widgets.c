@@ -401,6 +401,8 @@ void aim_prefs_defaults(AimPrefs *p) {
     p->swatches[5] = aim_rgba( 74, 114, 226, 255); /* Workbench Blue */
     p->swatches[6] = aim_rgba(166,  82, 222, 255); /* Violet */
     p->swatches[7] = aim_rgba( 24,  26,  32, 255); /* Charcoal */
+    p->undo_budget_mb = 8;
+    p->undo_disk_swap = false;
     p->valid = true;
 }
 
@@ -414,6 +416,8 @@ bool aim_prefs_save(const AimPrefs *p, const char *path) {
     fprintf(fp, "LAYERS %d %d %d %d\n", (int)p->win_layers.x, (int)p->win_layers.y, (int)p->win_layers.w, (int)p->win_layers.h);
     fprintf(fp, "COLOR %d %d %d %d\n",  (int)p->win_color.x,  (int)p->win_color.y,  (int)p->win_color.w,  (int)p->win_color.h);
     fprintf(fp, "MATH %d\n", (int)p->math_mode);
+    fprintf(fp, "UNDO_MB %d\n", (int)p->undo_budget_mb);
+    fprintf(fp, "UNDO_SWAP %d\n", p->undo_disk_swap ? 1 : 0);
     for (int i = 0; i < AIM_SWATCH_COUNT; i++) {
         fprintf(fp, "SWATCH %d %u %u %u\n", i, p->swatches[i].r, p->swatches[i].g, p->swatches[i].b);
     }
@@ -441,6 +445,10 @@ bool aim_prefs_load(AimPrefs *p, const char *path) {
             p->win_color = (AimWindowGeom){ a, b, c, d };
         } else if (sscanf(line, "MATH %d", &a) == 1) {
             if (a >= 0 && a <= 2) p->math_mode = (AimMathMode)a;
+        } else if (sscanf(line, "UNDO_MB %d", &a) == 1) {
+            if (a >= 0 && a <= 512) p->undo_budget_mb = a;
+        } else if (sscanf(line, "UNDO_SWAP %d", &a) == 1) {
+            p->undo_disk_swap = (a != 0);
         } else if (sscanf(line, "SWATCH %d %d %d %d", &a, &b, &c, &d) == 4) {
             if (a >= 0 && a < AIM_SWATCH_COUNT) {
                 p->swatches[a] = aim_rgba(aim_clamp_u8(b), aim_clamp_u8(c), aim_clamp_u8(d), 255);

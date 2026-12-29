@@ -226,21 +226,215 @@ static AimDocSnapshot *snapshot_capture(const AimDocument *doc) {
     return snap;
 }
 
+static uint32_t g_undo_swap_seq = 0;
+
+static void make_swap_path(char *buf, size_t sz, const AimDocument *doc) {
+    g_undo_swap_seq++;
+    unsigned long tag = ((unsigned long)(uintptr_t)doc >> 4) & 0xFFFFUL;
+#ifdef __AMIGA__
+    snprintf(buf, sz, "T:AIM_u%04lx_%lu.tmp", tag, (unsigned long)g_undo_swap_seq);
+#else
+    snprintf(buf, sz, "/tmp/aim_u%04lx_%lu.tmp", tag, (unsigned long)g_undo_swap_seq);
+#endif
+}
+
+static bool write_rle_fp(FILE *fp, const AimRleBuf *rle) {
+    uint32_t csz = (uint32_t)rle->comp_size;
+    uint32_t rsz = (uint32_t)rle->raw_size;
+    if (fwrite(&csz, sizeof(csz), 1, fp) != 1 ||
+        fwrite(&rsz, sizeof(rsz), 1, fp) != 1) return false;
+    if (csz > 0 && (!rle->data || fwrite(rle->data, 1, csz, fp) != csz)) return false;
+    return true;
+}
+
+static bool read_rle_fp(FILE *fp, AimRleBuf *rle) {
+    uint32_t csz = 0, rsz = 0;
+    if (fread(&csz, sizeof(csz), 1, fp) != 1 ||
+        fread(&rsz, sizeof(rsz), 1, fp) != 1) return false;
+    rle_free(rle);
+    rle->comp_size = csz;
+    rle->raw_size  = rsz;
+    if (csz > 0) {
+        rle->data = (uint8_t *)malloc(csz);
+        if (!rle->data || fread(rle->data, 1, csz, fp) != csz) {
+            rle_free(rle);
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool write_snap_fp(FILE *fp, const AimDocSnapshot *s) {
+    uint8_t present = (s != NULL) ? 1 : 0;
+    if (fwrite(&present, 1, 1, fp) != 1) return false;
+    if (!s) return true;
+    int32_t hdr[4] = { s->width, s->height, s->layer_count, s->active_layer };
+    if (fwrite(hdr, sizeof(int32_t), 4, fp) != 4) return false;
+    for (int32_t i = 0; i < s->layer_count; i++) {
+        const AimCompressedLayer *cl = s->layers[i];
+        if (!cl) return false;
+        if (fwrite(cl->name, 1, sizeof(cl->name), fp) != sizeof(cl->name)) return false;
+        int32_t dims[4] = { cl->width, cl->height, cl->offset_x, cl->offset_y };
+        if (fwrite(dims, sizeof(int32_t), 4, fp) != 4) return false;
+        uint8_t meta[8] = {
+            cl->opacity, (uint8_t)cl->blend_mode,
+            cl->visible ? 1 : 0, cl->locked ? 1 : 0, cl->alpha_locked ? 1 : 0,
+            cl->has_mask ? 1 : 0, cl->mask_enabled ? 1 : 0, cl->editing_mask ? 1 : 0
+        };
+        if (fwrite(meta, 1, 8, fp) != 8) return false;
+        if (!write_rle_fp(fp, &cl->pixels_rle)) return false;
+        if (cl->has_mask && !write_rle_fp(fp, &cl->mask_rle)) return false;
+    }
+    return true;
+}
+
+static bool read_snap_fp(FILE *fp, AimDocSnapshot **out_s) {
+    uint8_t present = 0;
+    if (fread(&present, 1, 1, fp) != 1) return false;
+    *out_s = NULL;
+    if (!present) return true;
+    int32_t hdr[4];
+    if (fread(hdr, sizeof(int32_t), 4, fp) != 4) return false;
+    if (hdr[2] < 0 || hdr[2] > AIM_MAX_LAYERS) return false;
+    AimDocSnapshot *s = (AimDocSnapshot *)calloc(1, sizeof(AimDocSnapshot));
+    if (!s) return false;
+    s->width = hdr[0]; s->height = hdr[1]; s->layer_count = hdr[2]; s->active_layer = hdr[3];
+    for (int32_t i = 0; i < s->layer_count; i++) {
+        AimCompressedLayer *cl = (AimCompressedLayer *)calloc(1, sizeof(AimCompressedLayer));
+        if (!cl) { snapshot_free(s); return false; }
+        s->layers[i] = cl;
+        if (fread(cl->name, 1, sizeof(cl->name), fp) != sizeof(cl->name)) { snapshot_free(s); return false; }
+        int32_t dims[4];
+        if (fread(dims, sizeof(int32_t), 4, fp) != 4) { snapshot_free(s); return false; }
+        cl->width = dims[0]; cl->height = dims[1]; cl->offset_x = dims[2]; cl->offset_y = dims[3];
+        uint8_t meta[8];
+        if (fread(meta, 1, 8, fp) != 8) { snapshot_free(s); return false; }
+        cl->opacity = meta[0]; cl->blend_mode = (AimBlendMode)meta[1];
+        cl->visible = meta[2] != 0; cl->locked = meta[3] != 0; cl->alpha_locked = meta[4] != 0;
+        cl->has_mask = meta[5] != 0; cl->mask_enabled = meta[6] != 0; cl->editing_mask = meta[7] != 0;
+        if (!read_rle_fp(fp, &cl->pixels_rle)) { snapshot_free(s); return false; }
+        if (cl->has_mask && !read_rle_fp(fp, &cl->mask_rle)) { snapshot_free(s); return false; }
+    }
+    *out_s = s;
+    return true;
+}
+
+static size_t snap_bytes_internal(const AimDocSnapshot *s, bool raw) {
+    if (!s) return 0;
+    size_t sum = 0;
+    for (int32_t i = 0; i < s->layer_count; i++) {
+        if (!s->layers[i]) continue;
+        sum += raw ? s->layers[i]->pixels_rle.raw_size : s->layers[i]->pixels_rle.comp_size;
+        sum += raw ? s->layers[i]->mask_rle.raw_size   : s->layers[i]->mask_rle.comp_size;
+    }
+    return sum;
+}
+
+static size_t undo_entry_ram_bytes(const AimUndoEntry *e) {
+    if (!e || e->swapped) return 0;
+    return e->before_rle.comp_size + e->after_rle.comp_size +
+           snap_bytes_internal(e->before_snap, false) + snap_bytes_internal(e->after_snap, false);
+}
+
+static bool undo_entry_swap_out(AimDocument *doc, AimUndoEntry *e) {
+    if (!e || e->swapped || e->pending_raw) return false;
+    if (e->kind != AIM_UNDO_PIXEL_REGION && e->kind != AIM_UNDO_MASK_REGION &&
+        e->kind != AIM_UNDO_DOC_SNAPSHOT) return false;
+    size_t mem = undo_entry_ram_bytes(e);
+    if (mem == 0) return false;
+
+    char path[64];
+    make_swap_path(path, sizeof(path), doc);
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return false;
+
+    bool ok = false;
+    if (e->kind == AIM_UNDO_PIXEL_REGION || e->kind == AIM_UNDO_MASK_REGION) {
+        ok = write_rle_fp(fp, &e->before_rle) && write_rle_fp(fp, &e->after_rle);
+    } else if (e->kind == AIM_UNDO_DOC_SNAPSHOT) {
+        ok = write_snap_fp(fp, e->before_snap) && write_snap_fp(fp, e->after_snap);
+    }
+    if (fclose(fp) != 0) ok = false;
+    if (!ok) {
+        remove(path);
+        return false;
+    }
+
+    rle_free(&e->before_rle);
+    rle_free(&e->after_rle);
+    snapshot_free(e->before_snap); e->before_snap = NULL;
+    snapshot_free(e->after_snap);  e->after_snap  = NULL;
+    e->swapped = true;
+    e->swap_bytes = mem;
+    snprintf(e->swap_path, sizeof(e->swap_path), "%s", path);
+    return true;
+}
+
+static bool undo_entry_swap_in(AimUndoEntry *e) {
+    if (!e || !e->swapped) return true;
+    if (!e->swap_path[0]) return false;
+    FILE *fp = fopen(e->swap_path, "rb");
+    if (!fp) return false;
+
+    bool ok = false;
+    if (e->kind == AIM_UNDO_PIXEL_REGION || e->kind == AIM_UNDO_MASK_REGION) {
+        ok = read_rle_fp(fp, &e->before_rle) && read_rle_fp(fp, &e->after_rle);
+    } else if (e->kind == AIM_UNDO_DOC_SNAPSHOT) {
+        ok = read_snap_fp(fp, &e->before_snap) && read_snap_fp(fp, &e->after_snap);
+    }
+    fclose(fp);
+    if (!ok) {
+        rle_free(&e->before_rle);
+        rle_free(&e->after_rle);
+        snapshot_free(e->before_snap); e->before_snap = NULL;
+        snapshot_free(e->after_snap);  e->after_snap  = NULL;
+        return false;
+    }
+    remove(e->swap_path);
+    e->swap_path[0] = '\0';
+    e->swapped = false;
+    e->swap_bytes = 0;
+    return true;
+}
+
+static void doc_free_caches(AimDocument *doc) {
+    if (!doc) return;
+    free(doc->below_cache);      doc->below_cache = NULL;
+    free(doc->below_tile_valid); doc->below_tile_valid = NULL;
+    free(doc->above_cache);      doc->above_cache = NULL;
+    free(doc->above_tile_state); doc->above_tile_state = NULL;
+    doc->cache_active_layer = -1;
+    doc->cache_layer_count  = -1;
+    doc->cache_w = doc->cache_h = 0;
+    doc->below_sig = doc->above_sig = 0;
+    doc->above_can_cache = false;
+}
+
 static bool doc_realloc_buffers(AimDocument *doc, int32_t new_w, int32_t new_h) {
     size_t count = (size_t)new_w * (size_t)new_h;
+    int32_t tcols = (new_w + AIM_TILE_SIZE - 1) >> AIM_TILE_SHIFT;
+    int32_t trows = (new_h + AIM_TILE_SIZE - 1) >> AIM_TILE_SHIFT;
+    size_t tcnt = (size_t)tcols * (size_t)trows;
+
     AimPixel *comp = (AimPixel *)calloc(count, sizeof(AimPixel));
     AimPixel *disp = (AimPixel *)calloc(count, sizeof(AimPixel));
     uint8_t  *sm   = (uint8_t *)calloc(count, 1);
-    if (!comp || !disp || !sm) {
-        free(comp); free(disp); free(sm);
+    uint8_t  *td   = (uint8_t *)calloc(tcnt > 0 ? tcnt : 1, 1);
+    if (!comp || !disp || !sm || !td) {
+        free(comp); free(disp); free(sm); free(td);
         return false;
     }
+    doc_free_caches(doc);
     free(doc->composite);
     free(doc->display);
     free(doc->sel_mask);
-    doc->composite = comp;
-    doc->display   = disp;
-    doc->sel_mask  = sm;
+    free(doc->tile_dirty);
+    doc->composite  = comp;
+    doc->display    = disp;
+    doc->sel_mask   = sm;
+    doc->tile_dirty = td;
+    doc->tile_cols  = tcols;
+    doc->tile_rows  = trows;
     doc->width  = new_w;
     doc->height = new_h;
     doc->has_selection = false;
@@ -271,18 +465,58 @@ static bool snapshot_restore(AimDocument *doc, const AimDocSnapshot *snap) {
     }
     doc->layer_count = snap->layer_count;
     doc->active_layer = snap->active_layer;
+    aim_doc_invalidate_caches(doc);
     aim_doc_mark_all_dirty(doc);
     return true;
 }
 
 static void undo_entry_free(AimUndoEntry *e) {
     if (!e) return;
+    if (e->swap_path[0]) {
+        remove(e->swap_path);
+    }
     rle_free(&e->before_rle);
     rle_free(&e->after_rle);
     free(e->pending_raw);
     snapshot_free(e->before_snap);
     snapshot_free(e->after_snap);
     memset(e, 0, sizeof(*e));
+}
+
+static void enforce_undo_budget(AimDocument *doc) {
+    if (!doc || doc->undo_mem_limit == 0) return;
+
+    /* 1. If disk swap is enabled, spill oldest in-RAM entries (keep newest undo step hot) */
+    if (doc->undo_disk_swap) {
+        for (int32_t i = 0; i < doc->undo_count &&
+                            aim_doc_undo_memory_bytes(doc) > doc->undo_mem_limit; i++) {
+            if (i == doc->undo_pos - 1) continue; /* Keep most recent step in RAM */
+            if (!doc->undo_stack[i].swapped) {
+                undo_entry_swap_out(doc, &doc->undo_stack[i]);
+            }
+        }
+    }
+
+    /* 2. If still over budget, evict oldest IN-RAM entries (never evict disk-swapped
+     *    entries since they use 0 RAM, and always preserve the newest undo step) */
+    while (aim_doc_undo_memory_bytes(doc) > doc->undo_mem_limit) {
+        int32_t evict_idx = -1;
+        for (int32_t i = 0; i < doc->undo_count; i++) {
+            if (i == doc->undo_pos - 1) continue;
+            if (undo_entry_ram_bytes(&doc->undo_stack[i]) > 0) {
+                evict_idx = i;
+                break;
+            }
+        }
+        if (evict_idx < 0) break; /* Only newest step (or disk-swapped steps) remain */
+        undo_entry_free(&doc->undo_stack[evict_idx]);
+        for (int32_t i = evict_idx; i < doc->undo_count - 1; i++) {
+            doc->undo_stack[i] = doc->undo_stack[i + 1];
+        }
+        memset(&doc->undo_stack[doc->undo_count - 1], 0, sizeof(AimUndoEntry));
+        doc->undo_count--;
+        if (evict_idx < doc->undo_pos) doc->undo_pos--;
+    }
 }
 
 static AimUndoEntry *undo_prepare_slot(AimDocument *doc) {
@@ -404,6 +638,10 @@ AimDocument *aim_doc_create(int32_t width, int32_t height, bool white_background
     snprintf(doc->filename, sizeof(doc->filename), "Untitled.aim");
     doc->show_checkerboard = true;
     doc->backdrop_color = aim_rgba(48, 48, 56, 255);
+    doc->cache_active_layer = -1;
+    doc->cache_layer_count = -1;
+    doc->undo_mem_limit = 8U * 1024U * 1024U; /* 8 MB default Fast RAM undo budget */
+    doc->undo_disk_swap = false;
 
     if (!doc_realloc_buffers(doc, width, height)) {
         aim_doc_destroy(doc);
@@ -429,12 +667,14 @@ AimDocument *aim_doc_create(int32_t width, int32_t height, bool white_background
 void aim_doc_destroy(AimDocument *doc) {
     if (!doc) return;
     aim_doc_undo_clear(doc);
+    doc_free_caches(doc);
     for (int32_t i = 0; i < doc->layer_count; i++) {
         aim_layer_destroy(doc->layers[i]);
     }
     free(doc->composite);
     free(doc->display);
     free(doc->sel_mask);
+    free(doc->tile_dirty);
     free(doc);
 }
 
@@ -640,14 +880,26 @@ void aim_doc_set_layer_blend(AimDocument *doc, int32_t index, AimBlendMode mode)
     aim_doc_mark_all_dirty(doc);
 }
 
+void aim_doc_set_layer_offset_tight(AimDocument *doc, int32_t index, int32_t ox, int32_t oy, AimRect local_bbox) {
+    if (!doc || index < 0 || index >= doc->layer_count) return;
+    AimLayer *l = doc->layers[index];
+    if (l->locked) return;
+    if (l->offset_x == ox && l->offset_y == oy) return;
+    AimRect old_r = aim_rect_make(l->offset_x + local_bbox.x, l->offset_y + local_bbox.y,
+                                  local_bbox.w, local_bbox.h);
+    l->offset_x = ox;
+    l->offset_y = oy;
+    AimRect new_r = aim_rect_make(l->offset_x + local_bbox.x, l->offset_y + local_bbox.y,
+                                  local_bbox.w, local_bbox.h);
+    doc->modified = true;
+    if (!aim_rect_empty(old_r)) aim_doc_mark_dirty(doc, old_r);
+    if (!aim_rect_empty(new_r)) aim_doc_mark_dirty(doc, new_r);
+}
+
 void aim_doc_set_layer_offset(AimDocument *doc, int32_t index, int32_t ox, int32_t oy) {
     if (!doc || index < 0 || index >= doc->layer_count) return;
-    if (doc->layers[index]->locked) return;
-    if (doc->layers[index]->offset_x == ox && doc->layers[index]->offset_y == oy) return;
-    doc->layers[index]->offset_x = ox;
-    doc->layers[index]->offset_y = oy;
-    doc->modified = true;
-    aim_doc_mark_all_dirty(doc);
+    AimLayer *l = doc->layers[index];
+    aim_doc_set_layer_offset_tight(doc, index, ox, oy, aim_rect_make(0, 0, l->width, l->height));
 }
 
 void aim_doc_set_layer_locked(AimDocument *doc, int32_t index, bool locked) {
@@ -738,57 +990,108 @@ void aim_doc_layer_set_editing_mask(AimDocument *doc, int32_t index, bool editin
     layer->editing_mask = (layer->mask != NULL) && editing;
 }
 
+bool aim_doc_resize_surfaces(AimDocument *doc, int32_t new_w, int32_t new_h) {
+    if (!doc || new_w <= 0 || new_h <= 0 || new_w > 4096 || new_h > 4096) return false;
+    return doc_realloc_buffers(doc, new_w, new_h);
+}
+
+void aim_doc_invalidate_caches(AimDocument *doc) {
+    if (!doc) return;
+    size_t tcnt = (size_t)doc->tile_cols * (size_t)doc->tile_rows;
+    if (doc->below_tile_valid && tcnt > 0) memset(doc->below_tile_valid, 0, tcnt);
+    if (doc->above_tile_state && tcnt > 0) memset(doc->above_tile_state, 0, tcnt);
+    doc->cache_active_layer = -1;
+}
+
+void aim_doc_get_cache_stats(const AimDocument *doc, uint32_t *hits, uint32_t *misses) {
+    if (hits)   *hits   = doc ? doc->cache_hits   : 0;
+    if (misses) *misses = doc ? doc->cache_misses : 0;
+}
+
 void aim_doc_mark_dirty(AimDocument *doc, AimRect rect) {
     if (!doc) return;
     AimRect clipped = aim_rect_clip(rect, doc->width, doc->height);
     if (aim_rect_empty(clipped)) return;
     doc->dirty = aim_rect_union(doc->dirty, clipped);
+    if (doc->tile_dirty && doc->tile_cols > 0 && doc->tile_rows > 0) {
+        int32_t tx0 = clipped.x >> AIM_TILE_SHIFT;
+        int32_t ty0 = clipped.y >> AIM_TILE_SHIFT;
+        int32_t tx1 = (clipped.x + clipped.w - 1) >> AIM_TILE_SHIFT;
+        int32_t ty1 = (clipped.y + clipped.h - 1) >> AIM_TILE_SHIFT;
+        if (tx0 < 0) tx0 = 0;
+        if (ty0 < 0) ty0 = 0;
+        if (tx1 >= doc->tile_cols) tx1 = doc->tile_cols - 1;
+        if (ty1 >= doc->tile_rows) ty1 = doc->tile_rows - 1;
+        for (int32_t ty = ty0; ty <= ty1; ty++) {
+            memset(doc->tile_dirty + (size_t)ty * (size_t)doc->tile_cols + (size_t)tx0,
+                   1, (size_t)(tx1 - tx0 + 1));
+        }
+    }
 }
 
 void aim_doc_mark_all_dirty(AimDocument *doc) {
     if (!doc) return;
     doc->dirty = aim_rect_make(0, 0, doc->width, doc->height);
+    if (doc->tile_dirty && doc->tile_cols > 0 && doc->tile_rows > 0) {
+        memset(doc->tile_dirty, 1, (size_t)doc->tile_cols * (size_t)doc->tile_rows);
+    }
 }
 
-AimRect aim_doc_composite(AimDocument *doc) {
-    if (!doc) return aim_rect_make(0, 0, 0, 0);
-    AimRect r = aim_rect_clip(doc->dirty, doc->width, doc->height);
-    if (aim_rect_empty(r)) return aim_rect_make(0, 0, 0, 0);
+static uint32_t hash_layer_range(const AimDocument *doc, int32_t lo, int32_t hi) {
+    uint32_t h = 2166136261U;
+    for (int32_t i = lo; i < hi; i++) {
+        const AimLayer *l = doc->layers[i];
+        uintptr_t lp = (uintptr_t)l;
+        h = (h ^ (uint32_t)lp) * 16777619U;
+        if (!l) continue;
+        h = (h ^ (uint32_t)(l->width << 16 | (l->height & 0xFFFF))) * 16777619U;
+        h = (h ^ (uint32_t)(l->offset_x ^ (l->offset_y << 11))) * 16777619U;
+        uint32_t props = ((uint32_t)l->opacity) |
+                         ((uint32_t)l->blend_mode << 8) |
+                         ((uint32_t)(l->visible ? 1U : 0U) << 16) |
+                         ((uint32_t)(l->mask_enabled ? 1U : 0U) << 17);
+        h = (h ^ props) * 16777619U;
+        h = (h ^ (uint32_t)(uintptr_t)l->mask) * 16777619U;
+    }
+    return h;
+}
 
-    const AimMathOps *ops = aim_math_get();
-
-    /* Fast path: if the first visible layer is unmasked at 100% opacity and
-     * fully covers the dirty rect, memcpy it directly and skip memset + blend! */
-    int32_t start_li = 0;
+static void composite_layer_range_ex(AimPixel *dst_buf, int32_t dst_stride,
+                                     const AimDocument *doc, int32_t lo, int32_t hi,
+                                     AimRect r, const AimMathOps *ops, bool clear_first,
+                                     int32_t y_step) {
+    int32_t start_li = lo;
     bool seeded = false;
-    for (int32_t li = 0; li < doc->layer_count; li++) {
-        const AimLayer *layer = doc->layers[li];
-        if (!layer || !layer->visible || layer->opacity == 0) continue;
-        bool use_mask = (layer->mask != NULL) && layer->mask_enabled;
-        if (!use_mask && layer->opacity == 255U &&
-            layer->offset_x <= r.x && layer->offset_y <= r.y &&
-            layer->offset_x + layer->width  >= r.x + r.w &&
-            layer->offset_y + layer->height >= r.y + r.h) {
-            for (int32_t y = r.y; y < r.y + r.h; y++) {
-                AimPixel *dst_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)r.x;
-                const AimPixel *src_row = layer->pixels + (size_t)(y - layer->offset_y) * (size_t)layer->width
-                                        + (size_t)(r.x - layer->offset_x);
-                memcpy(dst_row, src_row, (size_t)r.w * sizeof(AimPixel));
+
+    if (clear_first) {
+        for (int32_t li = lo; li < hi; li++) {
+            const AimLayer *layer = doc->layers[li];
+            if (!layer || !layer->visible || layer->opacity == 0) continue;
+            bool use_mask = (layer->mask != NULL) && layer->mask_enabled;
+            if (!use_mask && layer->opacity == 255U &&
+                layer->offset_x <= r.x && layer->offset_y <= r.y &&
+                layer->offset_x + layer->width  >= r.x + r.w &&
+                layer->offset_y + layer->height >= r.y + r.h) {
+                for (int32_t y = r.y; y < r.y + r.h; y += y_step) {
+                    AimPixel *dst_row = dst_buf + (size_t)y * (size_t)dst_stride + (size_t)r.x;
+                    const AimPixel *src_row = layer->pixels + (size_t)(y - layer->offset_y) * (size_t)layer->width
+                                            + (size_t)(r.x - layer->offset_x);
+                    memcpy(dst_row, src_row, (size_t)r.w * sizeof(AimPixel));
+                }
+                start_li = li + 1;
+                seeded = true;
             }
-            start_li = li + 1;
-            seeded = true;
+            break;
         }
-        break;
-    }
-
-    if (!seeded) {
-        for (int32_t y = r.y; y < r.y + r.h; y++) {
-            AimPixel *row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)r.x;
-            memset(row, 0, (size_t)r.w * sizeof(AimPixel));
+        if (!seeded) {
+            for (int32_t y = r.y; y < r.y + r.h; y += y_step) {
+                AimPixel *row = dst_buf + (size_t)y * (size_t)dst_stride + (size_t)r.x;
+                memset(row, 0, (size_t)r.w * sizeof(AimPixel));
+            }
         }
     }
 
-    for (int32_t li = start_li; li < doc->layer_count; li++) {
+    for (int32_t li = start_li; li < hi; li++) {
         const AimLayer *layer = doc->layers[li];
         if (!layer || !layer->visible || layer->opacity == 0) continue;
 
@@ -798,8 +1101,10 @@ AimRect aim_doc_composite(AimDocument *doc) {
         if (aim_rect_empty(isect)) continue;
 
         bool use_mask = (layer->mask != NULL) && layer->mask_enabled;
-        for (int32_t y = isect.y; y < isect.y + isect.h; y++) {
-            AimPixel *dst_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)isect.x;
+        int32_t y_start = isect.y;
+        if (y_step == 2 && ((y_start - r.y) & 1)) y_start++;
+        for (int32_t y = y_start; y < isect.y + isect.h; y += y_step) {
+            AimPixel *dst_row = dst_buf + (size_t)y * (size_t)dst_stride + (size_t)isect.x;
             size_t loff = (size_t)(y - layer->offset_y) * (size_t)layer->width
                         + (size_t)(isect.x - layer->offset_x);
             const AimPixel *src_row = layer->pixels + loff;
@@ -807,20 +1112,219 @@ AimRect aim_doc_composite(AimDocument *doc) {
             ops->blend_row(dst_row, src_row, m_row, isect.w, layer->blend_mode, layer->opacity);
         }
     }
+}
 
+static void composite_layer_range(AimPixel *dst_buf, int32_t dst_stride,
+                                  const AimDocument *doc, int32_t lo, int32_t hi,
+                                  AimRect r, const AimMathOps *ops, bool clear_first) {
+    composite_layer_range_ex(dst_buf, dst_stride, doc, lo, hi, r, ops, clear_first, 1);
+}
+
+static bool rect_is_transparent(const AimPixel *buf, int32_t stride, AimRect r) {
     for (int32_t y = r.y; y < r.y + r.h; y++) {
-        const AimPixel *comp_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)r.x;
-        AimPixel *disp_row = doc->display + (size_t)y * (size_t)doc->width + (size_t)r.x;
-        if (doc->show_checkerboard) {
-            ops->composite_checker_row(disp_row, comp_row, r.w, r.x, y);
+        const AimPixel *row = buf + (size_t)y * (size_t)stride + (size_t)r.x;
+        for (int32_t x = 0; x < r.w; x++) {
+            if (row[x].a != 0U) return false;
+        }
+    }
+    return true;
+}
+
+AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool half_y) {
+    if (!doc) return aim_rect_make(0, 0, 0, 0);
+    AimRect full_dirty = aim_rect_clip(doc->dirty, doc->width, doc->height);
+    if (aim_rect_empty(full_dirty)) return aim_rect_make(0, 0, 0, 0);
+
+    bool is_clipped = !aim_rect_empty(clip_rect);
+    AimRect r = is_clipped ? aim_rect_intersect(full_dirty, aim_rect_clip(clip_rect, doc->width, doc->height))
+                           : full_dirty;
+    if (aim_rect_empty(r)) return aim_rect_make(0, 0, 0, 0);
+    int32_t y_step = half_y ? 2 : 1;
+
+    const AimMathOps *ops = aim_math_get();
+    int32_t act = doc->active_layer;
+    size_t tcnt = (size_t)doc->tile_cols * (size_t)doc->tile_rows;
+    bool use_split = (!doc->disable_cache && doc->layer_count >= 2 &&
+                      act >= 0 && act < doc->layer_count &&
+                      doc->tile_dirty != NULL && tcnt > 0);
+
+    bool use_below = false;
+    bool use_above = false;
+
+    if (use_split) {
+        size_t px_cnt = (size_t)doc->width * (size_t)doc->height;
+        uint32_t bsig = (act > 0) ? hash_layer_range(doc, 0, act) : 0U;
+        uint32_t asig = (act + 1 < doc->layer_count) ? hash_layer_range(doc, act + 1, doc->layer_count) : 0U;
+
+        if (doc->cache_w != doc->width || doc->cache_h != doc->height ||
+            doc->cache_active_layer != act || doc->cache_layer_count != doc->layer_count) {
+            if (doc->below_tile_valid) memset(doc->below_tile_valid, 0, tcnt);
+            if (doc->above_tile_state) memset(doc->above_tile_state, 0, tcnt);
+            doc->cache_w = doc->width;
+            doc->cache_h = doc->height;
+            doc->cache_active_layer = act;
+            doc->cache_layer_count = doc->layer_count;
+            doc->below_sig = bsig;
+            doc->above_sig = asig;
+
+            /* Above-cache is exact & beneficial when >= 2 visible Normal layers sit above active */
+            int32_t vis_above = 0;
+            bool all_normal = true;
+            for (int32_t li = act + 1; li < doc->layer_count; li++) {
+                const AimLayer *l = doc->layers[li];
+                if (!l || !l->visible || l->opacity == 0) continue;
+                vis_above++;
+                if (l->blend_mode != AIM_BLEND_NORMAL) { all_normal = false; break; }
+            }
+            doc->above_can_cache = (vis_above >= 2 && all_normal);
         } else {
-            for (int32_t x = 0; x < r.w; x++) disp_row[x] = doc->backdrop_color;
-            ops->blend_row(disp_row, comp_row, NULL, r.w, AIM_BLEND_NORMAL, 255);
+            if (bsig != doc->below_sig) {
+                if (doc->below_tile_valid) memset(doc->below_tile_valid, 0, tcnt);
+                doc->below_sig = bsig;
+            }
+            if (asig != doc->above_sig) {
+                if (doc->above_tile_state) memset(doc->above_tile_state, 0, tcnt);
+                doc->above_sig = asig;
+                int32_t vis_above = 0;
+                bool all_normal = true;
+                for (int32_t li = act + 1; li < doc->layer_count; li++) {
+                    const AimLayer *l = doc->layers[li];
+                    if (!l || !l->visible || l->opacity == 0) continue;
+                    vis_above++;
+                    if (l->blend_mode != AIM_BLEND_NORMAL) { all_normal = false; break; }
+                }
+                doc->above_can_cache = (vis_above >= 2 && all_normal);
+            }
+        }
+
+        if (act > 0) {
+            if (!doc->below_cache) {
+                doc->below_cache = (AimPixel *)malloc(px_cnt * sizeof(AimPixel));
+            }
+            if (!doc->below_tile_valid) {
+                doc->below_tile_valid = (uint8_t *)calloc(tcnt, 1);
+            }
+            use_below = (doc->below_cache != NULL && doc->below_tile_valid != NULL);
+        }
+        if (doc->above_can_cache) {
+            if (!doc->above_cache) {
+                doc->above_cache = (AimPixel *)malloc(px_cnt * sizeof(AimPixel));
+            }
+            if (!doc->above_tile_state) {
+                doc->above_tile_state = (uint8_t *)calloc(tcnt, 1);
+            }
+            use_above = (doc->above_cache != NULL && doc->above_tile_state != NULL);
         }
     }
 
-    doc->dirty = aim_rect_make(0, 0, 0, 0);
+    int32_t tx0 = r.x >> AIM_TILE_SHIFT;
+    int32_t ty0 = r.y >> AIM_TILE_SHIFT;
+    int32_t tx1 = (r.x + r.w - 1) >> AIM_TILE_SHIFT;
+    int32_t ty1 = (r.y + r.h - 1) >> AIM_TILE_SHIFT;
+
+    for (int32_t ty = ty0; ty <= ty1; ty++) {
+        int32_t tile_y = ty << AIM_TILE_SHIFT;
+        int32_t tile_h = doc->height - tile_y;
+        if (tile_h > AIM_TILE_SIZE) tile_h = AIM_TILE_SIZE;
+
+        for (int32_t tx = tx0; tx <= tx1; tx++) {
+            size_t ti = (size_t)ty * (size_t)doc->tile_cols + (size_t)tx;
+            if (doc->tile_dirty && !doc->tile_dirty[ti]) continue;
+
+            int32_t tile_x = tx << AIM_TILE_SHIFT;
+            int32_t tile_w = doc->width - tile_x;
+            if (tile_w > AIM_TILE_SIZE) tile_w = AIM_TILE_SIZE;
+
+            AimRect tr_full = aim_rect_make(tile_x, tile_y, tile_w, tile_h);
+            AimRect tr = aim_rect_intersect(tr_full, r);
+            if (aim_rect_empty(tr)) continue;
+
+            /* Clear tile_dirty for tiles we just rendered so consecutive drag frames
+             * never snowball an ever-growing dirty bounding box! */
+            if (doc->tile_dirty) {
+                doc->tile_dirty[ti] = 0;
+            }
+
+            if (use_split) {
+                /* 1. Seed tile from below_cache [0 .. act - 1] (or clear if act == 0) */
+                if (use_below) {
+                    if (!doc->below_tile_valid[ti]) {
+                        composite_layer_range(doc->below_cache, doc->width, doc, 0, act,
+                                              tr_full, ops, true);
+                        doc->below_tile_valid[ti] = 1;
+                        doc->cache_misses++;
+                    } else {
+                        doc->cache_hits++;
+                    }
+                    for (int32_t y = tr.y; y < tr.y + tr.h; y += y_step) {
+                        AimPixel *dst_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)tr.x;
+                        const AimPixel *src_row = doc->below_cache + (size_t)y * (size_t)doc->width + (size_t)tr.x;
+                        memcpy(dst_row, src_row, (size_t)tr.w * sizeof(AimPixel));
+                    }
+                } else {
+                    composite_layer_range_ex(doc->composite, doc->width, doc, 0, act,
+                                             tr, ops, true, y_step);
+                }
+
+                /* 2. Blend active layer */
+                composite_layer_range_ex(doc->composite, doc->width, doc, act, act + 1,
+                                         tr, ops, false, y_step);
+
+                /* 3. Blend layers above active (using above_cache when >=2 Normal layers) */
+                if (act + 1 < doc->layer_count) {
+                    if (use_above) {
+                        if (doc->above_tile_state[ti] == 0) {
+                            composite_layer_range(doc->above_cache, doc->width, doc,
+                                                  act + 1, doc->layer_count, tr_full, ops, true);
+                            doc->above_tile_state[ti] =
+                                rect_is_transparent(doc->above_cache, doc->width, tr_full) ? 2 : 1;
+                        }
+                        if (doc->above_tile_state[ti] == 1) {
+                            for (int32_t y = tr.y; y < tr.y + tr.h; y += y_step) {
+                                AimPixel *dst_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)tr.x;
+                                const AimPixel *src_row = doc->above_cache + (size_t)y * (size_t)doc->width + (size_t)tr.x;
+                                ops->blend_row(dst_row, src_row, NULL, tr.w, AIM_BLEND_NORMAL, 255);
+                            }
+                        }
+                    } else {
+                        composite_layer_range_ex(doc->composite, doc->width, doc,
+                                                 act + 1, doc->layer_count, tr, ops, false, y_step);
+                    }
+                }
+            } else {
+                composite_layer_range_ex(doc->composite, doc->width, doc, 0, doc->layer_count,
+                                         tr, ops, true, y_step);
+            }
+
+            /* 4. Update display buffer for this tile only */
+            for (int32_t y = tr.y; y < tr.y + tr.h; y += y_step) {
+                const AimPixel *comp_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)tr.x;
+                AimPixel *disp_row = doc->display + (size_t)y * (size_t)doc->width + (size_t)tr.x;
+                if (doc->show_checkerboard) {
+                    ops->composite_checker_row(disp_row, comp_row, tr.w, tr.x, y);
+                } else {
+                    for (int32_t x = 0; x < tr.w; x++) disp_row[x] = doc->backdrop_color;
+                    ops->blend_row(disp_row, comp_row, NULL, tr.w, AIM_BLEND_NORMAL, 255);
+                }
+                if (y_step == 2 && y + 1 < tr.y + tr.h) {
+                    AimPixel *next_disp = doc->display + (size_t)(y + 1) * (size_t)doc->width + (size_t)tr.x;
+                    memcpy(next_disp, disp_row, (size_t)tr.w * sizeof(AimPixel));
+                }
+            }
+        }
+    }
+
+    if (!is_clipped ||
+        (r.x <= full_dirty.x && r.y <= full_dirty.y &&
+         r.x + r.w >= full_dirty.x + full_dirty.w &&
+         r.y + r.h >= full_dirty.y + full_dirty.h)) {
+        doc->dirty = aim_rect_make(0, 0, 0, 0);
+    }
     return r;
+}
+
+AimRect aim_doc_composite(AimDocument *doc) {
+    return aim_doc_composite_viewport(doc, aim_rect_make(0, 0, 0, 0), false);
 }
 
 /* ---------- Selection Mask Operations ---------- */
@@ -1214,6 +1718,7 @@ bool aim_doc_undo_commit(AimDocument *doc) {
     doc->undo_pos++;
     doc->undo_count = doc->undo_pos;
     doc->modified = true;
+    enforce_undo_budget(doc);
     return true;
 }
 
@@ -1221,6 +1726,10 @@ bool aim_doc_undo(AimDocument *doc) {
     if (!doc || doc->undo_pos <= 0) return false;
     doc->undo_pos--;
     AimUndoEntry *e = &doc->undo_stack[doc->undo_pos];
+    if (e->swapped && !undo_entry_swap_in(e)) {
+        doc->undo_pos++;
+        return false;
+    }
 
     if (e->kind == AIM_UNDO_PIXEL_REGION) {
         if (e->layer_index < 0 || e->layer_index >= doc->layer_count) return false;
@@ -1229,6 +1738,7 @@ bool aim_doc_undo(AimDocument *doc) {
         bool ok = rle_decompress(&e->before_rle, (uint8_t *)tmp, sizeof(AimPixel));
         if (ok) {
             restore_layer_rect(doc->layers[e->layer_index], e->rect, tmp);
+            if (e->layer_index != doc->active_layer) aim_doc_invalidate_caches(doc);
             aim_doc_mark_dirty(doc, e->rect);
         }
         free(tmp);
@@ -1240,6 +1750,7 @@ bool aim_doc_undo(AimDocument *doc) {
         bool ok = rle_decompress(&e->before_rle, tmp, 1);
         if (ok) {
             restore_mask_rect(doc->layers[e->layer_index], e->rect, tmp);
+            if (e->layer_index != doc->active_layer) aim_doc_invalidate_caches(doc);
             aim_doc_mark_dirty(doc, e->rect);
         }
         free(tmp);
@@ -1250,6 +1761,7 @@ bool aim_doc_undo(AimDocument *doc) {
         if (e->layer_index < 0 || e->layer_index >= doc->layer_count) return false;
         doc->layers[e->layer_index]->offset_x = e->old_ox;
         doc->layers[e->layer_index]->offset_y = e->old_oy;
+        if (e->layer_index != doc->active_layer) aim_doc_invalidate_caches(doc);
         aim_doc_mark_all_dirty(doc);
         return true;
     }
@@ -1259,6 +1771,7 @@ bool aim_doc_undo(AimDocument *doc) {
 bool aim_doc_redo(AimDocument *doc) {
     if (!doc || doc->undo_pos >= doc->undo_count) return false;
     AimUndoEntry *e = &doc->undo_stack[doc->undo_pos];
+    if (e->swapped && !undo_entry_swap_in(e)) return false;
     bool ok = false;
 
     if (e->kind == AIM_UNDO_PIXEL_REGION) {
@@ -1266,6 +1779,7 @@ bool aim_doc_redo(AimDocument *doc) {
             AimPixel *tmp = (AimPixel *)malloc(e->after_rle.raw_size);
             if (tmp && rle_decompress(&e->after_rle, (uint8_t *)tmp, sizeof(AimPixel))) {
                 restore_layer_rect(doc->layers[e->layer_index], e->rect, tmp);
+                if (e->layer_index != doc->active_layer) aim_doc_invalidate_caches(doc);
                 aim_doc_mark_dirty(doc, e->rect);
                 ok = true;
             }
@@ -1276,6 +1790,7 @@ bool aim_doc_redo(AimDocument *doc) {
             uint8_t *tmp = (uint8_t *)malloc(e->after_rle.raw_size);
             if (tmp && rle_decompress(&e->after_rle, tmp, 1)) {
                 restore_mask_rect(doc->layers[e->layer_index], e->rect, tmp);
+                if (e->layer_index != doc->active_layer) aim_doc_invalidate_caches(doc);
                 aim_doc_mark_dirty(doc, e->rect);
                 ok = true;
             }
@@ -1287,6 +1802,7 @@ bool aim_doc_redo(AimDocument *doc) {
         if (e->layer_index >= 0 && e->layer_index < doc->layer_count) {
             doc->layers[e->layer_index]->offset_x = e->new_ox;
             doc->layers[e->layer_index]->offset_y = e->new_oy;
+            if (e->layer_index != doc->active_layer) aim_doc_invalidate_caches(doc);
             aim_doc_mark_all_dirty(doc);
             ok = true;
         }
@@ -1309,24 +1825,11 @@ const char *aim_doc_undo_label(const AimDocument *doc) {
     return doc->undo_stack[doc->undo_pos - 1].label;
 }
 
-static size_t snap_bytes(const AimDocSnapshot *s, bool raw) {
-    if (!s) return 0;
-    size_t sum = 0;
-    for (int32_t i = 0; i < s->layer_count; i++) {
-        if (!s->layers[i]) continue;
-        sum += raw ? s->layers[i]->pixels_rle.raw_size : s->layers[i]->pixels_rle.comp_size;
-        sum += raw ? s->layers[i]->mask_rle.raw_size   : s->layers[i]->mask_rle.comp_size;
-    }
-    return sum;
-}
-
 size_t aim_doc_undo_memory_bytes(const AimDocument *doc) {
     if (!doc) return 0;
     size_t total = 0;
     for (int32_t i = 0; i < doc->undo_count; i++) {
-        const AimUndoEntry *e = &doc->undo_stack[i];
-        total += e->before_rle.comp_size + e->after_rle.comp_size;
-        total += snap_bytes(e->before_snap, false) + snap_bytes(e->after_snap, false);
+        total += undo_entry_ram_bytes(&doc->undo_stack[i]);
     }
     return total;
 }
@@ -1337,9 +1840,25 @@ size_t aim_doc_undo_raw_bytes(const AimDocument *doc) {
     for (int32_t i = 0; i < doc->undo_count; i++) {
         const AimUndoEntry *e = &doc->undo_stack[i];
         total += e->before_rle.raw_size + e->after_rle.raw_size;
-        total += snap_bytes(e->before_snap, true) + snap_bytes(e->after_snap, true);
+        total += snap_bytes_internal(e->before_snap, true) + snap_bytes_internal(e->after_snap, true);
     }
     return total;
+}
+
+size_t aim_doc_undo_disk_bytes(const AimDocument *doc) {
+    if (!doc) return 0;
+    size_t total = 0;
+    for (int32_t i = 0; i < doc->undo_count; i++) {
+        if (doc->undo_stack[i].swapped) total += doc->undo_stack[i].swap_bytes;
+    }
+    return total;
+}
+
+void aim_doc_set_undo_budget(AimDocument *doc, size_t max_ram_bytes, bool disk_swap) {
+    if (!doc) return;
+    doc->undo_mem_limit = max_ram_bytes;
+    doc->undo_disk_swap = disk_swap;
+    enforce_undo_budget(doc);
 }
 
 AimPixel aim_doc_sample_pixel(const AimDocument *doc, int32_t x, int32_t y) {

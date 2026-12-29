@@ -76,7 +76,7 @@ AMIGA_COMMON     := -std=c99 -O2 -Wall -Wextra -noixemul -Iinclude
 AMIGA_INT_FLAGS  := $(AMIGA_COMMON) -m68020 -msoft-float
 AMIGA_FPU_FLAGS  := $(AMIGA_COMMON) -m68020 -m68881
 
-AMIGA_CORE_OBJS := $(patsubst %.c,$(BUILD_AMIGA)/%.o,$(CORE_INT_SRCS))
+AMIGA_CORE_OBJS := $(patsubst %.c,$(BUILD_AMIGA)/%.o,$(CORE_INT_SRCS)) $(BUILD_AMIGA)/src/core/aim_math_m68k.o
 AMIGA_FPU_OBJ   := $(BUILD_AMIGA)/src/core/aim_math_fpu.o
 AMIGA_UI_OBJS   := $(patsubst %.c,$(BUILD_AMIGA)/%.o,$(AMIGA_UI_SRCS))
 AMIGA_TEST_OBJ  := $(BUILD_AMIGA)/tests/bench_amiga.o
@@ -85,6 +85,10 @@ ALL_HDRS        := $(wildcard include/*.h src/amiga/*.h)
 $(BUILD_AMIGA)/%.o: %.c $(ALL_HDRS)
 	@mkdir -p $(dir $@)
 	$(AMIGA_CC) $(AMIGA_INT_FLAGS) -c $< -o $@
+
+$(BUILD_AMIGA)/src/core/aim_math_m68k.o: src/core/aim_math_m68k.S
+	@mkdir -p $(dir $@)
+	$(AMIGA_CC) -m68020 -msoft-float -c $< -o $@
 
 $(AMIGA_FPU_OBJ): $(CORE_FPU_SRC) $(ALL_HDRS)
 	@mkdir -p $(dir $@)

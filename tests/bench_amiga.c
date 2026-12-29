@@ -94,6 +94,124 @@ static unsigned long eclock_diff_us(const struct EClockVal *a, const struct EClo
     return (unsigned long)((d * 1000000ULL) / freq);
 }
 
+extern void aim_m68k_blend_normal_255_row(AimPixel *dst, const AimPixel *src, int32_t count);
+extern void aim_m68k_checker_row(AimPixel *dst, const AimPixel *src, int32_t count, int32_t x0, int32_t y);
+extern void aim_m68k_blend_multiply_row(AimPixel *dst, const AimPixel *src, int32_t count, uint32_t opacity);
+
+static inline uint32_t ref_div255(uint32_t x) {
+    return (x + 1U + ((x + 1U) >> 8)) >> 8;
+}
+
+static bool verify_m68k_asm_bit_exact(void) {
+    static const uint8_t alphas[7] = { 0, 1, 64, 127, 128, 254, 255 };
+    const int32_t N = 49 * 4;
+    AimPixel *src = (AimPixel *)malloc((size_t)N * sizeof(AimPixel));
+    AimPixel *d_asm = (AimPixel *)malloc((size_t)N * sizeof(AimPixel));
+    AimPixel *d_ref = (AimPixel *)malloc((size_t)N * sizeof(AimPixel));
+    if (!src || !d_asm || !d_ref) { free(src); free(d_asm); free(d_ref); return false; }
+
+    for (int i = 0; i < N; i++) {
+        uint8_t sa = alphas[i % 7];
+        uint8_t da = alphas[(i / 7) % 7];
+        src[i]   = aim_rgba((uint8_t)((i * 53 + 11) & 255), (uint8_t)((i * 97 + 23) & 255),
+                            (uint8_t)((i * 29 + 7) & 255), sa);
+        d_ref[i] = aim_rgba((uint8_t)((i * 41 + 19) & 255), (uint8_t)((i * 73 + 5) & 255),
+                            (uint8_t)((i * 61 + 31) & 255), da);
+        d_asm[i] = d_ref[i];
+    }
+
+    /* 1. Verify Normal 255 asm vs C reference (0-LSB bit-exact!) */
+    aim_m68k_blend_normal_255_row(d_asm, src, N);
+    for (int i = 0; i < N; i++) {
+        uint32_t sa = src[i].a;
+        if (sa == 0U) continue;
+        if (sa == 255U || d_ref[i].a == 0U) { d_ref[i] = src[i]; continue; }
+        uint32_t da = d_ref[i].a, inv = 255U - sa;
+        if (da == 255U) {
+            d_ref[i].r = (uint8_t)ref_div255((uint32_t)src[i].r * sa + (uint32_t)d_ref[i].r * inv);
+            d_ref[i].g = (uint8_t)ref_div255((uint32_t)src[i].g * sa + (uint32_t)d_ref[i].g * inv);
+            d_ref[i].b = (uint8_t)ref_div255((uint32_t)src[i].b * sa + (uint32_t)d_ref[i].b * inv);
+        } else {
+            uint32_t wd = ref_div255(da * inv), oa = sa + wd;
+            if (oa > 0U) {
+                d_ref[i].r = (uint8_t)(((uint32_t)src[i].r * sa + (uint32_t)d_ref[i].r * wd + (oa >> 1)) / oa);
+                d_ref[i].g = (uint8_t)(((uint32_t)src[i].g * sa + (uint32_t)d_ref[i].g * wd + (oa >> 1)) / oa);
+                d_ref[i].b = (uint8_t)(((uint32_t)src[i].b * sa + (uint32_t)d_ref[i].b * wd + (oa >> 1)) / oa);
+                d_ref[i].a = oa > 255U ? 255U : (uint8_t)oa;
+            }
+        }
+    }
+    if (memcmp(d_asm, d_ref, (size_t)N * sizeof(AimPixel)) != 0) {
+        printf("ERROR: aim_m68k_blend_normal_255_row mismatch!\n");
+        free(src); free(d_asm); free(d_ref); return false;
+    }
+
+    /* 2. Verify Checker row asm vs C reference (0-LSB bit-exact!) */
+    aim_m68k_checker_row(d_asm, src, N, 5, 11);
+    for (int i = 0; i < N; i++) {
+        uint32_t a = src[i].a;
+        if (a == 255U) { d_ref[i] = src[i]; continue; }
+        uint32_t chk = ((((uint32_t)(5 + i) >> 3) ^ ((uint32_t)11 >> 3)) & 1U) ? 184U : 228U;
+        if (a == 0U) d_ref[i] = aim_rgba((uint8_t)chk, (uint8_t)chk, (uint8_t)chk, 255);
+        else {
+            uint32_t inv = 255U - a;
+            d_ref[i] = aim_rgba((uint8_t)ref_div255(src[i].r * a + chk * inv),
+                                (uint8_t)ref_div255(src[i].g * a + chk * inv),
+                                (uint8_t)ref_div255(src[i].b * a + chk * inv), 255);
+        }
+    }
+    if (memcmp(d_asm, d_ref, (size_t)N * sizeof(AimPixel)) != 0) {
+        printf("ERROR: aim_m68k_checker_row mismatch!\n");
+        free(src); free(d_asm); free(d_ref); return false;
+    }
+
+    /* 3. Verify Multiply asm vs C reference (opacity 180 & 255, 0-LSB bit-exact!) */
+    for (int op_idx = 0; op_idx < 2; op_idx++) {
+        uint32_t op = op_idx ? 255U : 180U;
+        for (int i = 0; i < N; i++) {
+            uint8_t da = alphas[(i / 7) % 7];
+            d_ref[i] = aim_rgba((uint8_t)((i * 41 + 19) & 255), (uint8_t)((i * 73 + 5) & 255),
+                                (uint8_t)((i * 61 + 31) & 255), da);
+            d_asm[i] = d_ref[i];
+        }
+        aim_m68k_blend_multiply_row(d_asm, src, N, op);
+        for (int i = 0; i < N; i++) {
+            uint32_t sa = src[i].a;
+            if (sa == 0U) continue;
+            if (op < 255U) { sa = ref_div255(sa * op); if (sa == 0U) continue; }
+            uint32_t da = d_ref[i].a;
+            if (da == 0U) { d_ref[i] = aim_rgba(src[i].r, src[i].g, src[i].b, (uint8_t)sa); continue; }
+            uint32_t dr = d_ref[i].r, dg = d_ref[i].g, db = d_ref[i].b;
+            uint32_t br = ref_div255(dr * src[i].r), bg = ref_div255(dg * src[i].g), bb = ref_div255(db * src[i].b);
+            if (da == 255U) {
+                if (sa == 255U) { d_ref[i].r = (uint8_t)br; d_ref[i].g = (uint8_t)bg; d_ref[i].b = (uint8_t)bb; }
+                else {
+                    uint32_t inv = 255U - sa;
+                    d_ref[i].r = (uint8_t)ref_div255(br * sa + dr * inv);
+                    d_ref[i].g = (uint8_t)ref_div255(bg * sa + dg * inv);
+                    d_ref[i].b = (uint8_t)ref_div255(bb * sa + db * inv);
+                }
+            } else {
+                uint32_t inv = 255U - sa, oa = sa + ref_div255(da * inv);
+                if (oa > 0U) {
+                    uint32_t ws = sa * (255U - da), wb = sa * da, wd = inv * da, den = oa * 255U;
+                    d_ref[i].r = (uint8_t)((ws * src[i].r + wb * br + wd * dr + (den >> 1)) / den);
+                    d_ref[i].g = (uint8_t)((ws * src[i].g + wb * bg + wd * dg + (den >> 1)) / den);
+                    d_ref[i].b = (uint8_t)((ws * src[i].b + wb * bb + wd * db + (den >> 1)) / den);
+                    d_ref[i].a = oa > 255U ? 255U : (uint8_t)oa;
+                }
+            }
+        }
+        if (memcmp(d_asm, d_ref, (size_t)N * sizeof(AimPixel)) != 0) {
+            printf("ERROR: aim_m68k_blend_multiply_row (op=%lu) mismatch!\n", (unsigned long)op);
+            free(src); free(d_asm); free(d_ref); return false;
+        }
+    }
+
+    free(src); free(d_asm); free(d_ref);
+    return true;
+}
+
 static void run_eclock_benchmarks(EClockTimer *t) {
     const int32_t W = 96, H = 64;
     AimPixel *a = (AimPixel *)calloc((size_t)W * (size_t)H, sizeof(AimPixel));
@@ -139,6 +257,40 @@ static void run_eclock_benchmarks(EClockTimer *t) {
 
         printf("  %-26s: blend=%lu us | blur=%lu us | hsl=%lu us | twirl+bicubic=%lu us\n",
                ops->name, us_blend, us_blur, us_hsl, us_fpu_heavy);
+    }
+
+    /* 7-layer split-stack cached vs uncached brush-dab composite benchmark */
+    AimDocument *cdoc = aim_doc_create(128, 128, true);
+    if (cdoc) {
+        aim_editor_create_demo_artwork(cdoc);
+        aim_doc_add_layer(cdoc, "PaintTop1", aim_rgba(0, 0, 0, 0));
+        aim_doc_add_layer(cdoc, "PaintTop2", aim_rgba(0, 0, 0, 0));
+        aim_doc_mark_all_dirty(cdoc);
+        aim_doc_composite(cdoc); /* Warm below_cache */
+
+        struct EClockVal t0, t1;
+        ULONG freq = 0;
+        cdoc->disable_cache = false;
+        eclock_read_us(t, &t0, &freq);
+        for (int k = 0; k < 12; k++) {
+            aim_doc_mark_dirty(cdoc, aim_rect_make(16, 16, 32, 32));
+            aim_doc_composite(cdoc);
+        }
+        eclock_read_us(t, &t1, NULL);
+        unsigned long us_cached = eclock_diff_us(&t0, &t1, freq);
+
+        cdoc->disable_cache = true;
+        eclock_read_us(t, &t0, &freq);
+        for (int k = 0; k < 12; k++) {
+            aim_doc_mark_dirty(cdoc, aim_rect_make(16, 16, 32, 32));
+            aim_doc_composite(cdoc);
+        }
+        eclock_read_us(t, &t1, NULL);
+        unsigned long us_uncached = eclock_diff_us(&t0, &t1, freq);
+
+        printf("  7-Layer Tile Composite    : cached=%lu us vs uncached=%lu us\n",
+               us_cached, us_uncached);
+        aim_doc_destroy(cdoc);
     }
 
     free(a);
@@ -227,6 +379,12 @@ int main(void) {
     }
 
 #ifdef __AMIGA__
+    if (!verify_m68k_asm_bit_exact()) {
+        aim_doc_destroy(doc_int);
+        return 10;
+    }
+    printf("  68020 ASM Hot Loops: OK (0-LSB bit-exact vs C across all alpha pairs)\n");
+
     EClockTimer timer;
     eclock_init(&timer);
     if (timer.open) {

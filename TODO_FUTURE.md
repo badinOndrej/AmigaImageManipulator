@@ -1,0 +1,73 @@
+# AIM — Future Roadmap & Ideas (v1.2+)
+
+Everything from Milestones 1–7 and the original Nice-to-Haves is shipped in **AIM v1.1.0** (see [TODO.md](TODO.md)). This list tracks potential improvements and next-generation features for future releases.
+
+---
+
+## 1. Performance & Large-Canvas Speedups (Completed)
+- [x] **Split-Stack Composite Cache (Below / Above Active Layer)**: Lazily caches per-tile flattened composites below (`0 .. active-1`) and above (`active+1 .. N-1` for Normal layers, with transparent-tile skip) so painting/editing on a 7+ layer document only re-blends the active layer!
+- [x] **Tiled Dirty-Region Compositor**: 64×64 tile dirty bitmask so disjoint strokes and layer offset drags only composite & blit touched tiles.
+- [x] **Fast Draft Live Preview in Filter Dialogs**: Automatic 2×/3× downsampled (4×–9× fewer pixels) live preview during slider drags across all 18 live-preview filters on large layers (> 256×256), snapping immediately to full resolution on release / Apply.
+- [x] **Hand-Tuned 68020/060 Assembly Hot Loops**: Pure 68020 assembly (`src/core/aim_math_m68k.S`, zero FPU opcodes, 0-LSB bit-exact parity verified under `vamos`) for `Normal` (op=255), `Multiply`, and transparency `Checkerboard` row compositing.
+- [x] **Configurable Undo Memory Budget & Disk Swap**: Configurable Fast RAM budget (`2 MB` / `8 MB` / `32 MB` / `Unlimited`) with optional `T:` disk swap spilling older compressed RLE undo steps to disk and restoring on demand (persisted in `ENVARC:AIM.prefs`, configurable in `Engine` menu).
+
+---
+
+## 2. Painting, Retouching & Typography
+- [ ] **Editable Text Layers (`.AIM` v4)**: Preserve text string, font name, size, alignment, and color as layer metadata so text layers can be edited or re-styled later without re-creating them (with automatic rasterization fallback).
+- [ ] **Dodge, Burn & Sponge Tools**: Local highlight/midtone/shadow exposure and saturation brush tools.
+- [ ] **Healing Brush**: Poisson/seamless texture-matching clone retouching.
+- [ ] **Symmetry Painting**: Toggleable Horizontal, Vertical, and Radial (mandala) live mirror painting guides.
+- [ ] **Bezier Pen / Paths Tool**: Draw smooth cubic Bézier curves with editable control handles; stroke path with active brush or convert path to anti-aliased selection.
+- [ ] **Extended Brush Engine**: Spacing %, Rotation angle, Size/Opacity jitter, live brush tip thumbnail preview in Tools & Options, and multi-tip `.abr` picker (choose any brush from an `.abr` pack instead of only the first).
+- [ ] **Multi-Stop Gradient Editor**: Custom color stops and opacity stops for gradients + saveable presets.
+
+---
+
+## 3. Color & Tone Adjustments
+- [ ] **Curves Tool**: Interactive spline curve editor with live histogram backdrop and independent Master (RGB), Red, Green, Blue, and Alpha channels.
+- [ ] **Color Balance**: Cyan/Red, Magenta/Green, and Yellow/Blue sliders split across Shadows, Midtones, and Highlights.
+- [ ] **Auto Levels / Auto Contrast / Auto White Balance**: One-click histogram stretch and gray-world / white-patch color balancing.
+- [ ] **Threshold, Posterize & Channel Mixer**: Classic stylization and monochrome channel-weighted conversion tools.
+- [ ] **Gradient Map**: Map image luminance to foreground/background or custom gradient ramps.
+
+---
+
+## 4. Layers, Masks & Selections
+- [ ] **Selection Modifiers & Operations**: `Shift` (Add), `Alt` (Subtract), and `Shift+Alt` (Intersect) when using Marquee, Ellipse, Lasso, Polygon, or Magic Wand; plus `Grow`, `Shrink`, `Border`, `Smooth`, and `Selection from Layer Alpha`.
+- [ ] **Animated Marching Ants & Quick Mask Mode**: Smoothly animated selection outline (using a lightweight timer) and rubylith Quick Mask overlay to paint selections directly with the Brush tool.
+- [ ] **Layer Groups / Folders**: Collapsible layer folders with pass-through or isolated blending and group masks.
+- [ ] **Clipping Masks**: Clip a layer's visibility to the alpha channel of the layer directly beneath it.
+- [ ] **Drag-and-Drop Layer Reordering**: Drag rows directly up/down inside the Layers & Masks list instead of clicking Up/Down repeatedly.
+- [ ] **Non-Destructive Adjustment Layers**: Live Levels, Brightness/Contrast, HSL, and Invert layers that can be toggled, masked, or re-edited at any time.
+
+---
+
+## 5. Transforms, Filters & Generators
+- [ ] **Free Transform / Perspective & 4-Corner Warp**: Interactive on-canvas bounding box with corner handles for scale, rotate, skew, and perspective projection.
+- [ ] **More Filters & Stylize Effects**:
+  - Median / Smart Denoise (salt-and-pepper and JPEG artifact cleanup)
+  - Vignette & Chromatic Aberration
+  - Halftone / Newsprint Dots & Dithered Retro Patterns
+  - Seamless Tile Offset (`Filter -> Other -> Offset` with wrap-around for game textures!)
+  - Perlin / Plasma Clouds generator
+  - Oil Paint / Kuwahara painterly filter
+
+---
+
+## 6. AmigaOS Integration & File Formats
+- [ ] **AmigaOS `clipboard.device` IFF-ILBM Support**: Copy & Paste images seamlessly between AIM and other classic Amiga programs (DPaint, PPaint, ImageFX, MultiView, etc.).
+- [ ] **Indexed 2..256-Color Palette Export & Palette Editor**: Export classic ECS/AGA 2/4/8/16/32/64/128/256-color IFF-ILBM, PNG8, and GIF with palette inspection, lockable colors, and Bayer / Floyd-Steinberg / Atkinson dithering.
+- [ ] **Basic `.PSD` Import / Export**: Read and write multi-layer Adobe Photoshop PSD files (layers, names, offsets, opacity, common blend modes) for cross-platform workflows.
+- [ ] **Unsaved-Changes Protection & Recent Files**: Prompt before closing a modified document or quitting, plus a `Project -> Open Recent` submenu stored in `ENVARC:AIM.prefs`.
+- [ ] **ARexx Script Menu & Sample Scripts**: Add an `ARexx` menu (`Run Script...`) and bundle ready-to-use `.rexx` scripts in `Samples/` (batch resize, batch HAM8/PNG converter, thumbnail sheet generator).
+- [ ] **AmigaOS Localization (`locale.library`)**: External `.catalog` support for translated menus, panels, and dialogs.
+
+---
+
+## 7. Studio UI & Ergonomics
+- [ ] **Single-Key Tool Shortcuts**: Classic Photoshop/GIMP keys (`V` Move, `M` Marquee, `L` Lasso, `W` Wand, `C` Crop, `B` Brush, `E` Eraser, `G` Fill/Gradient, `I` Eyedropper, `S` Clone, `T` Text) when no text input gadget is active.
+- [ ] **Rulers, Guides & Pixel Grid**: Toggleable canvas rulers, draggable snap guides, and a subtle pixel grid overlay when zoomed to 400%+.
+- [ ] **Status Info Bar & Navigator Window**: Live cursor `(X, Y)` coordinates, sampled RGBA/Hex color readout, zoom fit-to-window (`Ctrl/Amiga + 0`), and optional bird's-eye minimap window for large canvases.
+- [ ] **Visual Undo History Panel**: Scrollable list of named undo states to jump backward or forward multiple steps in one click.
+- [ ] **Custom UI Themes**: Optional light/classic Amiga Workbench 3.x theme alongside the Dark Studio theme in preferences.

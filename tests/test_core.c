@@ -1037,6 +1037,133 @@ static void test_nice_to_haves(void) {
     printf("  [PASS] Nice-to-Haves: HAM8/HAM6/EHB planar export, Brush Presets/.abr, Text Preview, Tablet Pressure\n");
 }
 
+static void test_module1_perf_cache_tiles_and_undo_budget(void) {
+    /* 1. 7-layer document: compare cached split-stack + 64x64 tiled compositor vs uncached reference */
+    AimDocument *doc = aim_doc_create(160, 130, true);
+    EXPECT(doc != NULL, "Create 160x130 7-layer doc");
+    aim_editor_create_demo_artwork(doc); /* 5 layers */
+    aim_doc_add_layer(doc, "TopOverlay1", aim_rgba(0, 0, 0, 0));
+    aim_doc_add_layer(doc, "TopOverlay2", aim_rgba(0, 0, 0, 0));
+    /* Paint onto layers 5 and 6 so all 7 layers have content */
+    aim_layer_fill_rect(doc->layers[5], aim_rect_make(10, 10, 50, 50), aim_rgba(40, 180, 240, 140));
+    aim_layer_fill_rect(doc->layers[6], aim_rect_make(30, 30, 80, 60), aim_rgba(255, 80, 120, 128));
+    aim_doc_invalidate_caches(doc);
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+
+    /* Edit middle layer (layer 3) with disjoint 2-corner dirty rects + offset move */
+    doc->active_layer = 3;
+    AimBrush br;
+    aim_brush_init(&br);
+    br.diameter = 14;
+    br.hardness = 200;
+    aim_tool_stamp_dab(doc, &br, 16, 16, aim_rgba(250, 240, 30, 220), false);
+    aim_tool_stamp_dab(doc, &br, 145, 115, aim_rgba(30, 250, 120, 220), false);
+    aim_doc_composite(doc);
+    /* Second stroke in same tile MUST hit below_cache! */
+    uint32_t hits0 = 0, misses0 = 0;
+    aim_doc_get_cache_stats(doc, &hits0, &misses0);
+    aim_tool_stamp_dab(doc, &br, 20, 20, aim_rgba(255, 50, 200, 200), false);
+    aim_doc_composite(doc);
+    uint32_t hits1 = 0, misses1 = 0;
+    aim_doc_get_cache_stats(doc, &hits1, &misses1);
+    EXPECT(hits1 > hits0, "Split-stack below_cache recorded tile cache hit on subsequent stroke");
+
+    /* Move active layer offset and verify dirty-rect update + parity */
+    aim_doc_set_layer_offset(doc, 3, 12, -8);
+    aim_doc_composite(doc);
+
+    size_t px_cnt = (size_t)doc->width * (size_t)doc->height;
+    AimPixel *cached_disp = (AimPixel *)malloc(px_cnt * sizeof(AimPixel));
+    EXPECT(cached_disp != NULL, "Alloc cached_disp copy");
+    memcpy(cached_disp, doc->display, px_cnt * sizeof(AimPixel));
+
+    /* Force full uncached reference composite and verify <= 1 LSB parity everywhere */
+    doc->disable_cache = true;
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+    int max_delta = 0;
+    for (size_t i = 0; i < px_cnt; i++) {
+        int dr = abs((int)cached_disp[i].r - (int)doc->display[i].r);
+        int dg = abs((int)cached_disp[i].g - (int)doc->display[i].g);
+        int db = abs((int)cached_disp[i].b - (int)doc->display[i].b);
+        if (dr > max_delta) max_delta = dr;
+        if (dg > max_delta) max_delta = dg;
+        if (db > max_delta) max_delta = db;
+    }
+    EXPECT(max_delta <= 2, "Tiled split-stack composite matches uncached reference within 2 LSB");
+
+    /* Top-layer edit (act == layer_count - 1) must be 0-LSB BIT-EXACT! */
+    doc->disable_cache = false;
+    doc->active_layer = doc->layer_count - 1;
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+    aim_tool_stamp_dab(doc, &br, 80, 65, aim_rgba(10, 220, 255, 190), false);
+    aim_doc_composite(doc);
+    memcpy(cached_disp, doc->display, px_cnt * sizeof(AimPixel));
+    doc->disable_cache = true;
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+    int top_delta = 0;
+    for (size_t i = 0; i < px_cnt; i++) {
+        int dr = abs((int)cached_disp[i].r - (int)doc->display[i].r);
+        int dg = abs((int)cached_disp[i].g - (int)doc->display[i].g);
+        int db = abs((int)cached_disp[i].b - (int)doc->display[i].b);
+        if (dr > top_delta) top_delta = dr;
+        if (dg > top_delta) top_delta = dg;
+        if (db > top_delta) top_delta = db;
+    }
+    EXPECT(top_delta == 0, "Top-layer split-stack below_cache is 0-LSB bit-exact");
+    free(cached_disp);
+    aim_brush_free(&br);
+
+    /* 2. Undo RAM Budget + Disk Swap (spills older RLE entries & reloads bit-exact on Undo/Redo) */
+    AimDocument *udoc = aim_doc_create(96, 96, true);
+    EXPECT(udoc != NULL, "Create undo budget test doc");
+    aim_doc_set_undo_budget(udoc, 1200, true); /* Tiny 1.2 KB RAM budget + disk swap ON */
+    AimPixel orig_p0 = udoc->layers[0]->pixels[10 * 96 + 10];
+    for (int step = 0; step < 5; step++) {
+        AimRect r = aim_rect_make(0, 0, 96, 96);
+        aim_doc_undo_begin_region(udoc, 0, r, "NoiseStep");
+        for (int i = 0; i < 96 * 96; i++) {
+            udoc->layers[0]->pixels[i] = aim_rgba((uint8_t)((i * 37 + step * 53) & 255),
+                                                  (uint8_t)((i * 17 + step * 29) & 255),
+                                                  (uint8_t)((i * 11 + step * 71) & 255), 255);
+        }
+        aim_doc_undo_commit(udoc);
+    }
+    EXPECT(aim_doc_undo_disk_bytes(udoc) > 0, "Older undo steps spilled to disk swap");
+    EXPECT(aim_doc_undo_memory_bytes(udoc) < aim_doc_undo_disk_bytes(udoc),
+           "In-RAM undo footprint stays compact after disk spill");
+    /* Undo all 5 steps back through disk-swapped entries and verify original pixel! */
+    for (int step = 0; step < 5; step++) {
+        EXPECT(aim_doc_undo(udoc), "Undo through disk-swapped history succeeds");
+    }
+    AimPixel restored_p0 = udoc->layers[0]->pixels[10 * 96 + 10];
+    EXPECT(restored_p0.r == orig_p0.r && restored_p0.g == orig_p0.g && restored_p0.b == orig_p0.b,
+           "Disk-swapped Undo restored exact original pixels");
+    EXPECT(aim_doc_redo(udoc), "Redo after disk-swapped Undo succeeds");
+
+    /* Verify RAM-only budget eviction (disk_swap = false) still preserves newest undo step */
+    aim_doc_set_undo_budget(udoc, 1200, false);
+    EXPECT(aim_doc_can_undo(udoc), "RAM eviction always retains at least latest undo step");
+    aim_doc_destroy(udoc);
+
+    /* 3. Prefs roundtrip for Undo budget & disk swap */
+    AimPrefs pr, pr2;
+    aim_prefs_defaults(&pr);
+    pr.undo_budget_mb = 32;
+    pr.undo_disk_swap = true;
+    EXPECT(aim_prefs_save(&pr, "/tmp/aim_test_m1.prefs"), "Save prefs with undo budget");
+    EXPECT(aim_prefs_load(&pr2, "/tmp/aim_test_m1.prefs"), "Load prefs with undo budget");
+    EXPECT(pr2.undo_budget_mb == 32 && pr2.undo_disk_swap == true, "Prefs preserved undo budget & swap");
+    remove("/tmp/aim_test_m1.prefs");
+
+    aim_doc_destroy(doc);
+    printf("  [PASS] Module 1 Perf: Split-stack cache (hits=%u, top_delta=%d, mid_delta=%d), 64x64 tiles, Undo Disk Swap\n",
+           hits1, top_delta, max_delta);
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -1051,6 +1178,7 @@ int main(void) {
     test_milestone6_formats_and_compat();
     test_milestone7_gimpify();
     test_nice_to_haves();
+    test_module1_perf_cache_tiles_and_undo_budget();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

@@ -18,6 +18,8 @@ typedef struct AimPrefs {
     AimWindowGeom win_color;
     AimMathMode math_mode;
     AimPixel swatches[AIM_SWATCH_COUNT];
+    int32_t undo_budget_mb;   /* 0 = unlimited, default 8 MB */
+    bool undo_disk_swap;      /* Spill older RLE undo entries to T: / /tmp */
     bool valid;
 } AimPrefs;
 

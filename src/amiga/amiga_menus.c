@@ -149,6 +149,9 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Force Hardware FPU",    NULL, 0, 0, (APTR)MID_ENG_FPU },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Toggle Tablet Pressure",NULL, 0, 0, (APTR)MID_ENG_TABLET },
+    { NM_ITEM,  (STRPTR)"Undo RAM Budget (Cycle)",NULL,0, 0, (APTR)MID_ENG_UNDO_BUDGET },
+    { NM_ITEM,  (STRPTR)"Toggle Undo Disk Swap (T:)",NULL,0,0,(APTR)MID_ENG_UNDO_SWAP },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Run INT vs FPU Bench...", NULL, 0, 0, (APTR)MID_ENG_BENCH },
     { NM_ITEM,  (STRPTR)"CPU / FPU / RAM Info...", NULL, 0, 0, (APTR)MID_ENG_INFO },
 
@@ -839,25 +842,71 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                                    ? "Intuition TabletData pressure sensitivity: ENABLED"
                                    : "Intuition TabletData pressure sensitivity: DISABLED");
             break;
+        case MID_ENG_UNDO_BUDGET: {
+            int32_t cur = app->prefs.undo_budget_mb;
+            int32_t next = (cur == 2) ? 8 : (cur == 8) ? 32 : (cur == 32) ? 0 : 2;
+            app->prefs.undo_budget_mb = next;
+            size_t lim = (next > 0) ? ((size_t)next * 1024U * 1024U) : 0U;
+            for (int32_t i = 0; i < AIM_MAX_DOCS; i++) {
+                if (app->docs[i].used && app->docs[i].doc) {
+                    aim_doc_set_undo_budget(app->docs[i].doc, lim, app->prefs.undo_disk_swap);
+                }
+            }
+            char msg[128];
+            if (next > 0) {
+                snprintf(msg, sizeof(msg),
+                         "Undo Fast RAM budget set to %ld MB\n(Disk Swap T: %s)",
+                         (long)next, app->prefs.undo_disk_swap ? "ON" : "OFF");
+            } else {
+                snprintf(msg, sizeof(msg), "Undo Fast RAM budget set to Unlimited");
+            }
+            amiga_show_message(app, "Undo Memory Budget", msg);
+            break;
+        }
+        case MID_ENG_UNDO_SWAP: {
+            app->prefs.undo_disk_swap = !app->prefs.undo_disk_swap;
+            size_t lim = (app->prefs.undo_budget_mb > 0)
+                         ? ((size_t)app->prefs.undo_budget_mb * 1024U * 1024U) : 0U;
+            for (int32_t i = 0; i < AIM_MAX_DOCS; i++) {
+                if (app->docs[i].used && app->docs[i].doc) {
+                    aim_doc_set_undo_budget(app->docs[i].doc, lim, app->prefs.undo_disk_swap);
+                }
+            }
+            amiga_show_message(app, "Undo Disk Swap",
+                               app->prefs.undo_disk_swap
+                                   ? "Older RLE undo steps will spill to T: when over budget."
+                                   : "Undo disk swap DISABLED (oldest steps evicted when over budget).");
+            break;
+        }
         case MID_ENG_BENCH:
             run_amiga_benchmark_dialog(app);
             break;
         case MID_ENG_INFO: {
-            char msg[320];
+            char msg[384];
             unsigned long u_comp = (unsigned long)(aim_doc_undo_memory_bytes(doc) / 1024U);
             unsigned long u_raw  = (unsigned long)(aim_doc_undo_raw_bytes(doc) / 1024U);
+            unsigned long u_disk = (unsigned long)(aim_doc_undo_disk_bytes(doc) / 1024U);
+            uint32_t chits = 0, cmiss = 0;
+            aim_doc_get_cache_stats(doc, &chits, &cmiss);
+            char bud_str[24];
+            if (app->prefs.undo_budget_mb > 0) snprintf(bud_str, sizeof(bud_str), "%ld MB", (long)app->prefs.undo_budget_mb);
+            else snprintf(bud_str, sizeof(bud_str), "Unlimited");
             snprintf(msg, sizeof(msg),
                      "Hardware: %s\nFPU Available: %s\nActive Backend: %s\n"
                      "ARexx Port: %s | Open Docs: %ld\n"
                      "Tablet Pressure: %s\n"
-                     "Undo RAM: %lu KB (RLE from %lu KB)",
+                     "Tile Cache: %lu hits / %lu misses\n"
+                     "Undo RAM: %lu KB (raw %lu KB, T: %lu KB)\n"
+                     "Undo Budget: %s | Disk Swap: %s",
                      aim_math_cpu_summary(),
                      aim_math_has_fpu() ? "Yes" : "No",
                      aim_math_get()->name,
                      app->rexx_port_name[0] ? app->rexx_port_name : "Unavailable",
                      (long)amiga_mdi_doc_count(app),
                      app->editor.tablet_pressure_enabled ? "Enabled" : "Disabled",
-                     u_comp, u_raw);
+                     (unsigned long)chits, (unsigned long)cmiss,
+                     u_comp, u_raw, u_disk,
+                     bud_str, app->prefs.undo_disk_swap ? "ON" : "OFF");
             amiga_show_message(app, "Math Engine & System Status", msg);
             break;
         }
