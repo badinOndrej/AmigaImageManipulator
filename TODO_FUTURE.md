@@ -1,6 +1,6 @@
-# AIM — Feature Roadmap (Completed in v2.0.0)
+# AIM — Feature Roadmap (v2.0.0 & Post-v2.0.0)
 
-Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM v1.1.0** (see [TODO.md](TODO.md)), Modules 1–4 shipped in **AIM v1.5.0**, and Modules 5–7 are now shipped in **AIM v2.0.0**.
+Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM v1.1.0** (see [TODO.md](TODO.md)), Modules 1–4 shipped in **AIM v1.5.0**, Modules 5–7 shipped in **AIM v2.0.0**, and Module 8 tracks post-v2.0.0 deep performance work targeting smoother usability on real 68040/68060 + RTG hardware.
 
 ---
 
@@ -79,3 +79,33 @@ Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM
 - [x] **Status Info Bar & Navigator Window**: Live canvas bottom info bar showing cursor `(X, Y)`, live sampled RGBA/Hex swatch & readout, zoom `%`, and doc size; Zoom Fit-to-Window (`View -> Zoom Fit Window`, `Amiga+0` / `Ctrl+0`); and a floating **Navigator** bird's-eye minimap (`View -> Navigator Window`) with click/drag red viewport panning and `- / Fit / 100% / +` zoom buttons.
 - [x] **Visual Undo History Panel**: Scrollable floating **Undo History** panel (`View -> Undo History Window`) showing named undo states with 1-click multi-step jump backward/forward (`aim_doc_undo_jump`) and Undo/Redo buttons.
 - [x] **Custom UI Themes**: Runtime-switchable **Dark Studio**, **Classic Workbench 3.x**, and **Midnight Teal** themes (`View -> UI Theme`), persisted in `ENVARC:AIM.prefs` alongside view options.
+
+---
+
+## 8. Deep 68040 / 68060 & RTG Performance Optimization (Planned)
+Target: substantially lower Fast RAM and Zorro/RTG bus pressure to improve interactive responsiveness on real 25 MHz 68040 and 50 MHz 68060 RTG systems.
+
+### 8.1 RTG Blitter & Native Pixel Format
+- [ ] **Screen-Native RTG Display Buffer**: Query `GetCyberMapAttr(..., CYBRMATTR_PIXFMT)` once per screen and pack the final composited + checkerboard output directly into the screen's native format (`RGB16` / `RGB16PC` 565, `ARGB32`, `BGRA32`, etc.) instead of always calling `WritePixelArray(..., RECTFMT_RGBA)` — eliminating per-pixel CPU format conversion in CyberGraphX/Picasso96 and halving Zorro VRAM bus bandwidth on 16-bit RTG screens.
+- [ ] **Hardware-Accelerated Panning (`ScrollRasterBF` / VRAM Backing Bitmap)**: Shift existing on-screen pixels inside RTG VRAM during canvas panning and only composite/upload the newly exposed edge strip instead of re-blitting the full viewport.
+
+### 8.2 L1 Cache & Compositor Bandwidth
+- [ ] **L1-Cache-Sized Micro-Tile Compositing**: Shrink compositor working tiles from 64×64 (16 KB, overflows 68040 4 KB / 68060 8 KB D-cache) to 32×16 (2 KB) or 32×32 (4 KB) in a single L1-resident scratch buffer, running all layers + checkerboard + native RTG format packing before writing out once.
+- [ ] **Per-Layer Non-Empty Tile Bitmask (Sparse Skipping)**: Maintain a 1-bit-per-tile occupancy bitmask per layer so transparent regions on sparse layers are skipped in a single bit test instead of streaming empty pixels from Fast RAM.
+- [ ] **Split-Stack Cache Support with Groups, Clipping & Adjustment Layers**: Remove the blanket `!doc_has_mod4_layers(doc)` cache bypass in `aim_document.c` so painting/dragging stays `O(1)` whenever the active layer is outside an isolated group (or cache everything below the active group).
+- [ ] **Premultiplied Alpha Pipeline**: Evaluate switching internal layer/composite buffers to premultiplied RGBA to eliminate per-pixel `divu.w` (`~20–44` cycles on 040/060) in semi-transparent `SrcOver` compositing and avoid fringe halos in bilinear/bicubic transforms.
+
+### 8.3 68040 / 68060 CPU & Assembly Tuning
+- [ ] **Eliminate 68040/68060 Unimplemented Instruction Traps (FPSP / ISP)**: Audit `aim_math_fpu.o` and `aim_transform.o` via `objdump` to remove or replace 68881 transcendentals (`fsin`/`fcos`/`fatan`/`fpow`/`flog`/`fexp`) and 64-bit integer `mulu.l`/`divu.l` (`int64_t`) from per-pixel hot loops with 32-bit fixed-point / LUT approximations; consider optional `-m68040` / `-m68060` builds alongside the generic 68020 binary.
+- [ ] **Expand `aim_math_m68k.S` Assembly Hot Loops**: Add pure 68020+ (and 060 dual-issue-friendly unrolled) assembly kernels for:
+  - Brush dab stamping (`stamp_dab` / rotated dab)
+  - `Normal` blend with variable opacity + optional 8-bit layer mask
+  - Zoomed scanline sampler + native RTG format packer (`RGBA -> RGB565 / ARGB32 / BGRA32`)
+  - Separable blur horizontal/vertical passes
+- [ ] **O(1) 3-Pass Sliding-Window Box Blur**: Replace `O(W × H × R)` direct Gaussian blur with a 3-pass sliding-window box blur (`O(W × H)` constant time independent of radius, ~5×–15× faster at medium/large radii).
+
+### 8.4 Interactive Responsiveness & Perceived Speed
+- [ ] **`IDCMP_MOUSEMOVE` Event Coalescing**: Drain queued mouse-move events before compositing/blitting during layer drags, panning, and filter slider scrubs (still recording intermediate stroke segments for brushes) so slow CPUs never accumulate input lag.
+- [ ] **Half-Resolution Working Proxy When Zoomed Out (≤ 50%)**: Composite at half resolution (stride 2) during interactive drags/strokes when viewing large canvases at ≤ 50% zoom, then refine full-res on mouse-up (~4× speedup on large images).
+- [ ] **Viewport-Clipped Lazy Compositing**: Strictly clip interactive dirty compositing to tiles intersecting the visible window viewport, deferring off-screen dirty tiles until scrolled into view or saved/exported.
+- [ ] **Deferred Layer & Navigator Thumbnail Updates**: Throttle/debounce layer-list and Navigator thumbnail refreshes to an idle tick after mouse-up instead of regenerating them synchronously on every edit.
