@@ -399,8 +399,23 @@ typedef enum FilterDlgKind {
     FDLG_NOISE,
     FDLG_BEVEL,
     FDLG_THRESHOLD,
-    FDLG_POSTERIZE
+    FDLG_POSTERIZE,
+    FDLG_LENS_BLUR,
+    FDLG_SELECTIVE_BLUR,
+    FDLG_MEDIAN,
+    FDLG_VIGNETTE,
+    FDLG_CHROMATIC,
+    FDLG_HALFTONE,
+    FDLG_OIL_PAINT,
+    FDLG_TILE_OFFSET,
+    FDLG_CLOUDS
 } FilterDlgKind;
+
+static BOOL filter_has_pivot(FilterDlgKind kind) {
+    return kind == FDLG_RADIAL_BLUR || kind == FDLG_TWIRL || kind == FDLG_PINCH ||
+           kind == FDLG_RIPPLE || kind == FDLG_SHEAR || kind == FDLG_LENS_FLARE ||
+           kind == FDLG_VIGNETTE || kind == FDLG_CHROMATIC;
+}
 
 static void format_filter_slider_label(FilterDlgKind kind, int idx, int32_t val,
                                        char *buf, size_t sz) {
@@ -454,9 +469,8 @@ static void format_filter_slider_label(FilterDlgKind kind, int idx, int32_t val,
         snprintf(buf, sz, "Tile Size: %ld px", (long)val);
         break;
     case FDLG_LENS_FLARE:
-        if (idx == 0)      snprintf(buf, sz, "Center X: %ld%%", (long)val);
-        else if (idx == 1) snprintf(buf, sz, "Center Y: %ld%%", (long)val);
-        else               snprintf(buf, sz, "Flare Radius: %ld%%", (long)val);
+        if (idx == 0) snprintf(buf, sz, "Flare Radius: %ld%%", (long)val);
+        else          snprintf(buf, sz, "Intensity: %ld%%", (long)val);
         break;
     case FDLG_NOISE:
         snprintf(buf, sz, "Noise Strength: %ld", (long)val);
@@ -472,42 +486,91 @@ static void format_filter_slider_label(FilterDlgKind kind, int idx, int32_t val,
     case FDLG_POSTERIZE:
         snprintf(buf, sz, "Posterize Levels: %ld", (long)val);
         break;
+    case FDLG_LENS_BLUR:
+        if (idx == 0)      snprintf(buf, sz, "Bokeh Radius: %ld px", (long)val);
+        else if (idx == 1) snprintf(buf, sz, "Specular Bloom: %ld%%", (long)val);
+        else               snprintf(buf, sz, "Threshold: %ld", (long)val);
+        break;
+    case FDLG_SELECTIVE_BLUR:
+        if (idx == 0) snprintf(buf, sz, "Blur Radius: %ld px", (long)val);
+        else          snprintf(buf, sz, "Edge Threshold: %ld", (long)val);
+        break;
+    case FDLG_MEDIAN:
+        if (idx == 0) snprintf(buf, sz, "Radius: %ld px", (long)val);
+        else          snprintf(buf, sz, "Smart Threshold: %ld", (long)val);
+        break;
+    case FDLG_VIGNETTE:
+        if (idx == 0) snprintf(buf, sz, "Strength: %+ld%%", (long)val);
+        else          snprintf(buf, sz, "Softness: %ld%%", (long)val);
+        break;
+    case FDLG_CHROMATIC:
+        snprintf(buf, sz, "Dispersion: %+ld px", (long)val);
+        break;
+    case FDLG_HALFTONE:
+        if (idx == 0) snprintf(buf, sz, "Cell Size: %ld px", (long)val);
+        else          snprintf(buf, sz, "Screen Angle: %ld deg", (long)val);
+        break;
+    case FDLG_OIL_PAINT:
+        if (idx == 0) snprintf(buf, sz, "Brush Radius: %ld px", (long)val);
+        else          snprintf(buf, sz, "Color Levels: %ld%s", (long)val, val < 2 ? " (Off)" : "");
+        break;
+    case FDLG_TILE_OFFSET:
+        if (idx == 0) snprintf(buf, sz, "Offset X: %+ld px", (long)val);
+        else          snprintf(buf, sz, "Offset Y: %+ld px", (long)val);
+        break;
+    case FDLG_CLOUDS:
+        if (idx == 0)      snprintf(buf, sz, "Noise Scale: %ld px", (long)val);
+        else if (idx == 1) snprintf(buf, sz, "Octaves: %ld", (long)val);
+        else               snprintf(buf, sz, "Random Seed: %ld", (long)val);
+        break;
     }
 }
 
-static void apply_filter_kind(AimDocument *doc, FilterDlgKind kind,
-                              const int32_t vals[3], int32_t mode_flag) {
+static void apply_filter_kind(AmigaApp *app, AimDocument *doc, FilterDlgKind kind,
+                              const int32_t vals[3], int32_t mode_flag,
+                              int32_t pivot_x, int32_t pivot_y) {
     switch (kind) {
-    case FDLG_BLUR:        aim_filter_gaussian_blur(doc, vals[0] * 128); break;
-    case FDLG_BC:          aim_filter_brightness_contrast(doc, vals[0], vals[1]); break;
-    case FDLG_HSL:         aim_filter_hsl(doc, vals[0], vals[1], vals[2]); break;
-    case FDLG_SHARPEN:     aim_filter_sharpen(doc, vals[0]); break;
-    case FDLG_UNSHARP:     aim_filter_unsharp_mask(doc, vals[0] * 128, vals[1], vals[2]); break;
-    case FDLG_MOTION_BLUR: aim_filter_motion_blur(doc, vals[0], vals[1]); break;
-    case FDLG_RADIAL_BLUR: aim_filter_radial_blur(doc, vals[0], mode_flag != 0); break;
-    case FDLG_TWIRL:       aim_filter_twirl(doc, vals[0]); break;
-    case FDLG_WAVE:        aim_filter_wave(doc, vals[0], vals[1]); break;
-    case FDLG_PINCH:       aim_filter_pinch(doc, vals[0]); break;
-    case FDLG_RIPPLE:      aim_filter_ripple(doc, vals[0], vals[1]); break;
-    case FDLG_SHEAR:       aim_filter_shear(doc, vals[0], vals[1]); break;
-    case FDLG_PIXELATE:    aim_filter_pixelate(doc, vals[0]); break;
-    case FDLG_LENS_FLARE:  aim_filter_lens_flare(doc, vals[0], vals[1], vals[2], mode_flag ? 160 : 110); break;
-    case FDLG_NOISE:       aim_filter_add_noise(doc, vals[0], (mode_flag & 1) != 0, (mode_flag & 2) != 0); break;
-    case FDLG_BEVEL:       aim_filter_bevel_chamfer(doc, vals[0], vals[1], vals[2], mode_flag); break;
-    case FDLG_THRESHOLD:   aim_filter_threshold(doc, (uint8_t)vals[0]); break;
-    case FDLG_POSTERIZE:   aim_filter_posterize(doc, vals[0]); break;
+    case FDLG_BLUR:           aim_filter_gaussian_blur(doc, vals[0] * 128); break;
+    case FDLG_BC:             aim_filter_brightness_contrast(doc, vals[0], vals[1]); break;
+    case FDLG_HSL:            aim_filter_hsl(doc, vals[0], vals[1], vals[2]); break;
+    case FDLG_SHARPEN:        aim_filter_sharpen(doc, vals[0]); break;
+    case FDLG_UNSHARP:        aim_filter_unsharp_mask(doc, vals[0] * 128, vals[1], (uint8_t)vals[2]); break;
+    case FDLG_MOTION_BLUR:    aim_filter_motion_blur(doc, vals[0], vals[1]); break;
+    case FDLG_RADIAL_BLUR:    aim_filter_radial_blur_at(doc, vals[0], mode_flag != 0, pivot_x, pivot_y); break;
+    case FDLG_TWIRL:          aim_filter_twirl_at(doc, vals[0], pivot_x, pivot_y); break;
+    case FDLG_WAVE:           aim_filter_wave(doc, vals[0], vals[1]); break;
+    case FDLG_PINCH:          aim_filter_pinch_at(doc, vals[0], pivot_x, pivot_y); break;
+    case FDLG_RIPPLE:         aim_filter_ripple_at(doc, vals[0], vals[1], pivot_x, pivot_y); break;
+    case FDLG_SHEAR:          aim_filter_shear_at(doc, vals[0], vals[1], pivot_x, pivot_y); break;
+    case FDLG_PIXELATE:       aim_filter_pixelate(doc, vals[0]); break;
+    case FDLG_LENS_FLARE:     aim_filter_lens_flare_at(doc, pivot_x, pivot_y, vals[0], vals[1]); break;
+    case FDLG_NOISE:          aim_filter_add_noise(doc, vals[0], (mode_flag & 1) != 0, (mode_flag & 2) != 0); break;
+    case FDLG_BEVEL:          aim_filter_bevel_chamfer(doc, vals[0], vals[1], vals[2], mode_flag); break;
+    case FDLG_THRESHOLD:      aim_filter_threshold(doc, (uint8_t)vals[0]); break;
+    case FDLG_POSTERIZE:      aim_filter_posterize(doc, vals[0]); break;
+    case FDLG_LENS_BLUR:      aim_filter_lens_blur(doc, vals[0], vals[1], (uint8_t)vals[2]); break;
+    case FDLG_SELECTIVE_BLUR: aim_filter_selective_blur(doc, vals[0], (uint8_t)vals[1]); break;
+    case FDLG_MEDIAN:         aim_filter_median_denoise(doc, vals[0], (uint8_t)vals[1]); break;
+    case FDLG_VIGNETTE:       aim_filter_vignette_at(doc, vals[0], vals[1], pivot_x, pivot_y); break;
+    case FDLG_CHROMATIC:      aim_filter_chromatic_aberration_at(doc, vals[0], pivot_x, pivot_y); break;
+    case FDLG_HALFTONE:       aim_filter_halftone(doc, vals[0], vals[1], mode_flag); break;
+    case FDLG_OIL_PAINT:      aim_filter_oil_paint(doc, vals[0], vals[1]); break;
+    case FDLG_TILE_OFFSET:    aim_filter_tile_offset(doc, vals[0], vals[1], mode_flag == 0); break;
+    case FDLG_CLOUDS:         aim_filter_clouds(doc, vals[0], vals[1], vals[2],
+                                                app->editor.fg_color, app->editor.bg_color, mode_flag); break;
     }
 }
 
 static BOOL filter_has_mode_row(FilterDlgKind kind) {
-    return kind == FDLG_RADIAL_BLUR || kind == FDLG_LENS_FLARE ||
-           kind == FDLG_NOISE || kind == FDLG_BEVEL;
+    return kind == FDLG_RADIAL_BLUR || kind == FDLG_NOISE || kind == FDLG_BEVEL ||
+           kind == FDLG_HALFTONE || kind == FDLG_TILE_OFFSET || kind == FDLG_CLOUDS;
 }
 
 static void draw_filter_dialog(struct Window *dlg, FilterDlgKind kind,
                                int32_t lx, int32_t sy, int32_t nsliders,
                                const int32_t smin[3], const int32_t smax[3],
                                const int32_t vals[3], int32_t mode_y, int32_t mode_flag,
+                               BOOL has_pivot, int32_t pvt_y, int32_t pivot_x, int32_t pivot_y,
                                int32_t by) {
     dlg_fill_bg(dlg);
 
@@ -515,10 +578,6 @@ static void draw_filter_dialog(struct Window *dlg, FilterDlgKind kind,
         dlg_label(dlg->RPort, lx, mode_y - 4, "Blur Mode");
         dlg_button(dlg->RPort, lx,       mode_y, 114, 20, "Spin", mode_flag == 0);
         dlg_button(dlg->RPort, lx + 126, mode_y, 114, 20, "Zoom", mode_flag != 0);
-    } else if (kind == FDLG_LENS_FLARE) {
-        dlg_label(dlg->RPort, lx, mode_y - 4, "Flare Intensity");
-        dlg_button(dlg->RPort, lx,       mode_y, 114, 20, "Normal", mode_flag == 0);
-        dlg_button(dlg->RPort, lx + 126, mode_y, 114, 20, "Bright", mode_flag != 0);
     } else if (kind == FDLG_NOISE) {
         dlg_label(dlg->RPort, lx, mode_y - 4, "Noise Type");
         dlg_button(dlg->RPort, lx,       mode_y, 56, 20, "Color", (mode_flag & 1) == 0);
@@ -530,12 +589,34 @@ static void draw_filter_dialog(struct Window *dlg, FilterDlgKind kind,
         dlg_button(dlg->RPort, lx,       mode_y, 76, 20, "Inner",  mode_flag == 0);
         dlg_button(dlg->RPort, lx + 82,  mode_y, 76, 20, "Outer",  mode_flag == 1);
         dlg_button(dlg->RPort, lx + 164, mode_y, 76, 20, "Emboss", mode_flag == 2);
+    } else if (kind == FDLG_HALFTONE) {
+        dlg_label(dlg->RPort, lx, mode_y - 4, "Pattern Mode");
+        dlg_button(dlg->RPort, lx,       mode_y, 76, 20, "B&W Dot", mode_flag == 0);
+        dlg_button(dlg->RPort, lx + 82,  mode_y, 76, 20, "Col Dot", mode_flag == 1);
+        dlg_button(dlg->RPort, lx + 164, mode_y, 76, 20, "Bayer",   mode_flag == 2);
+    } else if (kind == FDLG_TILE_OFFSET) {
+        dlg_label(dlg->RPort, lx, mode_y - 4, "Edge Mode / Quick Shift");
+        dlg_button(dlg->RPort, lx,       mode_y, 76, 20, "Wrap",  mode_flag == 0);
+        dlg_button(dlg->RPort, lx + 82,  mode_y, 76, 20, "Clear", mode_flag != 0);
+        dlg_button(dlg->RPort, lx + 164, mode_y, 76, 20, "+50%",  FALSE);
+    } else if (kind == FDLG_CLOUDS) {
+        dlg_label(dlg->RPort, lx, mode_y - 4, "Generator Mode");
+        dlg_button(dlg->RPort, lx,       mode_y, 76, 20, "FG/BG",  mode_flag == 0);
+        dlg_button(dlg->RPort, lx + 82,  mode_y, 76, 20, "Plasma", mode_flag == 1);
+        dlg_button(dlg->RPort, lx + 164, mode_y, 76, 20, "Marble", mode_flag == 2);
     }
 
     char lbl[48];
     for (int i = 0; i < nsliders; i++) {
         format_filter_slider_label(kind, i, vals[i], lbl, sizeof(lbl));
         dlg_slider(dlg->RPort, lx, sy + i * 36, 240, lbl, vals[i], smin[i], smax[i]);
+    }
+
+    if (has_pivot) {
+        char plbl[40];
+        snprintf(plbl, sizeof(plbl), "Pivot:%ld,%ld (Img)", (long)pivot_x, (long)pivot_y);
+        dlg_label(dlg->RPort, lx, pvt_y + 13, plbl);
+        dlg_button(dlg->RPort, lx + 158, pvt_y, 82, 20, "Reset Pvt", FALSE);
     }
 
     dlg_button(dlg->RPort, lx,       by, 114, 22, "Apply",  TRUE);
@@ -545,6 +626,8 @@ static void draw_filter_dialog(struct Window *dlg, FilterDlgKind kind,
 static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
     AimDocument *doc = app->editor.doc;
     if (!doc) return;
+    AimLayer *act_l = aim_doc_active_layer(doc);
+    if (!act_l || act_l->locked) return;
     size_t nb = 0;
     AimPixel *backup = backup_active_layer(doc, &nb);
     if (!backup) return;
@@ -583,8 +666,8 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
     case FDLG_UNSHARP:
         title = "Unsharp Mask";
         nsliders = 3;
-        smin[0] = 1;  smax[0] = 12;  vals[0] = 3;   /* 1.5 px */
-        smin[1] = 20; smax[1] = 300; vals[1] = 140; /* 140% */
+        smin[0] = 1;  smax[0] = 12;  vals[0] = 3;
+        smin[1] = 20; smax[1] = 300; vals[1] = 140;
         smin[2] = 0;  smax[2] = 64;  vals[2] = 4;
         break;
     case FDLG_MOTION_BLUR:
@@ -633,10 +716,9 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
         break;
     case FDLG_LENS_FLARE:
         title = "Lens Flare";
-        nsliders = 3;
-        smin[0] = 0;  smax[0] = 100; vals[0] = 32;
-        smin[1] = 0;  smax[1] = 100; vals[1] = 32;
-        smin[2] = 10; smax[2] = 120; vals[2] = 55;
+        nsliders = 2;
+        smin[0] = 10; smax[0] = 150; vals[0] = 55;
+        smin[1] = 10; smax[1] = 200; vals[1] = 120;
         break;
     case FDLG_NOISE:
         title = "Add Noise";
@@ -660,13 +742,82 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
         nsliders = 1; fast_live = TRUE;
         smin[0] = 2; smax[0] = 32; vals[0] = 6;
         break;
+    case FDLG_LENS_BLUR:
+        title = "Lens Blur (Bokeh)";
+        nsliders = 3;
+        smin[0] = 1;  smax[0] = 12;  vals[0] = 4;
+        smin[1] = 0;  smax[1] = 200; vals[1] = 80;
+        smin[2] = 64; smax[2] = 250; vals[2] = 185;
+        break;
+    case FDLG_SELECTIVE_BLUR:
+        title = "Selective Gaussian";
+        nsliders = 2;
+        smin[0] = 1; smax[0] = 8;   vals[0] = 3;
+        smin[1] = 4; smax[1] = 120; vals[1] = 28;
+        break;
+    case FDLG_MEDIAN:
+        title = "Median / Denoise";
+        nsliders = 2;
+        smin[0] = 1; smax[0] = 4;  vals[0] = 1;
+        smin[1] = 0; smax[1] = 80; vals[1] = 0;
+        break;
+    case FDLG_VIGNETTE:
+        title = "Vignette";
+        nsliders = 2; fast_live = TRUE;
+        smin[0] = -100; smax[0] = 100; vals[0] = 55;
+        smin[1] = 5;    smax[1] = 100; vals[1] = 60;
+        break;
+    case FDLG_CHROMATIC:
+        title = "Chromatic Aberration";
+        nsliders = 1;
+        smin[0] = -30; smax[0] = 30; vals[0] = 6;
+        break;
+    case FDLG_HALFTONE:
+        title = "Halftone / Retro Dither";
+        nsliders = 2; fast_live = TRUE;
+        smin[0] = 2; smax[0] = 24; vals[0] = 6;
+        smin[1] = 0; smax[1] = 90; vals[1] = 30;
+        break;
+    case FDLG_OIL_PAINT:
+        title = "Oil Paint (Kuwahara)";
+        nsliders = 2;
+        smin[0] = 1; smax[0] = 6;  vals[0] = 3;
+        smin[1] = 0; smax[1] = 24; vals[1] = 0;
+        break;
+    case FDLG_TILE_OFFSET: {
+        title = "Seamless Tile Offset";
+        nsliders = 2; fast_live = TRUE;
+        int32_t hx = act_l->width / 2; if (hx < 16) hx = 16;
+        int32_t hy = act_l->height / 2; if (hy < 16) hy = 16;
+        smin[0] = -hx; smax[0] = hx; vals[0] = hx;
+        smin[1] = -hy; smax[1] = hy; vals[1] = hy;
+        break;
     }
+    case FDLG_CLOUDS:
+        title = "Clouds / Plasma";
+        nsliders = 3;
+        smin[0] = 8; smax[0] = 128; vals[0] = 32;
+        smin[1] = 1; smax[1] = 6;   vals[1] = 4;
+        smin[2] = 0; smax[2] = 99;  vals[2] = 7;
+        break;
+    }
+
+    /* Default pivot = active selection center if selected, else active layer center */
+    BOOL has_pivot = filter_has_pivot(kind);
+    int32_t def_px = (doc->has_selection && !aim_rect_empty(doc->selection))
+                     ? (doc->selection.x + doc->selection.w / 2)
+                     : (act_l->offset_x + act_l->width / 2);
+    int32_t def_py = (doc->has_selection && !aim_rect_empty(doc->selection))
+                     ? (doc->selection.y + doc->selection.h / 2)
+                     : (act_l->offset_y + act_l->height / 2);
+    int32_t pivot_x = def_px, pivot_y = def_py;
 
     int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
     int32_t lx = app->screen->WBorLeft + 12;
     int32_t mode_y = top_off + 12;
     int32_t sy = filter_has_mode_row(kind) ? (mode_y + 42) : (top_off + 18);
-    int32_t by = sy + nsliders * 36 + 6;
+    int32_t pvt_y = sy + nsliders * 36 + 2;
+    int32_t by = has_pivot ? (pvt_y + 28) : (sy + nsliders * 36 + 6);
     int32_t ww = lx + 240 + app->screen->WBorRight + 12;
     int32_t wh = by + 34;
 
@@ -684,138 +835,261 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
         TAG_DONE);
     if (!dlg) { free(backup); return; }
 
-    draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals, mode_y, mode_flag, by);
+    draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals, mode_y, mode_flag,
+                       has_pivot, pvt_y, pivot_x, pivot_y, by);
 
     FilterDraftPreview dp;
     draft_preview_init(&dp, doc, backup);
 
     int32_t drag_idx = -1;
+    BOOL dragging_pivot = FALSE;
+    BOOL pivot_drawn = FALSE;
     BOOL apply_preview = TRUE;
     BOOL apply_draft = FALSE;
     BOOL ok = FALSE, done = FALSE;
 
+    ULONG dlg_mask = 1UL << dlg->UserPort->mp_SigBit;
+    ULONG cvs_mask = (has_pivot && app->canvas_port) ? (1UL << app->canvas_port->mp_SigBit) : 0UL;
+
     while (!done) {
         if (apply_preview) {
+            if (pivot_drawn) {
+                amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
+                pivot_drawn = FALSE;
+            }
             restore_active_layer(doc, backup, nb);
             int32_t saved_pos = doc->undo_pos;
             int32_t saved_cnt = doc->undo_count;
-            apply_filter_kind(doc, kind, vals, mode_flag);
+            apply_filter_kind(app, doc, kind, vals, mode_flag, pivot_x, pivot_y);
             if (doc->undo_pos > saved_pos) {
                 doc->undo_pos = saved_pos;
                 doc->undo_count = saved_cnt;
             }
             amiga_canvas_flush_dirty(app);
+            if (has_pivot) {
+                amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
+                pivot_drawn = TRUE;
+            }
             apply_preview = FALSE;
             apply_draft = FALSE;
         } else if (apply_draft && dp.active) {
+            if (pivot_drawn) {
+                amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
+                pivot_drawn = FALSE;
+            }
             memcpy(dp.draft_doc->layers[0]->pixels, dp.draft_backup,
                    (size_t)dp.dw * (size_t)dp.dh * sizeof(AimPixel));
             int32_t svals[3] = { vals[0], vals[1], vals[2] };
             int32_t sc = dp.scale;
             if (kind == FDLG_BLUR || kind == FDLG_UNSHARP || kind == FDLG_MOTION_BLUR ||
-                kind == FDLG_PIXELATE || kind == FDLG_BEVEL) {
-                svals[0] = (vals[0] + sc / 2) / sc;
-                if (svals[0] < 1) svals[0] = 1;
-                if (kind == FDLG_PIXELATE && svals[0] < 2) svals[0] = 2;
+                kind == FDLG_PIXELATE || kind == FDLG_BEVEL || kind == FDLG_LENS_BLUR ||
+                kind == FDLG_SELECTIVE_BLUR || kind == FDLG_MEDIAN || kind == FDLG_OIL_PAINT ||
+                kind == FDLG_CHROMATIC || kind == FDLG_HALFTONE || kind == FDLG_CLOUDS) {
+                int32_t v0 = svals[0];
+                int32_t sv = (v0 >= 0) ? ((v0 + sc / 2) / sc) : -((-v0 + sc / 2) / sc);
+                if (kind == FDLG_CHROMATIC) svals[0] = sv;
+                else {
+                    if (sv < 1) sv = 1;
+                    if ((kind == FDLG_PIXELATE || kind == FDLG_HALFTONE) && sv < 2) sv = 2;
+                    if (kind == FDLG_CLOUDS && sv < 4) sv = 4;
+                    svals[0] = sv;
+                }
             } else if (kind == FDLG_WAVE || kind == FDLG_RIPPLE) {
                 svals[0] = (vals[0] + sc / 2) / sc; if (svals[0] < 1) svals[0] = 1;
                 svals[1] = (vals[1] + sc / 2) / sc; if (svals[1] < 4) svals[1] = 4;
+            } else if (kind == FDLG_TILE_OFFSET) {
+                svals[0] = vals[0] / sc;
+                svals[1] = vals[1] / sc;
             }
-            apply_filter_kind(dp.draft_doc, kind, svals, mode_flag);
+            int32_t dpx = (pivot_x - act_l->offset_x) / sc;
+            int32_t dpy = (pivot_y - act_l->offset_y) / sc;
+            apply_filter_kind(app, dp.draft_doc, kind, svals, mode_flag, dpx, dpy);
             dp.draft_doc->undo_pos = 0;
             dp.draft_doc->undo_count = 0;
             draft_preview_upscale_to_layer(&dp, doc, backup);
             amiga_canvas_flush_dirty(app);
+            if (has_pivot) {
+                amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
+                pivot_drawn = TRUE;
+            }
             apply_draft = FALSE;
         }
 
-        WaitPort(dlg->UserPort);
-        struct IntuiMessage *imsg;
-        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
-            ULONG cl   = imsg->Class;
-            UWORD code = imsg->Code;
-            WORD  mx   = imsg->MouseX;
-            WORD  my   = imsg->MouseY;
-            ReplyMsg((struct Message *)imsg);
+        ULONG sigs = Wait(dlg_mask | cvs_mask);
 
-            if (cl == IDCMP_CLOSEWINDOW) {
-                done = TRUE;
-            } else if (cl == IDCMP_RAWKEY) {
-                if (code == 0x45) done = TRUE;                /* ESC -> Cancel */
-                else if (code == 0x44) { ok = TRUE; done = TRUE; } /* Return -> Apply */
-            } else if (cl == IDCMP_REFRESHWINDOW) {
-                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
-                draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals, mode_y, mode_flag, by);
-            } else if (cl == IDCMP_MOUSEBUTTONS) {
-                if (code == SELECTDOWN) {
-                    /* Mode buttons row */
-                    if (filter_has_mode_row(kind) && my >= mode_y && my < mode_y + 20) {
-                        int32_t new_mode = mode_flag;
-                        if (kind == FDLG_RADIAL_BLUR || kind == FDLG_LENS_FLARE) {
-                            if (mx >= lx && mx < lx + 114) new_mode = 0;
-                            else if (mx >= lx + 126 && mx < lx + 240) new_mode = 1;
-                        } else if (kind == FDLG_NOISE) {
-                            if (mx >= lx && mx < lx + 56)         new_mode &= ~1;
-                            else if (mx >= lx + 60 && mx < lx + 116)  new_mode |= 1;
-                            else if (mx >= lx + 124 && mx < lx + 180) new_mode &= ~2;
-                            else if (mx >= lx + 184 && mx < lx + 240) new_mode |= 2;
-                        } else if (kind == FDLG_BEVEL) {
-                            if (mx >= lx && mx < lx + 76)         new_mode = 0;
-                            else if (mx >= lx + 82 && mx < lx + 158)  new_mode = 1;
-                            else if (mx >= lx + 164 && mx < lx + 240) new_mode = 2;
-                        }
-                        if (new_mode != mode_flag) {
-                            mode_flag = new_mode;
-                            draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals, mode_y, mode_flag, by);
-                            apply_preview = TRUE;
-                        }
-                    }
-                    /* Sliders hit test */
-                    for (int i = 0; i < nsliders; i++) {
-                        int32_t y0 = sy + i * 36;
-                        if (mx >= lx && mx < lx + 240 && my >= y0 - 4 && my <= y0 + 18) {
-                            drag_idx = i;
-                            int32_t nv = dlg_slider_at(mx, lx, 240, smin[i], smax[i]);
-                            vals[i] = nv;
-                            char lbl[48];
-                            format_filter_slider_label(kind, i, nv, lbl, sizeof(lbl));
-                            dlg_slider(dlg->RPort, lx, y0, 240, lbl, nv, smin[i], smax[i]);
+        /* Handle on-canvas click/drag to place movable filter pivot (even outside layer bounds!) */
+        if (cvs_mask && (sigs & cvs_mask)) {
+            struct IntuiMessage *cimsg;
+            BOOL got_move = FALSE;
+            WORD mmx = 0, mmy = 0;
+            while ((cimsg = (struct IntuiMessage *)GetMsg(app->canvas_port)) != NULL) {
+                ULONG cl   = cimsg->Class;
+                UWORD code = cimsg->Code;
+                WORD  mx   = cimsg->MouseX;
+                WORD  my   = cimsg->MouseY;
+                struct Window *cwin = cimsg->IDCMPWindow;
+                ReplyMsg((struct Message *)cimsg);
+
+                if (cwin != app->win_canvas) continue;
+                if (cl == IDCMP_REFRESHWINDOW) {
+                    BeginRefresh(cwin); EndRefresh(cwin, TRUE);
+                    pivot_drawn = FALSE;
+                    amiga_canvas_redraw_all(app);
+                    amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
+                    pivot_drawn = TRUE;
+                } else if (cl == IDCMP_RAWKEY) {
+                    if (code == 0x45) done = TRUE;
+                    else if (code == 0x44) { ok = TRUE; done = TRUE; }
+                } else if (cl == IDCMP_MOUSEBUTTONS) {
+                    if (code == SELECTDOWN) {
+                        if (mx >= cwin->BorderLeft && mx < cwin->Width - cwin->BorderRight &&
+                            my >= cwin->BorderTop  && my < cwin->Height - cwin->BorderBottom) {
+                            dragging_pivot = TRUE;
+                            int32_t nx, ny;
+                            amiga_canvas_win_to_doc(app, mx, my, &nx, &ny);
+                            if (pivot_drawn) { amiga_canvas_xor_pivot(app, pivot_x, pivot_y); pivot_drawn = FALSE; }
+                            pivot_x = nx; pivot_y = ny;
+                            amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
+                            pivot_drawn = TRUE;
+                            draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals,
+                                               mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y, by);
                             if (dp.active) apply_draft = TRUE;
-                            else if (fast_live) apply_preview = TRUE;
-                            break;
+                            else           apply_preview = TRUE;
                         }
+                    } else if (code == SELECTUP && dragging_pivot) {
+                        dragging_pivot = FALSE;
+                        apply_preview = TRUE;
                     }
-                    /* Apply / Cancel buttons */
-                    if (my >= by && my < by + 22) {
-                        if (mx >= lx && mx < lx + 114) { ok = TRUE; done = TRUE; }
-                        else if (mx >= lx + 126 && mx < lx + 240) { done = TRUE; }
-                    }
-                } else if (code == SELECTUP && drag_idx >= 0) {
-                    drag_idx = -1;
-                    apply_preview = TRUE;
+                } else if (cl == IDCMP_MOUSEMOVE && dragging_pivot) {
+                    got_move = TRUE; mmx = mx; mmy = my;
                 }
-            } else if (cl == IDCMP_MOUSEMOVE && drag_idx >= 0) {
-                int32_t nv = dlg_slider_at(mx, lx, 240, smin[drag_idx], smax[drag_idx]);
-                if (nv != vals[drag_idx]) {
-                    vals[drag_idx] = nv;
-                    char lbl[48];
-                    format_filter_slider_label(kind, drag_idx, nv, lbl, sizeof(lbl));
-                    dlg_slider(dlg->RPort, lx, sy + drag_idx * 36, 240, lbl, nv,
-                               smin[drag_idx], smax[drag_idx]);
+            }
+            if (got_move && dragging_pivot) {
+                int32_t nx, ny;
+                amiga_canvas_win_to_doc(app, mmx, mmy, &nx, &ny);
+                if (nx != pivot_x || ny != pivot_y) {
+                    if (pivot_drawn) { amiga_canvas_xor_pivot(app, pivot_x, pivot_y); pivot_drawn = FALSE; }
+                    pivot_x = nx; pivot_y = ny;
+                    amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
+                    pivot_drawn = TRUE;
+                    draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals,
+                                       mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y, by);
                     if (dp.active) apply_draft = TRUE;
                     else if (fast_live) apply_preview = TRUE;
                 }
             }
         }
+
+        if (sigs & dlg_mask) {
+            struct IntuiMessage *imsg;
+            while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+                ULONG cl   = imsg->Class;
+                UWORD code = imsg->Code;
+                WORD  mx   = imsg->MouseX;
+                WORD  my   = imsg->MouseY;
+                ReplyMsg((struct Message *)imsg);
+
+                if (cl == IDCMP_CLOSEWINDOW) {
+                    done = TRUE;
+                } else if (cl == IDCMP_RAWKEY) {
+                    if (code == 0x45) done = TRUE;
+                    else if (code == 0x44) { ok = TRUE; done = TRUE; }
+                } else if (cl == IDCMP_REFRESHWINDOW) {
+                    BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                    draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals,
+                                       mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y, by);
+                } else if (cl == IDCMP_MOUSEBUTTONS) {
+                    if (code == SELECTDOWN) {
+                        if (filter_has_mode_row(kind) && my >= mode_y && my < mode_y + 20) {
+                            int32_t new_mode = mode_flag;
+                            BOOL changed = FALSE;
+                            if (kind == FDLG_RADIAL_BLUR) {
+                                if (mx >= lx && mx < lx + 114) new_mode = 0;
+                                else if (mx >= lx + 126 && mx < lx + 240) new_mode = 1;
+                                changed = (new_mode != mode_flag);
+                            } else if (kind == FDLG_NOISE) {
+                                if (mx >= lx && mx < lx + 56)         new_mode &= ~1;
+                                else if (mx >= lx + 60 && mx < lx + 116)  new_mode |= 1;
+                                else if (mx >= lx + 124 && mx < lx + 180) new_mode &= ~2;
+                                else if (mx >= lx + 184 && mx < lx + 240) new_mode |= 2;
+                                changed = (new_mode != mode_flag);
+                            } else if (kind == FDLG_BEVEL || kind == FDLG_HALFTONE || kind == FDLG_CLOUDS) {
+                                if (mx >= lx && mx < lx + 76)         new_mode = 0;
+                                else if (mx >= lx + 82 && mx < lx + 158)  new_mode = 1;
+                                else if (mx >= lx + 164 && mx < lx + 240) new_mode = 2;
+                                changed = (new_mode != mode_flag);
+                            } else if (kind == FDLG_TILE_OFFSET) {
+                                if (mx >= lx && mx < lx + 76) { new_mode = 0; changed = (new_mode != mode_flag); }
+                                else if (mx >= lx + 82 && mx < lx + 158) { new_mode = 1; changed = (new_mode != mode_flag); }
+                                else if (mx >= lx + 164 && mx < lx + 240) {
+                                    vals[0] = act_l->width / 2;
+                                    vals[1] = act_l->height / 2;
+                                    changed = TRUE;
+                                }
+                            }
+                            if (changed) {
+                                mode_flag = new_mode;
+                                draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals,
+                                                   mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y, by);
+                                apply_preview = TRUE;
+                            }
+                        }
+                        if (has_pivot && my >= pvt_y && my < pvt_y + 20 && mx >= lx + 158 && mx < lx + 240) {
+                            if (pivot_drawn) { amiga_canvas_xor_pivot(app, pivot_x, pivot_y); pivot_drawn = FALSE; }
+                            pivot_x = def_px;
+                            pivot_y = def_py;
+                            draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals,
+                                               mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y, by);
+                            apply_preview = TRUE;
+                        }
+                        for (int i = 0; i < nsliders; i++) {
+                            int32_t y0 = sy + i * 36;
+                            if (mx >= lx && mx < lx + 240 && my >= y0 - 4 && my <= y0 + 18) {
+                                drag_idx = i;
+                                int32_t nv = dlg_slider_at(mx, lx, 240, smin[i], smax[i]);
+                                vals[i] = nv;
+                                char lbl[48];
+                                format_filter_slider_label(kind, i, nv, lbl, sizeof(lbl));
+                                dlg_slider(dlg->RPort, lx, y0, 240, lbl, nv, smin[i], smax[i]);
+                                if (dp.active) apply_draft = TRUE;
+                                else if (fast_live) apply_preview = TRUE;
+                                break;
+                            }
+                        }
+                        if (my >= by && my < by + 22) {
+                            if (mx >= lx && mx < lx + 114) { ok = TRUE; done = TRUE; }
+                            else if (mx >= lx + 126 && mx < lx + 240) { done = TRUE; }
+                        }
+                    } else if (code == SELECTUP && drag_idx >= 0) {
+                        drag_idx = -1;
+                        apply_preview = TRUE;
+                    }
+                } else if (cl == IDCMP_MOUSEMOVE && drag_idx >= 0) {
+                    int32_t nv = dlg_slider_at(mx, lx, 240, smin[drag_idx], smax[drag_idx]);
+                    if (nv != vals[drag_idx]) {
+                        vals[drag_idx] = nv;
+                        char lbl[48];
+                        format_filter_slider_label(kind, drag_idx, nv, lbl, sizeof(lbl));
+                        dlg_slider(dlg->RPort, lx, sy + drag_idx * 36, 240, lbl, nv,
+                                   smin[drag_idx], smax[drag_idx]);
+                        if (dp.active) apply_draft = TRUE;
+                        else if (fast_live) apply_preview = TRUE;
+                    }
+                }
+            }
+        }
     }
 
+    if (pivot_drawn) {
+        amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
+    }
     draft_preview_free(&dp);
     CloseWindow(dlg);
     restore_active_layer(doc, backup, nb);
     free(backup);
 
     if (ok) {
-        apply_filter_kind(doc, kind, vals, mode_flag);
+        apply_filter_kind(app, doc, kind, vals, mode_flag, pivot_x, pivot_y);
         amiga_panels_sync_layers(app);
     }
     amiga_canvas_flush_dirty(app);
@@ -839,6 +1113,15 @@ void amiga_dialog_add_noise(AmigaApp *app)           { run_slider_filter_dialog(
 void amiga_dialog_bevel_chamfer(AmigaApp *app)       { run_slider_filter_dialog(app, FDLG_BEVEL); }
 void amiga_dialog_threshold(AmigaApp *app)           { run_slider_filter_dialog(app, FDLG_THRESHOLD); }
 void amiga_dialog_posterize(AmigaApp *app)           { run_slider_filter_dialog(app, FDLG_POSTERIZE); }
+void amiga_dialog_lens_blur(AmigaApp *app)           { run_slider_filter_dialog(app, FDLG_LENS_BLUR); }
+void amiga_dialog_selective_blur(AmigaApp *app)      { run_slider_filter_dialog(app, FDLG_SELECTIVE_BLUR); }
+void amiga_dialog_median_denoise(AmigaApp *app)      { run_slider_filter_dialog(app, FDLG_MEDIAN); }
+void amiga_dialog_vignette(AmigaApp *app)            { run_slider_filter_dialog(app, FDLG_VIGNETTE); }
+void amiga_dialog_chromatic_aberration(AmigaApp *app){ run_slider_filter_dialog(app, FDLG_CHROMATIC); }
+void amiga_dialog_halftone(AmigaApp *app)            { run_slider_filter_dialog(app, FDLG_HALFTONE); }
+void amiga_dialog_oil_paint(AmigaApp *app)           { run_slider_filter_dialog(app, FDLG_OIL_PAINT); }
+void amiga_dialog_tile_offset(AmigaApp *app)         { run_slider_filter_dialog(app, FDLG_TILE_OFFSET); }
+void amiga_dialog_clouds(AmigaApp *app)              { run_slider_filter_dialog(app, FDLG_CLOUDS); }
 
 /* ==================== Photoshop-Style Levels Dialog (Unified Dark) ==================== */
 #define LVL_W      256
@@ -3650,4 +3933,356 @@ void amiga_dialog_edit_adjustment(AmigaApp *app) {
         aim_doc_mark_all_dirty(doc);
     }
     amiga_canvas_flush_dirty(app);
+}
+
+/* ==================== Interactive Free Transform / Perspective Dialog (Module 5) ==================== */
+
+static int32_t ft_sin_q8(int32_t deg) {
+    deg %= 360;
+    if (deg < 0) deg += 360;
+    int32_t sign = 1;
+    if (deg >= 180) { deg -= 180; sign = -1; }
+    if (deg > 90)   { deg = 180 - deg; }
+    int32_t p = deg * (180 - deg);
+    return sign * ((4 * p * 256) / (40500 - p));
+}
+
+/* Pure-integer atan2 approximation in degrees (-180..+180) */
+static int32_t ft_atan2_deg(int32_t dy, int32_t dx) {
+    if (dx == 0 && dy == 0) return 0;
+    int32_t ax = dx < 0 ? -dx : dx;
+    int32_t ay = dy < 0 ? -dy : dy;
+    int32_t deg;
+    if (ax >= ay) {
+        /* 0..45 deg: ~45 * (ay/ax) + correction */
+        int32_t r = (ay * 256) / ax;
+        deg = (45 * r + ((r * (256 - r)) * 16) / 256) / 256;
+    } else {
+        int32_t r = (ax * 256) / ay;
+        deg = 90 - (45 * r + ((r * (256 - r)) * 16) / 256) / 256;
+    }
+    if (dx < 0) deg = 180 - deg;
+    if (dy < 0) deg = -deg;
+    return deg;
+}
+
+static void draw_free_transform_dlg(struct Window *dlg, int32_t mode,
+                                    const AimPoint corners[4],
+                                    int32_t lx, int32_t mode_y, int32_t act_y,
+                                    int32_t info_y, int32_t by) {
+    dlg_fill_bg(dlg);
+    struct RastPort *rp = dlg->RPort;
+
+    dlg_label(rp, lx, mode_y - 4, "Drag Mode (Canvas Handles)");
+    dlg_button(rp, lx,       mode_y, 76, 20, "Persp",  mode == 0);
+    dlg_button(rp, lx + 82,  mode_y, 76, 20, "Scale",  mode == 1);
+    dlg_button(rp, lx + 164, mode_y, 76, 20, "Rotate", mode == 2);
+
+    dlg_button(rp, lx,       act_y, 76, 20, "Flip H", FALSE);
+    dlg_button(rp, lx + 82,  act_y, 76, 20, "Flip V", FALSE);
+    dlg_button(rp, lx + 164, act_y, 76, 20, "Reset",  FALSE);
+
+    int32_t min_x = corners[0].x, max_x = corners[0].x;
+    int32_t min_y = corners[0].y, max_y = corners[0].y;
+    for (int i = 1; i < 4; i++) {
+        if (corners[i].x < min_x) min_x = corners[i].x;
+        if (corners[i].x > max_x) max_x = corners[i].x;
+        if (corners[i].y < min_y) min_y = corners[i].y;
+        if (corners[i].y > max_y) max_y = corners[i].y;
+    }
+    char info[48];
+    snprintf(info, sizeof(info), "Box: %ldx%ld (Drag corners)",
+             (long)(max_x - min_x), (long)(max_y - min_y));
+    dlg_label(rp, lx, info_y, info);
+
+    dlg_button(rp, lx,       by, 114, 22, "Apply",  TRUE);
+    dlg_button(rp, lx + 126, by, 114, 22, "Cancel", FALSE);
+}
+
+static void ft_restore_layer(AimLayer *l, const AimPixel *orig_pix, const uint8_t *orig_mask,
+                             int32_t ow, int32_t oh, int32_t ox, int32_t oy) {
+    size_t cnt = (size_t)ow * (size_t)oh;
+    if (l->width != ow || l->height != oh) {
+        AimPixel *np = (AimPixel *)malloc(cnt * sizeof(AimPixel));
+        uint8_t  *nm = orig_mask ? (uint8_t *)malloc(cnt) : NULL;
+        if (!np || (orig_mask && !nm)) { free(np); free(nm); return; }
+        free(l->pixels); l->pixels = np;
+        if (l->mask) { free(l->mask); l->mask = NULL; }
+        l->mask = nm;
+        l->width = ow; l->height = oh;
+    }
+    memcpy(l->pixels, orig_pix, cnt * sizeof(AimPixel));
+    if (orig_mask && l->mask) memcpy(l->mask, orig_mask, cnt);
+    l->offset_x = ox;
+    l->offset_y = oy;
+}
+
+void amiga_dialog_free_transform(AmigaApp *app) {
+    AimDocument *doc = app ? app->editor.doc : NULL;
+    if (!doc || !app->win_canvas) return;
+    AimLayer *act = aim_doc_active_layer(doc);
+    if (!act || act->locked || act->is_group || act->adj_kind != AIM_ADJ_NONE) {
+        amiga_show_message(app, "Free Transform",
+                           "Select an unlocked pixel layer first.");
+        return;
+    }
+
+    int32_t ow = act->width, oh = act->height;
+    int32_t ox = act->offset_x, oy = act->offset_y;
+    size_t cnt = (size_t)ow * (size_t)oh;
+    AimPixel *orig_pix = (AimPixel *)malloc(cnt * sizeof(AimPixel));
+    uint8_t  *orig_msk = act->mask ? (uint8_t *)malloc(cnt) : NULL;
+    if (!orig_pix || (act->mask && !orig_msk)) {
+        free(orig_pix); free(orig_msk); return;
+    }
+    memcpy(orig_pix, act->pixels, cnt * sizeof(AimPixel));
+    if (orig_msk) memcpy(orig_msk, act->mask, cnt);
+
+    AimPoint def_c[4] = {
+        { ox,      oy      },
+        { ox + ow, oy      },
+        { ox + ow, oy + oh },
+        { ox,      oy + oh }
+    };
+    AimPoint corners[4];
+    AimPoint drag_start_c[4];
+    memcpy(corners, def_c, sizeof(corners));
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 12;
+    int32_t mode_y = top_off + 12;
+    int32_t act_y  = mode_y + 26;
+    int32_t info_y = act_y + 34;
+    int32_t by     = info_y + 12;
+    int32_t ww     = lx + 240 + app->screen->WBorRight + 12;
+    int32_t wh     = by + 34;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,         app->screen->Width - ww - 16,
+        WA_Top,          app->screen->Height - wh - 16,
+        WA_Width,        ww,
+        WA_Height,       wh,
+        WA_Title,        (ULONG)"Free Transform / Persp",
+        WA_Flags,        WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                         WFLG_SMART_REFRESH,
+        WA_IDCMP,        IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS |
+                         IDCMP_REFRESHWINDOW | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) { free(orig_pix); free(orig_msk); return; }
+
+    int32_t mode = 0; /* 0=Persp, 1=Scale, 2=Rotate */
+    int32_t drag_kind = -1; /* -1=none, 0..3=corner, 4=move, 5=rotate */
+    int32_t drag_sx = 0, drag_sy = 0, rot_cx = 0, rot_cy = 0, rot_ang0 = 0;
+    BOOL quad_drawn = FALSE;
+    BOOL need_preview = FALSE;
+    BOOL ok = FALSE, done = FALSE;
+
+    draw_free_transform_dlg(dlg, mode, corners, lx, mode_y, act_y, info_y, by);
+    amiga_canvas_xor_quad(app, corners, -1);
+    quad_drawn = TRUE;
+
+    ULONG dlg_mask = 1UL << dlg->UserPort->mp_SigBit;
+    ULONG cvs_mask = app->canvas_port ? (1UL << app->canvas_port->mp_SigBit) : 0UL;
+
+    while (!done) {
+        if (need_preview) {
+            if (quad_drawn) { amiga_canvas_xor_quad(app, corners, drag_kind); quad_drawn = FALSE; }
+            ft_restore_layer(act, orig_pix, orig_msk, ow, oh, ox, oy);
+            int32_t sp = doc->undo_pos, sc = doc->undo_count;
+            aim_transform_quad_warp(doc, doc->active_layer, corners, false);
+            if (doc->undo_pos > sp) { doc->undo_pos = sp; doc->undo_count = sc; }
+            aim_doc_invalidate_caches(doc);
+            aim_doc_mark_all_dirty(doc);
+            amiga_canvas_flush_dirty(app);
+            amiga_canvas_xor_quad(app, corners, drag_kind);
+            quad_drawn = TRUE;
+            draw_free_transform_dlg(dlg, mode, corners, lx, mode_y, act_y, info_y, by);
+            need_preview = FALSE;
+        }
+
+        ULONG sigs = Wait(dlg_mask | cvs_mask);
+
+        if (cvs_mask && (sigs & cvs_mask)) {
+            struct IntuiMessage *cimsg;
+            BOOL got_move = FALSE;
+            WORD mmx = 0, mmy = 0;
+            while ((cimsg = (struct IntuiMessage *)GetMsg(app->canvas_port)) != NULL) {
+                ULONG cl   = cimsg->Class;
+                UWORD code = cimsg->Code;
+                WORD  mx   = cimsg->MouseX;
+                WORD  my   = cimsg->MouseY;
+                struct Window *cwin = cimsg->IDCMPWindow;
+                ReplyMsg((struct Message *)cimsg);
+
+                if (cwin != app->win_canvas) continue;
+                if (cl == IDCMP_REFRESHWINDOW) {
+                    BeginRefresh(cwin); EndRefresh(cwin, TRUE);
+                    quad_drawn = FALSE;
+                    amiga_canvas_redraw_all(app);
+                    amiga_canvas_xor_quad(app, corners, drag_kind);
+                    quad_drawn = TRUE;
+                } else if (cl == IDCMP_RAWKEY) {
+                    if (code == 0x45) done = TRUE;
+                    else if (code == 0x44) { ok = TRUE; done = TRUE; }
+                } else if (cl == IDCMP_MOUSEBUTTONS) {
+                    if (code == SELECTDOWN) {
+                        if (mx >= cwin->BorderLeft && mx < cwin->Width - cwin->BorderRight &&
+                            my >= cwin->BorderTop  && my < cwin->Height - cwin->BorderBottom) {
+                            /* Hit test corner handles in window coordinates (12px grab radius) */
+                            int32_t hit = -1;
+                            int32_t best_d2 = 12 * 12;
+                            for (int i = 0; i < 4; i++) {
+                                int32_t wx, wy;
+                                amiga_canvas_doc_to_win(app, corners[i].x, corners[i].y, &wx, &wy);
+                                int32_t ddx = mx - wx, ddy = my - wy;
+                                int32_t d2 = ddx * ddx + ddy * ddy;
+                                if (d2 <= best_d2) { best_d2 = d2; hit = i; }
+                            }
+                            int32_t dx, dy;
+                            amiga_canvas_win_to_doc(app, mx, my, &dx, &dy);
+                            drag_sx = dx; drag_sy = dy;
+                            memcpy(drag_start_c, corners, sizeof(corners));
+                            if (quad_drawn) { amiga_canvas_xor_quad(app, corners, -1); quad_drawn = FALSE; }
+                            if (mode == 2) {
+                                drag_kind = 5; /* Rotate around quad center */
+                                rot_cx = (corners[0].x + corners[1].x + corners[2].x + corners[3].x) / 4;
+                                rot_cy = (corners[0].y + corners[1].y + corners[2].y + corners[3].y) / 4;
+                                rot_ang0 = ft_atan2_deg(dy - rot_cy, dx - rot_cx);
+                            } else if (hit >= 0) {
+                                drag_kind = hit;
+                            } else {
+                                drag_kind = 4; /* Translate entire quad */
+                            }
+                            amiga_canvas_xor_quad(app, corners, drag_kind);
+                            quad_drawn = TRUE;
+                        }
+                    } else if (code == SELECTUP && drag_kind >= 0) {
+                        if (quad_drawn) { amiga_canvas_xor_quad(app, corners, drag_kind); quad_drawn = FALSE; }
+                        drag_kind = -1;
+                        amiga_canvas_xor_quad(app, corners, -1);
+                        quad_drawn = TRUE;
+                        need_preview = TRUE;
+                    }
+                } else if (cl == IDCMP_MOUSEMOVE && drag_kind >= 0) {
+                    got_move = TRUE; mmx = mx; mmy = my;
+                }
+            }
+
+            if (got_move && drag_kind >= 0) {
+                int32_t dx, dy;
+                amiga_canvas_win_to_doc(app, mmx, mmy, &dx, &dy);
+                if (quad_drawn) { amiga_canvas_xor_quad(app, corners, drag_kind); quad_drawn = FALSE; }
+
+                if (drag_kind == 4) {
+                    int32_t tx = dx - drag_sx, ty = dy - drag_sy;
+                    for (int i = 0; i < 4; i++) {
+                        corners[i].x = drag_start_c[i].x + tx;
+                        corners[i].y = drag_start_c[i].y + ty;
+                    }
+                } else if (drag_kind == 5) {
+                    int32_t ang = ft_atan2_deg(dy - rot_cy, dx - rot_cx) - rot_ang0;
+                    int32_t sn = ft_sin_q8(ang);
+                    int32_t cs = ft_sin_q8(ang + 90);
+                    for (int i = 0; i < 4; i++) {
+                        int32_t rx = drag_start_c[i].x - rot_cx;
+                        int32_t ry = drag_start_c[i].y - rot_cy;
+                        corners[i].x = rot_cx + ((rx * cs - ry * sn + 128) >> 8);
+                        corners[i].y = rot_cy + ((rx * sn + ry * cs + 128) >> 8);
+                    }
+                } else if (mode == 1) {
+                    /* Scale mode: scale relative to opposite anchor corner */
+                    int32_t opp = (drag_kind + 2) & 3;
+                    int32_t ax = drag_start_c[opp].x;
+                    int32_t ay = drag_start_c[opp].y;
+                    int32_t odx = drag_start_c[drag_kind].x - ax;
+                    int32_t ody = drag_start_c[drag_kind].y - ay;
+                    int32_t ndx = dx - ax;
+                    int32_t ndy = dy - ay;
+                    if (odx != 0 && ody != 0) {
+                        for (int i = 0; i < 4; i++) {
+                            corners[i].x = ax + (int32_t)(((int64_t)(drag_start_c[i].x - ax) * ndx) / odx);
+                            corners[i].y = ay + (int32_t)(((int64_t)(drag_start_c[i].y - ay) * ndy) / ody);
+                        }
+                    }
+                } else {
+                    /* Perspective / 4-corner free warp */
+                    corners[drag_kind].x = dx;
+                    corners[drag_kind].y = dy;
+                }
+
+                amiga_canvas_xor_quad(app, corners, drag_kind);
+                quad_drawn = TRUE;
+            }
+        }
+
+        if (sigs & dlg_mask) {
+            struct IntuiMessage *imsg;
+            while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+                ULONG cl   = imsg->Class;
+                UWORD code = imsg->Code;
+                WORD  mx   = imsg->MouseX;
+                WORD  my   = imsg->MouseY;
+                ReplyMsg((struct Message *)imsg);
+
+                if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+                else if (cl == IDCMP_RAWKEY) {
+                    if (code == 0x45) done = TRUE;
+                    else if (code == 0x44) { ok = TRUE; done = TRUE; }
+                } else if (cl == IDCMP_REFRESHWINDOW) {
+                    BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                    draw_free_transform_dlg(dlg, mode, corners, lx, mode_y, act_y, info_y, by);
+                } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                    if (my >= mode_y && my < mode_y + 20) {
+                        int32_t nm = mode;
+                        if (mx >= lx && mx < lx + 76) nm = 0;
+                        else if (mx >= lx + 82 && mx < lx + 158) nm = 1;
+                        else if (mx >= lx + 164 && mx < lx + 240) nm = 2;
+                        if (nm != mode) {
+                            mode = nm;
+                            draw_free_transform_dlg(dlg, mode, corners, lx, mode_y, act_y, info_y, by);
+                        }
+                    } else if (my >= act_y && my < act_y + 20) {
+                        if (quad_drawn) { amiga_canvas_xor_quad(app, corners, -1); quad_drawn = FALSE; }
+                        if (mx >= lx && mx < lx + 76) {
+                            /* Flip H: swap TL<->TR and BL<->BR */
+                            AimPoint t0 = corners[0]; corners[0] = corners[1]; corners[1] = t0;
+                            AimPoint t3 = corners[3]; corners[3] = corners[2]; corners[2] = t3;
+                            need_preview = TRUE;
+                        } else if (mx >= lx + 82 && mx < lx + 158) {
+                            /* Flip V: swap TL<->BL and TR<->BR */
+                            AimPoint t0 = corners[0]; corners[0] = corners[3]; corners[3] = t0;
+                            AimPoint t1 = corners[1]; corners[1] = corners[2]; corners[2] = t1;
+                            need_preview = TRUE;
+                        } else if (mx >= lx + 164 && mx < lx + 240) {
+                            memcpy(corners, def_c, sizeof(corners));
+                            need_preview = TRUE;
+                        }
+                        amiga_canvas_xor_quad(app, corners, -1);
+                        quad_drawn = TRUE;
+                    } else if (my >= by && my < by + 22) {
+                        if (mx >= lx && mx < lx + 114) { ok = TRUE; done = TRUE; }
+                        else if (mx >= lx + 126 && mx < lx + 240) { done = TRUE; }
+                    }
+                }
+            }
+        }
+    }
+
+    if (quad_drawn) amiga_canvas_xor_quad(app, corners, -1);
+    CloseWindow(dlg);
+
+    /* Restore original layer cleanly, then apply final high-quality bilinear warp if confirmed */
+    ft_restore_layer(act, orig_pix, orig_msk, ow, oh, ox, oy);
+    free(orig_pix);
+    free(orig_msk);
+
+    if (ok) {
+        aim_transform_quad_warp(doc, doc->active_layer, corners, true);
+        amiga_panels_sync_layers(app);
+    } else {
+        aim_doc_invalidate_caches(doc);
+        aim_doc_mark_all_dirty(doc);
+    }
+    amiga_canvas_redraw_all(app);
 }

@@ -250,7 +250,7 @@ static void run_eclock_benchmarks(EClockTimer *t) {
         unsigned long us_hsl = eclock_diff_us(&t0, &t1, freq);
 
         eclock_read_us(t, &t0, &freq);
-        ops->distort_twirl(b, a, W, H, 90);
+        ops->distort_twirl(b, a, W, H, 90, W / 2, H / 2);
         ops->resize_bicubic(a, W, H, b, W, H);
         eclock_read_us(t, &t1, NULL);
         unsigned long us_fpu_heavy = eclock_diff_us(&t0, &t1, freq);

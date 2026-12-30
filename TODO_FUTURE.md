@@ -43,15 +43,18 @@ Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM
 
 ---
 
-## 5. Transforms, Filters & Generators
-- [ ] **Free Transform / Perspective & 4-Corner Warp**: Interactive on-canvas bounding box with corner handles for scale, rotate, skew, and perspective projection.
-- [ ] **More Filters & Stylize Effects**:
-  - Median / Smart Denoise (salt-and-pepper and JPEG artifact cleanup)
-  - Vignette & Chromatic Aberration
-  - Halftone / Newsprint Dots & Dithered Retro Patterns
-  - Seamless Tile Offset (`Filter -> Other -> Offset` with wrap-around for game textures!)
-  - Perlin / Plasma Clouds generator
-  - Oil Paint / Kuwahara painterly filter
+## 5. Transforms, Filters & Generators (Completed)
+- [x] **Interactive On-Canvas Filter Pivot Point**: Click/drag directly on the canvas (including outside the active layer's bounds) to place a visible crosshair pivot for all center-based filters — **Twirl**, **Pinch / Spherize**, **Concentric Ripple**, **Radial Blur (Spin/Zoom)**, **Lens Flare** (replacing X/Y sliders), **Shear**, **Vignette**, and **Chromatic Aberration** — plus a **`Reset Pvt`** button to snap back to the active layer's center.
+- [x] **Free Transform / Perspective & 4-Corner Warp**: Interactive on-canvas 4-corner bounding box (`Transform -> Free Transform / Persp...`, `Amiga+T`) with **Persp**, **Scale**, and **Rotate** modes, **Flip H/V**, **Reset**, and exact pure-integer 3×3 projective homography warping pixels + layer masks.
+- [x] **More Filters & Stylize Effects**:
+  - **Lens Blur (Bokeh)**: Circular aperture disc blur with adjustable radius, specular highlight bloom, and threshold (`Filter -> Blur & Sharpen -> Lens Blur (Bokeh)...`).
+  - **Selective Gaussian Blur**: Edge-preserving bilateral blur (radius + edge threshold) smoothing flat regions while preserving sharp edges (`Filter -> Blur & Sharpen -> Selective Gaussian...`).
+  - **Median / Smart Denoise**: Fast sliding-histogram median filter with optional edge-preserving smart threshold (`Filter -> Blur & Sharpen -> Median / Denoise...`).
+  - **Vignette & Chromatic Aberration**: Pivot-aware radial edge darkening/brightening (`Render & Style -> Vignette...`) and radial R/B dispersion (`Distort -> Chromatic Aberration...`).
+  - **Halftone / Newsprint Dots & Retro Bayer Dither**: Rotated B&W/Color halftone dots and ordered Bayer 4×4 dither (`Render & Style -> Halftone / Dither...`).
+  - **Seamless Tile Offset**: Wrap-around or clear-edge pixel shift with 1-click `+50%` seam-check button (`Distort -> Tile Offset...`).
+  - **Perlin / Plasma Clouds Generator**: Multi-octave tileable FG/BG Clouds, Plasma RGB, and Marble/Turbulence (`Render & Style -> Clouds / Plasma...`).
+  - **Oil Paint / Kuwahara Painterly Filter**: 4-quadrant min-variance painterly brushstrokes (`Render & Style -> Oil Paint (Kuwahara)...`).
 
 ---
 

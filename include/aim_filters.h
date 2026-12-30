@@ -95,4 +95,35 @@ bool aim_filter_channel_mixer(AimDocument *doc,
                               bool monochrome);
 bool aim_filter_gradient_map(AimDocument *doc, const AimGradientRamp *ramp, bool reverse);
 
+/* Module 5: Pivot-aware distort/radial/flare filters (pivot_doc_x/y may lie outside layer bounds!) */
+bool aim_filter_radial_blur_at(AimDocument *doc, int32_t strength_pct, bool zoom_mode,
+                               int32_t pivot_doc_x, int32_t pivot_doc_y);
+bool aim_filter_twirl_at(AimDocument *doc, int32_t angle_deg,
+                         int32_t pivot_doc_x, int32_t pivot_doc_y);
+bool aim_filter_pinch_at(AimDocument *doc, int32_t amount_pct,
+                         int32_t pivot_doc_x, int32_t pivot_doc_y);
+bool aim_filter_ripple_at(AimDocument *doc, int32_t amp_px, int32_t wavelength_px,
+                          int32_t pivot_doc_x, int32_t pivot_doc_y);
+bool aim_filter_shear_at(AimDocument *doc, int32_t shear_x_pct, int32_t shear_y_pct,
+                         int32_t pivot_doc_x, int32_t pivot_doc_y);
+bool aim_filter_lens_flare_at(AimDocument *doc, int32_t pivot_doc_x, int32_t pivot_doc_y,
+                              int32_t radius_pct, int32_t intensity_pct);
+
+/* Module 5: New Filters & Generators */
+bool aim_filter_lens_blur(AimDocument *doc, int32_t radius_px,
+                          int32_t bloom_pct, uint8_t threshold);
+bool aim_filter_selective_blur(AimDocument *doc, int32_t radius_px, uint8_t threshold);
+bool aim_filter_median_denoise(AimDocument *doc, int32_t radius_px, uint8_t threshold);
+bool aim_filter_vignette(AimDocument *doc, int32_t strength_pct, int32_t softness_pct);
+bool aim_filter_vignette_at(AimDocument *doc, int32_t strength_pct, int32_t softness_pct,
+                            int32_t pivot_doc_x, int32_t pivot_doc_y);
+bool aim_filter_chromatic_aberration(AimDocument *doc, int32_t strength_px);
+bool aim_filter_chromatic_aberration_at(AimDocument *doc, int32_t strength_px,
+                                        int32_t pivot_doc_x, int32_t pivot_doc_y);
+bool aim_filter_halftone(AimDocument *doc, int32_t cell_size, int32_t angle_deg, int32_t mode);
+bool aim_filter_tile_offset(AimDocument *doc, int32_t off_x, int32_t off_y, bool wrap);
+bool aim_filter_clouds(AimDocument *doc, int32_t scale_px, int32_t octaves, int32_t seed,
+                       AimPixel fg_color, AimPixel bg_color, int32_t mode);
+bool aim_filter_oil_paint(AimDocument *doc, int32_t radius_px, int32_t levels);
+
 #endif /* AIM_FILTERS_H */

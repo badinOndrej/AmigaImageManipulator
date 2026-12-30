@@ -163,11 +163,15 @@ enum {
     MID_XFM_SCALE_LAYER_DLG,
     MID_XFM_SCALE_LAYER_DOWN,
     MID_XFM_SCALE_LAYER_UP,
+    MID_XFM_FREE_TRANSFORM,
     MID_XFM_RESIZE_IMG_DLG,
     MID_XFM_CANVAS_EXPAND,
     MID_XFM_CROP_SEL,
 
     MID_FLT_BLUR_DLG,
+    MID_FLT_LENS_BLUR,
+    MID_FLT_SELECTIVE_BLUR,
+    MID_FLT_MEDIAN,
     MID_FLT_BC_DLG,
     MID_FLT_HSL_DLG,
     MID_FLT_LEVELS_DLG,
@@ -191,6 +195,12 @@ enum {
     MID_FLT_RIPPLE,
     MID_FLT_SHEAR,
     MID_FLT_PIXELATE,
+    MID_FLT_VIGNETTE,
+    MID_FLT_CHROMATIC,
+    MID_FLT_HALFTONE,
+    MID_FLT_OIL_PAINT,
+    MID_FLT_TILE_OFFSET,
+    MID_FLT_CLOUDS,
     MID_FLT_NOISE,
     MID_FLT_LENS_FLARE,
     MID_FLT_DROP_SHADOW,
@@ -376,6 +386,10 @@ void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_half_y);
 void amiga_canvas_update_title(AmigaApp *app);
 void amiga_canvas_update_overlay(AmigaApp *app);
 void amiga_canvas_step_ants(AmigaApp *app);
+void amiga_canvas_win_to_doc(const AmigaApp *app, WORD mx, WORD my, int32_t *doc_x, int32_t *doc_y);
+void amiga_canvas_doc_to_win(const AmigaApp *app, int32_t doc_x, int32_t doc_y, int32_t *wx, int32_t *wy);
+void amiga_canvas_xor_pivot(AmigaApp *app, int32_t doc_x, int32_t doc_y);
+void amiga_canvas_xor_quad(AmigaApp *app, const AimPoint corners[4], int32_t active_handle);
 void amiga_canvas_sync_scrollbars(AmigaApp *app);
 void amiga_canvas_handle_scrollbar(AmigaApp *app, UWORD gid);
 
@@ -445,6 +459,16 @@ void amiga_dialog_posterize(AmigaApp *app);
 void amiga_dialog_channel_mixer(AmigaApp *app);
 void amiga_dialog_gradient_map(AmigaApp *app);
 void amiga_dialog_edit_adjustment(AmigaApp *app);
+void amiga_dialog_lens_blur(AmigaApp *app);
+void amiga_dialog_selective_blur(AmigaApp *app);
+void amiga_dialog_median_denoise(AmigaApp *app);
+void amiga_dialog_vignette(AmigaApp *app);
+void amiga_dialog_chromatic_aberration(AmigaApp *app);
+void amiga_dialog_halftone(AmigaApp *app);
+void amiga_dialog_oil_paint(AmigaApp *app);
+void amiga_dialog_tile_offset(AmigaApp *app);
+void amiga_dialog_clouds(AmigaApp *app);
+void amiga_dialog_free_transform(AmigaApp *app);
 
 /* amiga_text.c */
 BOOL amiga_request_text_settings(AmigaApp *app);

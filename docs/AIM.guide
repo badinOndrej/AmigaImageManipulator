@@ -176,13 +176,19 @@ with instant cancel/undo rollback (@{b}Return@{ub} = Apply, @{b}ESC@{ub} = Cance
  * @{b}Color to Alpha...@{ub}       : GIMP-style inverse alpha solver (FG/White/Black +
                              Transparency & Opacity thresholds)
  * @{b}Sharpen / Unsharp Mask@{ub}  : Sharpen strength + Radius/Amount/Threshold USM
- * @{b}Motion / Radial Blur@{ub}    : Directional blur; Spin and Zoom radial blur
- * @{b}Distort Filters@{ub}         : Twirl, Wave, Pinch/Spherize, Concentric Ripple,
-                             Shear, and Pixelate/Mosaic
- * @{b}Render & Style@{ub}          : Add Noise (Color/Mono, Uniform/Gaussian), Lens
-                             Flare, Drop Shadow (in-place or new layer below),
-                             Bevel & Chamfer (Inner/Outer/Emboss), Edge, Emboss
- * @{b}Transforms & Crop@{ub}       : Flip H/V, Rotate Layer... (arbitrary angle),
+ * @{b}Blur & Denoise@{ub}          : Gaussian, Lens Blur (Bokeh), Selective Gaussian
+                             (edge-preserving), Median/Smart Denoise, Motion,
+                             and pivotable Radial Blur (Spin/Zoom)
+ * @{b}Distort & Pivot Filters@{ub} : Twirl, Pinch/Spherize, Concentric Ripple, Shear,
+                             Chromatic Aberration, Vignette, and Lens Flare all
+                             support click-on-canvas movable pivot (+Reset Pvt)
+                             even outside layer bounds! Plus Wave, Pixelate,
+                             and Seamless Tile Offset (+50% wrap-around)
+ * @{b}Render & Stylize@{ub}        : Clouds/Plasma/Marble generator, Halftone/Bayer
+                             Dither, Oil Paint (Kuwahara), Add Noise, Drop
+                             Shadow, Bevel & Chamfer, Edge Detect, Emboss
+ * @{b}Transforms & Crop@{ub}       : Interactive 4-corner Free Transform / Perspective
+                             (Amiga+T), Flip H/V, Rotate Layer... (arbitrary),
                              Rotate 90/180, Scale Layer..., Resize Image...,
                              Crop Canvas to Sel, Crop Layer to Image/Sel
 @endnode

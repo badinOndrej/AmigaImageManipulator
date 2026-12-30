@@ -366,7 +366,8 @@ bool aim_filter_motion_blur(AimDocument *doc, int32_t distance_px, int32_t angle
     return true;
 }
 
-bool aim_filter_radial_blur(AimDocument *doc, int32_t strength_pct, bool zoom_mode) {
+bool aim_filter_radial_blur_at(AimDocument *doc, int32_t strength_pct, bool zoom_mode,
+                               int32_t pivot_doc_x, int32_t pivot_doc_y) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
     AimRect r = filter_target_rect(doc, layer);
@@ -378,7 +379,8 @@ bool aim_filter_radial_blur(AimDocument *doc, int32_t strength_pct, bool zoom_mo
     if (!src || !dst) { free(src); free(dst); return false; }
 
     aim_doc_undo_begin_region(doc, doc->active_layer, r, zoom_mode ? "Zoom Blur" : "Spin Blur");
-    aim_math_get()->radial_blur(dst, src, r.w, r.h, strength_pct, zoom_mode);
+    aim_math_get()->radial_blur(dst, src, r.w, r.h, strength_pct, zoom_mode,
+                                pivot_doc_x - r.x, pivot_doc_y - r.y);
     write_region_masked(doc, layer, r, dst);
     aim_doc_undo_commit(doc);
     aim_doc_mark_dirty(doc, r);
@@ -386,7 +388,15 @@ bool aim_filter_radial_blur(AimDocument *doc, int32_t strength_pct, bool zoom_mo
     return true;
 }
 
-bool aim_filter_twirl(AimDocument *doc, int32_t angle_deg) {
+bool aim_filter_radial_blur(AimDocument *doc, int32_t strength_pct, bool zoom_mode) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    return aim_filter_radial_blur_at(doc, strength_pct, zoom_mode, r.x + r.w / 2, r.y + r.h / 2);
+}
+
+bool aim_filter_twirl_at(AimDocument *doc, int32_t angle_deg,
+                         int32_t pivot_doc_x, int32_t pivot_doc_y) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
     AimRect r = filter_target_rect(doc, layer);
@@ -398,12 +408,20 @@ bool aim_filter_twirl(AimDocument *doc, int32_t angle_deg) {
     if (!src || !dst) { free(src); free(dst); return false; }
 
     aim_doc_undo_begin_region(doc, doc->active_layer, r, "Twirl");
-    aim_math_get()->distort_twirl(dst, src, r.w, r.h, angle_deg);
+    aim_math_get()->distort_twirl(dst, src, r.w, r.h, angle_deg,
+                                  pivot_doc_x - r.x, pivot_doc_y - r.y);
     write_region_masked(doc, layer, r, dst);
     aim_doc_undo_commit(doc);
     aim_doc_mark_dirty(doc, r);
     free(src); free(dst);
     return true;
+}
+
+bool aim_filter_twirl(AimDocument *doc, int32_t angle_deg) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    return aim_filter_twirl_at(doc, angle_deg, r.x + r.w / 2, r.y + r.h / 2);
 }
 
 bool aim_filter_wave(AimDocument *doc, int32_t amp_px, int32_t wavelength_px) {
@@ -583,23 +601,21 @@ bool aim_filter_add_noise(AimDocument *doc, int32_t strength,
     return true;
 }
 
-bool aim_filter_lens_flare(AimDocument *doc, int32_t cx_pct, int32_t cy_pct,
-                           int32_t radius_pct, int32_t intensity_pct) {
+bool aim_filter_lens_flare_at(AimDocument *doc, int32_t pivot_doc_x, int32_t pivot_doc_y,
+                              int32_t radius_pct, int32_t intensity_pct) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
     AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
-    if (cx_pct < 0) cx_pct = 0; else if (cx_pct > 100) cx_pct = 100;
-    if (cy_pct < 0) cy_pct = 0; else if (cy_pct > 100) cy_pct = 100;
     if (radius_pct < 5) radius_pct = 5; else if (radius_pct > 150) radius_pct = 150;
     if (intensity_pct < 10) intensity_pct = 10; else if (intensity_pct > 200) intensity_pct = 200;
 
     AimPixel *buf = extract_region(layer, r);
     if (!buf) return false;
 
-    int32_t cx = (r.w * cx_pct) / 100;
-    int32_t cy = (r.h * cy_pct) / 100;
+    int32_t cx = pivot_doc_x - r.x;
+    int32_t cy = pivot_doc_y - r.y;
     int32_t mx = r.w / 2, my = r.h / 2;
     int32_t rad = ((r.w < r.h ? r.w : r.h) * radius_pct) / 100;
     if (rad < 12) rad = 12;
@@ -712,6 +728,17 @@ bool aim_filter_lens_flare(AimDocument *doc, int32_t cx_pct, int32_t cy_pct,
     aim_doc_mark_dirty(doc, r);
     free(buf);
     return true;
+}
+
+bool aim_filter_lens_flare(AimDocument *doc, int32_t cx_pct, int32_t cy_pct,
+                           int32_t radius_pct, int32_t intensity_pct) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    if (cx_pct < 0) cx_pct = 0; else if (cx_pct > 100) cx_pct = 100;
+    if (cy_pct < 0) cy_pct = 0; else if (cy_pct > 100) cy_pct = 100;
+    return aim_filter_lens_flare_at(doc, r.x + (r.w * cx_pct) / 100, r.y + (r.h * cy_pct) / 100,
+                                    radius_pct, intensity_pct);
 }
 
 bool aim_filter_drop_shadow(AimDocument *doc, int32_t off_x, int32_t off_y,
@@ -1076,7 +1103,8 @@ bool aim_filter_pixelate(AimDocument *doc, int32_t block_px) {
     return true;
 }
 
-bool aim_filter_pinch(AimDocument *doc, int32_t amount_pct) {
+bool aim_filter_pinch_at(AimDocument *doc, int32_t amount_pct,
+                         int32_t pivot_doc_x, int32_t pivot_doc_y) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
     AimRect r = filter_target_rect(doc, layer);
@@ -1088,7 +1116,8 @@ bool aim_filter_pinch(AimDocument *doc, int32_t amount_pct) {
     if (!src || !dst) { free(src); free(dst); return false; }
 
     aim_doc_undo_begin_region(doc, doc->active_layer, r, "Pinch / Spherize");
-    aim_math_get()->distort_pinch(dst, src, r.w, r.h, amount_pct);
+    aim_math_get()->distort_pinch(dst, src, r.w, r.h, amount_pct,
+                                  pivot_doc_x - r.x, pivot_doc_y - r.y);
     write_region_masked(doc, layer, r, dst);
     aim_doc_undo_commit(doc);
     aim_doc_mark_dirty(doc, r);
@@ -1096,7 +1125,15 @@ bool aim_filter_pinch(AimDocument *doc, int32_t amount_pct) {
     return true;
 }
 
-bool aim_filter_ripple(AimDocument *doc, int32_t amp_px, int32_t wavelength_px) {
+bool aim_filter_pinch(AimDocument *doc, int32_t amount_pct) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    return aim_filter_pinch_at(doc, amount_pct, r.x + r.w / 2, r.y + r.h / 2);
+}
+
+bool aim_filter_ripple_at(AimDocument *doc, int32_t amp_px, int32_t wavelength_px,
+                          int32_t pivot_doc_x, int32_t pivot_doc_y) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
     AimRect r = filter_target_rect(doc, layer);
@@ -1108,7 +1145,8 @@ bool aim_filter_ripple(AimDocument *doc, int32_t amp_px, int32_t wavelength_px) 
     if (!src || !dst) { free(src); free(dst); return false; }
 
     aim_doc_undo_begin_region(doc, doc->active_layer, r, "Concentric Ripple");
-    aim_math_get()->distort_ripple(dst, src, r.w, r.h, amp_px, wavelength_px);
+    aim_math_get()->distort_ripple(dst, src, r.w, r.h, amp_px, wavelength_px,
+                                   pivot_doc_x - r.x, pivot_doc_y - r.y);
     write_region_masked(doc, layer, r, dst);
     aim_doc_undo_commit(doc);
     aim_doc_mark_dirty(doc, r);
@@ -1116,7 +1154,15 @@ bool aim_filter_ripple(AimDocument *doc, int32_t amp_px, int32_t wavelength_px) 
     return true;
 }
 
-bool aim_filter_shear(AimDocument *doc, int32_t shear_x_pct, int32_t shear_y_pct) {
+bool aim_filter_ripple(AimDocument *doc, int32_t amp_px, int32_t wavelength_px) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    return aim_filter_ripple_at(doc, amp_px, wavelength_px, r.x + r.w / 2, r.y + r.h / 2);
+}
+
+bool aim_filter_shear_at(AimDocument *doc, int32_t shear_x_pct, int32_t shear_y_pct,
+                         int32_t pivot_doc_x, int32_t pivot_doc_y) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
     AimRect r = filter_target_rect(doc, layer);
@@ -1128,12 +1174,20 @@ bool aim_filter_shear(AimDocument *doc, int32_t shear_x_pct, int32_t shear_y_pct
     if (!src || !dst) { free(src); free(dst); return false; }
 
     aim_doc_undo_begin_region(doc, doc->active_layer, r, "Shear");
-    aim_math_get()->distort_shear(dst, src, r.w, r.h, shear_x_pct, shear_y_pct);
+    aim_math_get()->distort_shear(dst, src, r.w, r.h, shear_x_pct, shear_y_pct,
+                                  pivot_doc_x - r.x, pivot_doc_y - r.y);
     write_region_masked(doc, layer, r, dst);
     aim_doc_undo_commit(doc);
     aim_doc_mark_dirty(doc, r);
     free(src); free(dst);
     return true;
+}
+
+bool aim_filter_shear(AimDocument *doc, int32_t shear_x_pct, int32_t shear_y_pct) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    return aim_filter_shear_at(doc, shear_x_pct, shear_y_pct, r.x + r.w / 2, r.y + r.h / 2);
 }
 
 /* ==================== Module 3: Color & Tone Adjustments ==================== */
@@ -1639,5 +1693,723 @@ bool aim_filter_gradient_map(AimDocument *doc, const AimGradientRamp *ramp, bool
     aim_doc_undo_commit(doc);
     aim_doc_mark_dirty(doc, r);
     free(buf);
+    return true;
+}
+
+/* ==================== Module 5: New Filters & Generators ==================== */
+
+static inline AimPixel flt_sample_clamp(const AimPixel *src, int32_t w, int32_t h, int32_t x, int32_t y) {
+    if (x < 0) x = 0; else if (x >= w) x = w - 1;
+    if (y < 0) y = 0; else if (y >= h) y = h - 1;
+    return src[(size_t)y * (size_t)w + (size_t)x];
+}
+
+/* 1. Lens Blur (Bokeh): circular disc aperture kernel with specular highlight bloom */
+bool aim_filter_lens_blur(AimDocument *doc, int32_t radius_px,
+                          int32_t bloom_pct, uint8_t threshold) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    if (aim_rect_empty(r)) return false;
+
+    if (radius_px < 1) radius_px = 1;
+    if (radius_px > 12) radius_px = 12;
+    if (bloom_pct < 0) bloom_pct = 0;
+    if (bloom_pct > 200) bloom_pct = 200;
+
+    size_t count = (size_t)r.w * (size_t)r.h;
+    AimPixel *src = extract_region(layer, r);
+    AimPixel *dst = (AimPixel *)malloc(count * sizeof(AimPixel));
+    if (!src || !dst) { free(src); free(dst); return false; }
+
+    static int8_t ox[512], oy[512];
+    int32_t ntap = 0;
+    int32_t r2 = radius_px * radius_px;
+    for (int32_t dy = -radius_px; dy <= radius_px; dy++) {
+        for (int32_t dx = -radius_px; dx <= radius_px; dx++) {
+            if (dx * dx + dy * dy <= r2 && ntap < 512) {
+                ox[ntap] = (int8_t)dx;
+                oy[ntap] = (int8_t)dy;
+                ntap++;
+            }
+        }
+    }
+
+    uint16_t *pw = (uint16_t *)malloc(count * sizeof(uint16_t));
+    if (!pw) { free(src); free(dst); return false; }
+    for (size_t i = 0; i < count; i++) {
+        AimPixel p = src[i];
+        uint32_t lum = (54U * p.r + 183U * p.g + 19U * p.b) >> 8;
+        uint32_t w_val = 16U;
+        if (bloom_pct > 0 && lum > threshold) {
+            uint32_t ex = lum - threshold;
+            w_val += (ex * ex * (uint32_t)bloom_pct) / (255U * 12U);
+            if (w_val > 1024U) w_val = 1024U;
+        }
+        pw[i] = (uint16_t)w_val;
+    }
+
+    for (int32_t y = 0; y < r.h; y++) {
+        AimPixel *drow = dst + (size_t)y * (size_t)r.w;
+        for (int32_t x = 0; x < r.w; x++) {
+            uint64_t sr = 0, sg = 0, sb = 0, sw = 0;
+            uint32_t sa = 0;
+            for (int32_t t = 0; t < ntap; t++) {
+                int32_t sx = x + ox[t]; if (sx < 0) sx = 0; else if (sx >= r.w) sx = r.w - 1;
+                int32_t sy = y + oy[t]; if (sy < 0) sy = 0; else if (sy >= r.h) sy = r.h - 1;
+                size_t si = (size_t)sy * (size_t)r.w + (size_t)sx;
+                AimPixel p = src[si];
+                uint32_t wt = (uint32_t)pw[si] * (uint32_t)p.a;
+                sr += (uint64_t)p.r * wt;
+                sg += (uint64_t)p.g * wt;
+                sb += (uint64_t)p.b * wt;
+                sw += wt;
+                sa += p.a;
+            }
+            uint32_t out_a = (sa + (uint32_t)(ntap / 2)) / (uint32_t)ntap;
+            if (sw == 0ULL) {
+                drow[x] = aim_rgba(0, 0, 0, 0);
+            } else {
+                drow[x] = aim_rgba(aim_clamp_u8((int32_t)(sr / sw)),
+                                   aim_clamp_u8((int32_t)(sg / sw)),
+                                   aim_clamp_u8((int32_t)(sb / sw)),
+                                   out_a > 255U ? 255U : (uint8_t)out_a);
+            }
+        }
+    }
+
+    free(pw);
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Lens Blur");
+    write_region_masked(doc, layer, r, dst);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(src); free(dst);
+    return true;
+}
+
+/* 2. Selective Gaussian Blur (Edge-preserving bilateral filter with precomputed LUTs) */
+bool aim_filter_selective_blur(AimDocument *doc, int32_t radius_px, uint8_t threshold) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    if (aim_rect_empty(r)) return false;
+
+    if (radius_px < 1) radius_px = 1;
+    if (radius_px > 8) radius_px = 8;
+    if (threshold < 4) threshold = 4;
+
+    size_t count = (size_t)r.w * (size_t)r.h;
+    AimPixel *src = extract_region(layer, r);
+    AimPixel *dst = (AimPixel *)malloc(count * sizeof(AimPixel));
+    if (!src || !dst) { free(src); free(dst); return false; }
+
+    uint8_t sp_w[17][17];
+    int32_t s2 = radius_px * radius_px;
+    if (s2 < 1) s2 = 1;
+    for (int32_t dy = -radius_px; dy <= radius_px; dy++) {
+        for (int32_t dx = -radius_px; dx <= radius_px; dx++) {
+            int32_t d2 = dx * dx + dy * dy;
+            int32_t num = 64 * (2 * s2);
+            int32_t den = 2 * s2 + d2 * 2;
+            int32_t wv = (d2 <= s2 + radius_px) ? (num / den) : 0;
+            sp_w[dy + 8][dx + 8] = (uint8_t)(wv > 0 ? wv : 0);
+        }
+    }
+
+    static uint8_t rng_w[766];
+    int32_t t_sum = (int32_t)threshold * 3;
+    int32_t t2 = t_sum * t_sum;
+    for (int32_t d = 0; d <= 765; d++) {
+        if (d > t_sum * 2) {
+            rng_w[d] = 0;
+        } else {
+            int32_t d2 = d * d;
+            rng_w[d] = (uint8_t)((64 * t2) / (t2 + d2 * 4));
+        }
+    }
+
+    for (int32_t y = 0; y < r.h; y++) {
+        AimPixel *drow = dst + (size_t)y * (size_t)r.w;
+        for (int32_t x = 0; x < r.w; x++) {
+            AimPixel c = src[(size_t)y * (size_t)r.w + (size_t)x];
+            if (c.a == 0) { drow[x] = c; continue; }
+            uint32_t sr = 0, sg = 0, sb = 0, sw = 0;
+            for (int32_t dy = -radius_px; dy <= radius_px; dy++) {
+                int32_t sy = y + dy; if (sy < 0) sy = 0; else if (sy >= r.h) sy = r.h - 1;
+                const AimPixel *srow = src + (size_t)sy * (size_t)r.w;
+                for (int32_t dx = -radius_px; dx <= radius_px; dx++) {
+                    uint32_t sw_s = sp_w[dy + 8][dx + 8];
+                    if (sw_s == 0U) continue;
+                    int32_t sx = x + dx; if (sx < 0) sx = 0; else if (sx >= r.w) sx = r.w - 1;
+                    AimPixel p = srow[sx];
+                    if (p.a == 0) continue;
+                    int32_t dr = (int32_t)p.r - (int32_t)c.r; if (dr < 0) dr = -dr;
+                    int32_t dg = (int32_t)p.g - (int32_t)c.g; if (dg < 0) dg = -dg;
+                    int32_t db = (int32_t)p.b - (int32_t)c.b; if (db < 0) db = -db;
+                    uint32_t rw = rng_w[dr + dg + db];
+                    if (rw == 0U) continue;
+                    uint32_t wt = (sw_s * rw) >> 4;
+                    if (wt == 0U) continue;
+                    sr += (uint32_t)p.r * wt;
+                    sg += (uint32_t)p.g * wt;
+                    sb += (uint32_t)p.b * wt;
+                    sw += wt;
+                }
+            }
+            if (sw == 0U) drow[x] = c;
+            else drow[x] = aim_rgba((uint8_t)((sr + sw / 2U) / sw),
+                                    (uint8_t)((sg + sw / 2U) / sw),
+                                    (uint8_t)((sb + sw / 2U) / sw), c.a);
+        }
+    }
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Selective Blur");
+    write_region_masked(doc, layer, r, dst);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(src); free(dst);
+    return true;
+}
+
+/* 3. Median / Smart Denoise (histogram-based median with optional edge threshold) */
+static uint8_t hist_median(const uint16_t h[256], uint32_t half) {
+    uint32_t acc = 0;
+    for (int i = 0; i < 256; i++) {
+        acc += h[i];
+        if (acc > half) return (uint8_t)i;
+    }
+    return 255;
+}
+
+bool aim_filter_median_denoise(AimDocument *doc, int32_t radius_px, uint8_t threshold) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    if (aim_rect_empty(r)) return false;
+
+    if (radius_px < 1) radius_px = 1;
+    if (radius_px > 4) radius_px = 4;
+
+    size_t count = (size_t)r.w * (size_t)r.h;
+    AimPixel *src = extract_region(layer, r);
+    AimPixel *dst = (AimPixel *)malloc(count * sizeof(AimPixel));
+    if (!src || !dst) { free(src); free(dst); return false; }
+
+    static uint16_t hr[256], hg[256], hb[256];
+    uint32_t win_n = (uint32_t)((radius_px * 2 + 1) * (radius_px * 2 + 1));
+    uint32_t half = win_n >> 1;
+
+    for (int32_t y = 0; y < r.h; y++) {
+        AimPixel *drow = dst + (size_t)y * (size_t)r.w;
+        memset(hr, 0, sizeof(hr));
+        memset(hg, 0, sizeof(hg));
+        memset(hb, 0, sizeof(hb));
+
+        for (int32_t dy = -radius_px; dy <= radius_px; dy++) {
+            int32_t sy = y + dy; if (sy < 0) sy = 0; else if (sy >= r.h) sy = r.h - 1;
+            const AimPixel *srow = src + (size_t)sy * (size_t)r.w;
+            for (int32_t dx = -radius_px; dx <= radius_px; dx++) {
+                int32_t sx = dx < 0 ? 0 : (dx >= r.w ? r.w - 1 : dx);
+                AimPixel p = srow[sx];
+                hr[p.r]++; hg[p.g]++; hb[p.b]++;
+            }
+        }
+
+        for (int32_t x = 0; x < r.w; x++) {
+            AimPixel orig = src[(size_t)y * (size_t)r.w + (size_t)x];
+            uint8_t mr = hist_median(hr, half);
+            uint8_t mg = hist_median(hg, half);
+            uint8_t mb = hist_median(hb, half);
+
+            if (threshold == 0) {
+                drow[x] = aim_rgba(mr, mg, mb, orig.a);
+            } else {
+                int32_t dr = (int32_t)orig.r - (int32_t)mr; if (dr < 0) dr = -dr;
+                int32_t dg = (int32_t)orig.g - (int32_t)mg; if (dg < 0) dg = -dg;
+                int32_t db = (int32_t)orig.b - (int32_t)mb; if (db < 0) db = -db;
+                int32_t md = dr > dg ? (dr > db ? dr : db) : (dg > db ? dg : db);
+                if (md >= (int32_t)threshold) drow[x] = aim_rgba(mr, mg, mb, orig.a);
+                else                          drow[x] = orig;
+            }
+
+            if (x + 1 < r.w) {
+                int32_t rem_x = x - radius_px; if (rem_x < 0) rem_x = 0;
+                int32_t add_x = x + radius_px + 1; if (add_x >= r.w) add_x = r.w - 1;
+                for (int32_t dy = -radius_px; dy <= radius_px; dy++) {
+                    int32_t sy = y + dy; if (sy < 0) sy = 0; else if (sy >= r.h) sy = r.h - 1;
+                    const AimPixel *srow = src + (size_t)sy * (size_t)r.w;
+                    AimPixel pr = srow[rem_x];
+                    AimPixel pa = srow[add_x];
+                    hr[pr.r]--; hg[pr.g]--; hb[pr.b]--;
+                    hr[pa.r]++; hg[pa.g]++; hb[pa.b]++;
+                }
+            }
+        }
+    }
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Median Denoise");
+    write_region_masked(doc, layer, r, dst);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(src); free(dst);
+    return true;
+}
+
+/* 4. Vignette (radial edge darkening/brightening around movable pivot) */
+bool aim_filter_vignette_at(AimDocument *doc, int32_t strength_pct, int32_t softness_pct,
+                            int32_t pivot_doc_x, int32_t pivot_doc_y) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    if (aim_rect_empty(r)) return false;
+
+    if (strength_pct < -100) strength_pct = -100;
+    if (strength_pct > 100)  strength_pct = 100;
+    if (softness_pct < 5)    softness_pct = 5;
+    if (softness_pct > 100)  softness_pct = 100;
+
+    AimPixel *buf = extract_region(layer, r);
+    if (!buf) return false;
+
+    int32_t cx = pivot_doc_x - r.x;
+    int32_t cy = pivot_doc_y - r.y;
+    int32_t rx = r.w / 2; if (rx < 1) rx = 1;
+    int32_t ry = r.h / 2; if (ry < 1) ry = 1;
+    int32_t inner_q8 = ((100 - softness_pct) * 256) / 100;
+    int32_t span_q8  = 256 - inner_q8; if (span_q8 < 1) span_q8 = 1;
+    int32_t abs_str  = strength_pct < 0 ? -strength_pct : strength_pct;
+
+    for (int32_t y = 0; y < r.h; y++) {
+        int64_t ny_q8 = ((int64_t)(y - cy) * 256LL) / ry;
+        int64_t ny2 = ny_q8 * ny_q8;
+        AimPixel *row = buf + (size_t)y * (size_t)r.w;
+        for (int32_t x = 0; x < r.w; x++) {
+            int64_t nx_q8 = ((int64_t)(x - cx) * 256LL) / rx;
+            uint64_t d2 = (uint64_t)(nx_q8 * nx_q8 + ny2);
+            uint32_t d_q8 = isqrt_flt((uint32_t)(d2 > 0xFFFFFFFFULL ? 0xFFFFFFFFULL : d2));
+            int32_t t = (int32_t)d_q8 - inner_q8;
+            if (t <= 0) continue;
+            int32_t u = (t * 256) / (span_q8 + 106);
+            if (u > 256) u = 256;
+            int32_t u2 = (u * u) >> 8;
+            int32_t sm = (u2 * (768 - 2 * u)) >> 8;
+            int32_t amt = (sm * abs_str) / 100;
+            if (amt > 256) amt = 256;
+
+            AimPixel p = row[x];
+            if (strength_pct > 0) {
+                int32_t keep = 256 - amt;
+                p.r = (uint8_t)(((int32_t)p.r * keep) >> 8);
+                p.g = (uint8_t)(((int32_t)p.g * keep) >> 8);
+                p.b = (uint8_t)(((int32_t)p.b * keep) >> 8);
+            } else {
+                p.r = aim_clamp_u8((int32_t)p.r + (((255 - (int32_t)p.r) * amt) >> 8));
+                p.g = aim_clamp_u8((int32_t)p.g + (((255 - (int32_t)p.g) * amt) >> 8));
+                p.b = aim_clamp_u8((int32_t)p.b + (((255 - (int32_t)p.b) * amt) >> 8));
+            }
+            row[x] = p;
+        }
+    }
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Vignette");
+    write_region_masked(doc, layer, r, buf);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(buf);
+    return true;
+}
+
+bool aim_filter_vignette(AimDocument *doc, int32_t strength_pct, int32_t softness_pct) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    return aim_filter_vignette_at(doc, strength_pct, softness_pct, r.x + r.w / 2, r.y + r.h / 2);
+}
+
+/* 5. Chromatic Aberration (radial R/B channel dispersion around movable pivot) */
+static uint8_t sample_ch_bilerp(const AimPixel *src, int32_t w, int32_t h,
+                                int64_t sx_q8, int64_t sy_q8, int ch) {
+    int32_t x0 = (sx_q8 >= 0) ? (int32_t)(sx_q8 >> 8) : -(int32_t)((-sx_q8 + 255LL) >> 8);
+    int32_t y0 = (sy_q8 >= 0) ? (int32_t)(sy_q8 >> 8) : -(int32_t)((-sy_q8 + 255LL) >> 8);
+    uint32_t fx = (uint32_t)(sx_q8 - ((int64_t)x0 << 8));
+    uint32_t fy = (uint32_t)(sy_q8 - ((int64_t)y0 << 8));
+    uint32_t ifx = 256U - fx, ify = 256U - fy;
+    AimPixel p00 = flt_sample_clamp(src, w, h, x0,     y0);
+    AimPixel p10 = flt_sample_clamp(src, w, h, x0 + 1, y0);
+    AimPixel p01 = flt_sample_clamp(src, w, h, x0,     y0 + 1);
+    AimPixel p11 = flt_sample_clamp(src, w, h, x0 + 1, y0 + 1);
+    uint32_t v00 = (ch == 0) ? p00.r : p00.b;
+    uint32_t v10 = (ch == 0) ? p10.r : p10.b;
+    uint32_t v01 = (ch == 0) ? p01.r : p01.b;
+    uint32_t v11 = (ch == 0) ? p11.r : p11.b;
+    uint32_t top = (v00 * ifx + v10 * fx) >> 8;
+    uint32_t bot = (v01 * ifx + v11 * fx) >> 8;
+    uint32_t out = (top * ify + bot * fy + 128U) >> 8;
+    return out > 255U ? 255U : (uint8_t)out;
+}
+
+bool aim_filter_chromatic_aberration_at(AimDocument *doc, int32_t strength_px,
+                                        int32_t pivot_doc_x, int32_t pivot_doc_y) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    if (aim_rect_empty(r)) return false;
+
+    if (strength_px < -30) strength_px = -30;
+    if (strength_px > 30)  strength_px = 30;
+
+    size_t count = (size_t)r.w * (size_t)r.h;
+    AimPixel *src = extract_region(layer, r);
+    AimPixel *dst = (AimPixel *)malloc(count * sizeof(AimPixel));
+    if (!src || !dst) { free(src); free(dst); return false; }
+
+    int32_t cx = pivot_doc_x - r.x;
+    int32_t cy = pivot_doc_y - r.y;
+    int32_t max_r = (r.w > r.h ? r.w : r.h) / 2;
+    if (max_r < 1) max_r = 1;
+
+    for (int32_t y = 0; y < r.h; y++) {
+        int32_t dy = y - cy;
+        int64_t off_y_q8 = ((int64_t)dy * (int64_t)strength_px * 256LL) / max_r;
+        AimPixel *drow = dst + (size_t)y * (size_t)r.w;
+        const AimPixel *srow = src + (size_t)y * (size_t)r.w;
+        for (int32_t x = 0; x < r.w; x++) {
+            int32_t dx = x - cx;
+            int64_t off_x_q8 = ((int64_t)dx * (int64_t)strength_px * 256LL) / max_r;
+            AimPixel g_px = srow[x];
+            uint8_t nr = sample_ch_bilerp(src, r.w, r.h, ((int64_t)x << 8) - off_x_q8,
+                                          ((int64_t)y << 8) - off_y_q8, 0);
+            uint8_t nb = sample_ch_bilerp(src, r.w, r.h, ((int64_t)x << 8) + off_x_q8,
+                                          ((int64_t)y << 8) + off_y_q8, 2);
+            drow[x] = aim_rgba(nr, g_px.g, nb, g_px.a);
+        }
+    }
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Chromatic Aberration");
+    write_region_masked(doc, layer, r, dst);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(src); free(dst);
+    return true;
+}
+
+bool aim_filter_chromatic_aberration(AimDocument *doc, int32_t strength_px) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    return aim_filter_chromatic_aberration_at(doc, strength_px, r.x + r.w / 2, r.y + r.h / 2);
+}
+
+/* 6. Halftone / Newsprint Dots & Retro Ordered Bayer Dither */
+bool aim_filter_halftone(AimDocument *doc, int32_t cell_size, int32_t angle_deg, int32_t mode) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    if (aim_rect_empty(r)) return false;
+
+    if (cell_size < 2) cell_size = 2;
+    if (cell_size > 24) cell_size = 24;
+
+    AimPixel *buf = extract_region(layer, r);
+    if (!buf) return false;
+
+    static const uint8_t BAYER4[16] = {
+         0,  8,  2, 10,
+        12,  4, 14,  6,
+         3, 11,  1,  9,
+        15,  7, 13,  5
+    };
+
+    if (mode == 2) {
+        int32_t levels = (cell_size <= 4) ? 4 : (cell_size <= 8 ? 3 : 2);
+        int32_t step = 255 / (levels - 1);
+        int32_t px_sc = cell_size / 2;
+        if (px_sc < 1) px_sc = 1;
+        for (int32_t y = 0; y < r.h; y++) {
+            AimPixel *row = buf + (size_t)y * (size_t)r.w;
+            int32_t by = ((y / px_sc) & 3) << 2;
+            for (int32_t x = 0; x < r.w; x++) {
+                int32_t bx = (x / px_sc) & 3;
+                int32_t d = (((int32_t)BAYER4[by | bx] - 8) * step) / 16;
+                AimPixel p = row[x];
+                int32_t qr = (((int32_t)p.r + d) * (levels - 1) + 127) / 255;
+                int32_t qg = (((int32_t)p.g + d) * (levels - 1) + 127) / 255;
+                int32_t qb = (((int32_t)p.b + d) * (levels - 1) + 127) / 255;
+                if (qr < 0) qr = 0; else if (qr >= levels) qr = levels - 1;
+                if (qg < 0) qg = 0; else if (qg >= levels) qg = levels - 1;
+                if (qb < 0) qb = 0; else if (qb >= levels) qb = levels - 1;
+                row[x] = aim_rgba((uint8_t)(qr * step), (uint8_t)(qg * step),
+                                  (uint8_t)(qb * step), p.a);
+            }
+        }
+    } else {
+        int32_t cs = isin_deg_q8(angle_deg + 90);
+        int32_t sn = isin_deg_q8(angle_deg);
+        int32_t cell_q8 = cell_size * 256;
+        int32_t half_q8 = cell_q8 / 2;
+        int32_t max_r2 = (half_q8 >> 4) * (half_q8 >> 4) * 2;
+        if (max_r2 < 1) max_r2 = 1;
+
+        for (int32_t y = 0; y < r.h; y++) {
+            AimPixel *row = buf + (size_t)y * (size_t)r.w;
+            for (int32_t x = 0; x < r.w; x++) {
+                AimPixel p = row[x];
+                int32_t u = x * cs - y * sn;
+                int32_t v = x * sn + y * cs;
+                int32_t mu = u % cell_q8; if (mu < 0) mu += cell_q8;
+                int32_t mv = v % cell_q8; if (mv < 0) mv += cell_q8;
+                int32_t du = (mu - half_q8) >> 4;
+                int32_t dv = (mv - half_q8) >> 4;
+                int32_t d2 = du * du + dv * dv;
+                int32_t thresh = (d2 * 255) / max_r2;
+                if (thresh > 255) thresh = 255;
+
+                if (mode == 0) {
+                    uint8_t lum = (uint8_t)((54U * p.r + 183U * p.g + 19U * p.b + 128U) >> 8);
+                    uint8_t vout = (lum > (uint8_t)thresh) ? 255 : 0;
+                    row[x] = aim_rgba(vout, vout, vout, p.a);
+                } else {
+                    row[x] = aim_rgba(p.r > (uint8_t)thresh ? 255 : 0,
+                                      p.g > (uint8_t)thresh ? 255 : 0,
+                                      p.b > (uint8_t)thresh ? 255 : 0, p.a);
+                }
+            }
+        }
+    }
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Halftone / Dither");
+    write_region_masked(doc, layer, r, buf);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(buf);
+    return true;
+}
+
+/* 7. Seamless Tile Offset (wrap-around or transparent edge fill for game textures!) */
+bool aim_filter_tile_offset(AimDocument *doc, int32_t off_x, int32_t off_y, bool wrap) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    if (aim_rect_empty(r)) return false;
+
+    size_t count = (size_t)r.w * (size_t)r.h;
+    AimPixel *src = extract_region(layer, r);
+    AimPixel *dst = (AimPixel *)malloc(count * sizeof(AimPixel));
+    if (!src || !dst) { free(src); free(dst); return false; }
+
+    for (int32_t y = 0; y < r.h; y++) {
+        int32_t sy = y - off_y;
+        bool y_ok = true;
+        if (wrap) {
+            sy %= r.h;
+            if (sy < 0) sy += r.h;
+        } else if (sy < 0 || sy >= r.h) {
+            y_ok = false;
+        }
+        AimPixel *drow = dst + (size_t)y * (size_t)r.w;
+        if (!y_ok) {
+            memset(drow, 0, (size_t)r.w * sizeof(AimPixel));
+            continue;
+        }
+        const AimPixel *srow = src + (size_t)sy * (size_t)r.w;
+        for (int32_t x = 0; x < r.w; x++) {
+            int32_t sx = x - off_x;
+            if (wrap) {
+                sx %= r.w;
+                if (sx < 0) sx += r.w;
+                drow[x] = srow[sx];
+            } else if (sx < 0 || sx >= r.w) {
+                drow[x] = aim_rgba(0, 0, 0, 0);
+            } else {
+                drow[x] = srow[sx];
+            }
+        }
+    }
+
+    bool saved_alock = layer->alpha_locked;
+    if (!wrap) layer->alpha_locked = false;
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Tile Offset");
+    write_region_masked(doc, layer, r, dst);
+    aim_doc_undo_commit(doc);
+    layer->alpha_locked = saved_alock;
+    aim_doc_mark_dirty(doc, r);
+    free(src); free(dst);
+    return true;
+}
+
+/* 8. Perlin / Plasma Clouds Generator */
+static inline uint32_t cloud_hash(int32_t x, int32_t y, uint32_t seed) {
+    uint32_t h = (uint32_t)x * 374761393U + (uint32_t)y * 668265263U + seed * 1442695041U;
+    h = (h ^ (h >> 13)) * 1274126177U;
+    return (h ^ (h >> 16)) & 255U;
+}
+
+static uint32_t smooth_noise_2d(int32_t x_q8, int32_t y_q8, int32_t period, uint32_t seed) {
+    int32_t ix = x_q8 >> 8;
+    int32_t iy = y_q8 >> 8;
+    uint32_t fx = (uint32_t)(x_q8 & 255);
+    uint32_t fy = (uint32_t)(y_q8 & 255);
+    uint32_t ux = (fx * fx * (768U - 2U * fx)) >> 16;
+    uint32_t uy = (fy * fy * (768U - 2U * fy)) >> 16;
+
+    int32_t x0 = ix % period; if (x0 < 0) x0 += period;
+    int32_t y0 = iy % period; if (y0 < 0) y0 += period;
+    int32_t x1 = (x0 + 1) % period;
+    int32_t y1 = (y0 + 1) % period;
+
+    uint32_t v00 = cloud_hash(x0, y0, seed);
+    uint32_t v10 = cloud_hash(x1, y0, seed);
+    uint32_t v01 = cloud_hash(x0, y1, seed);
+    uint32_t v11 = cloud_hash(x1, y1, seed);
+
+    uint32_t top = (v00 * (256U - ux) + v10 * ux) >> 8;
+    uint32_t bot = (v01 * (256U - ux) + v11 * ux) >> 8;
+    return (top * (256U - uy) + bot * uy) >> 8;
+}
+
+bool aim_filter_clouds(AimDocument *doc, int32_t scale_px, int32_t octaves, int32_t seed,
+                       AimPixel fg_color, AimPixel bg_color, int32_t mode) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    if (aim_rect_empty(r)) return false;
+
+    if (scale_px < 4) scale_px = 4;
+    if (scale_px > 256) scale_px = 256;
+    if (octaves < 1) octaves = 1;
+    if (octaves > 6) octaves = 6;
+
+    size_t count = (size_t)r.w * (size_t)r.h;
+    AimPixel *buf = (AimPixel *)malloc(count * sizeof(AimPixel));
+    if (!buf) return false;
+
+    uint32_t s_base = (uint32_t)seed + 1U;
+    int32_t base_px = (r.w + scale_px - 1) / scale_px; if (base_px < 2) base_px = 2;
+    int32_t base_py = (r.h + scale_px - 1) / scale_px; if (base_py < 2) base_py = 2;
+    int32_t base_per = base_px > base_py ? base_px : base_py;
+
+    for (int32_t y = 0; y < r.h; y++) {
+        AimPixel *row = buf + (size_t)y * (size_t)r.w;
+        for (int32_t x = 0; x < r.w; x++) {
+            uint32_t acc = 0, wsum = 0;
+            uint32_t amp = 128U;
+            int32_t sc = scale_px;
+            int32_t per = base_per;
+            for (int32_t o = 0; o < octaves; o++) {
+                int32_t xq = (x * 256) / sc;
+                int32_t yq = (y * 256) / sc;
+                uint32_t nv = smooth_noise_2d(xq, yq, per, s_base + (uint32_t)o * 31U);
+                if (mode == 2) {
+                    int32_t d = (int32_t)nv * 2 - 255;
+                    nv = (uint32_t)(d < 0 ? -d : d);
+                }
+                acc += nv * amp;
+                wsum += amp;
+                amp >>= 1;
+                sc >>= 1; if (sc < 2) sc = 2;
+                per <<= 1;
+            }
+            uint32_t t = (wsum > 0U) ? (acc / wsum) : 128U;
+            if (t > 255U) t = 255U;
+
+            if (mode == 1) {
+                int32_t deg = (int32_t)((t * 360U) >> 8);
+                uint8_t pr = (uint8_t)(128 + (isin_deg_q8(deg) * 127) / 256);
+                uint8_t pg = (uint8_t)(128 + (isin_deg_q8(deg + 120) * 127) / 256);
+                uint8_t pb = (uint8_t)(128 + (isin_deg_q8(deg + 240) * 127) / 256);
+                row[x] = aim_rgba(pr, pg, pb, 255);
+            } else {
+                uint32_t inv = 255U - t;
+                row[x] = aim_rgba(
+                    (uint8_t)div255((uint32_t)fg_color.r * t + (uint32_t)bg_color.r * inv),
+                    (uint8_t)div255((uint32_t)fg_color.g * t + (uint32_t)bg_color.g * inv),
+                    (uint8_t)div255((uint32_t)fg_color.b * t + (uint32_t)bg_color.b * inv),
+                    255);
+            }
+        }
+    }
+
+    bool saved_alock = layer->alpha_locked;
+    layer->alpha_locked = false;
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Clouds / Plasma");
+    write_region_masked(doc, layer, r, buf);
+    aim_doc_undo_commit(doc);
+    layer->alpha_locked = saved_alock;
+    aim_doc_mark_dirty(doc, r);
+    free(buf);
+    return true;
+}
+
+/* 9. Oil Paint / Kuwahara Painterly Filter */
+bool aim_filter_oil_paint(AimDocument *doc, int32_t radius_px, int32_t levels) {
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+    AimRect r = filter_target_rect(doc, layer);
+    if (aim_rect_empty(r)) return false;
+
+    if (radius_px < 1) radius_px = 1;
+    if (radius_px > 6) radius_px = 6;
+    if (levels < 0) levels = 0;
+    if (levels > 32) levels = 32;
+
+    size_t count = (size_t)r.w * (size_t)r.h;
+    AimPixel *src = extract_region(layer, r);
+    AimPixel *dst = (AimPixel *)malloc(count * sizeof(AimPixel));
+    if (!src || !dst) { free(src); free(dst); return false; }
+
+    int32_t q_off[4][4] = {
+        { -radius_px, 0, -radius_px, 0 },
+        {  0, radius_px, -radius_px, 0 },
+        { -radius_px, 0,  0, radius_px },
+        {  0, radius_px,  0, radius_px }
+    };
+
+    for (int32_t y = 0; y < r.h; y++) {
+        AimPixel *drow = dst + (size_t)y * (size_t)r.w;
+        for (int32_t x = 0; x < r.w; x++) {
+            uint8_t orig_a = src[(size_t)y * (size_t)r.w + (size_t)x].a;
+            uint32_t best_var = 0xFFFFFFFFU;
+            uint8_t best_r = 0, best_g = 0, best_b = 0;
+
+            for (int q = 0; q < 4; q++) {
+                uint32_t sr = 0, sg = 0, sb = 0, sl = 0, sl2 = 0, n = 0;
+                for (int32_t dy = q_off[q][2]; dy <= q_off[q][3]; dy++) {
+                    int32_t sy = y + dy; if (sy < 0) sy = 0; else if (sy >= r.h) sy = r.h - 1;
+                    const AimPixel *srow = src + (size_t)sy * (size_t)r.w;
+                    for (int32_t dx = q_off[q][0]; dx <= q_off[q][1]; dx++) {
+                        int32_t sx = x + dx; if (sx < 0) sx = 0; else if (sx >= r.w) sx = r.w - 1;
+                        AimPixel p = srow[sx];
+                        uint32_t lum = (54U * p.r + 183U * p.g + 19U * p.b) >> 8;
+                        sr += p.r; sg += p.g; sb += p.b;
+                        sl += lum; sl2 += lum * lum;
+                        n++;
+                    }
+                }
+                if (n == 0U) continue;
+                uint32_t mean_l = sl / n;
+                uint32_t var = (sl2 / n) - (mean_l * mean_l);
+                if (var < best_var) {
+                    best_var = var;
+                    best_r = (uint8_t)(sr / n);
+                    best_g = (uint8_t)(sg / n);
+                    best_b = (uint8_t)(sb / n);
+                }
+            }
+
+            if (levels >= 2) {
+                int32_t step = 255 / (levels - 1);
+                best_r = (uint8_t)((((int32_t)best_r * (levels - 1) + 127) / 255) * step);
+                best_g = (uint8_t)((((int32_t)best_g * (levels - 1) + 127) / 255) * step);
+                best_b = (uint8_t)((((int32_t)best_b * (levels - 1) + 127) / 255) * step);
+            }
+            drow[x] = aim_rgba(best_r, best_g, best_b, orig_a);
+        }
+    }
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, r, "Oil Paint");
+    write_region_masked(doc, layer, r, dst);
+    aim_doc_undo_commit(doc);
+    aim_doc_mark_dirty(doc, r);
+    free(src); free(dst);
     return true;
 }

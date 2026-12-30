@@ -910,22 +910,22 @@ static void test_milestone7_gimpify(void) {
         }
     }
     int max_pinch = 0, max_rip = 0, max_shear = 0;
-    m_int->distort_pinch(di, src, W, H, 65);
-    m_fpu->distort_pinch(df, src, W, H, 65);
+    m_int->distort_pinch(di, src, W, H, 65, W / 2, H / 2);
+    m_fpu->distort_pinch(df, src, W, H, 65, W / 2, H / 2);
     for (int32_t i = 0; i < W * H; i++) {
         int e = abs_diff(di[i].r, df[i].r); if (e > max_pinch) max_pinch = e;
         e = abs_diff(di[i].g, df[i].g); if (e > max_pinch) max_pinch = e;
         e = abs_diff(di[i].b, df[i].b); if (e > max_pinch) max_pinch = e;
     }
-    m_int->distort_ripple(di, src, W, H, 5, 20);
-    m_fpu->distort_ripple(df, src, W, H, 5, 20);
+    m_int->distort_ripple(di, src, W, H, 5, 20, W / 2, H / 2);
+    m_fpu->distort_ripple(df, src, W, H, 5, 20, W / 2, H / 2);
     for (int32_t i = 0; i < W * H; i++) {
         int e = abs_diff(di[i].r, df[i].r); if (e > max_rip) max_rip = e;
         e = abs_diff(di[i].g, df[i].g); if (e > max_rip) max_rip = e;
         e = abs_diff(di[i].b, df[i].b); if (e > max_rip) max_rip = e;
     }
-    m_int->distort_shear(di, src, W, H, 30, -15);
-    m_fpu->distort_shear(df, src, W, H, 30, -15);
+    m_int->distort_shear(di, src, W, H, 30, -15, W / 2, H / 2);
+    m_fpu->distort_shear(df, src, W, H, 30, -15, W / 2, H / 2);
     for (int32_t i = 0; i < W * H; i++) {
         int ea = abs_diff(di[i].a, df[i].a); if (ea > max_shear) max_shear = ea;
         if (di[i].a > 4 && df[i].a > 4) {
@@ -1769,6 +1769,137 @@ static void test_module4_layers_masks_selections(void) {
     printf("  [PASS] Module 4: Selection Ops/Modifiers, Quick Mask, Layer Groups, Clipping Masks, Adjustment Layers & .AIM v5\n");
 }
 
+static void test_module5_transforms_filters_generators(void) {
+    /* 1. Movable Pivot (including outside layer bounds) + INT vs FPU parity */
+    const AimMathOps *m_int = aim_math_get_int();
+    const AimMathOps *m_fpu = aim_math_get_fpu();
+    const int32_t W = 40, H = 40;
+    AimPixel *src = (AimPixel *)malloc((size_t)W * H * sizeof(AimPixel));
+    AimPixel *di  = (AimPixel *)malloc((size_t)W * H * sizeof(AimPixel));
+    AimPixel *df  = (AimPixel *)malloc((size_t)W * H * sizeof(AimPixel));
+    for (int32_t y = 0; y < H; y++) {
+        for (int32_t x = 0; x < W; x++) {
+            src[(size_t)y * W + x] = aim_rgba((uint8_t)(x * 6), (uint8_t)(y * 6), 120, 255);
+        }
+    }
+    /* Pivot outside layer bounds at (-15, 20) */
+    m_int->distort_twirl(di, src, W, H, 120, -15, 20);
+    m_fpu->distort_twirl(df, src, W, H, 120, -15, 20);
+    int max_tw = 0, changed = 0;
+    for (int32_t i = 0; i < W * H; i++) {
+        int e = abs_diff(di[i].r, df[i].r); if (e > max_tw) max_tw = e;
+        if (abs_diff(di[i].r, src[i].r) > 5) changed++;
+    }
+    EXPECT(max_tw <= 4 && changed > 100,
+           "Twirl with pivot outside layer bounds works & matches INT/FPU");
+
+    m_int->distort_pinch(di, src, W, H, 70, -10, 50);
+    m_fpu->distort_pinch(df, src, W, H, 70, -10, 50);
+    int max_pn = 0;
+    for (int32_t i = 0; i < W * H; i++) {
+        int e = abs_diff(di[i].r, df[i].r); if (e > max_pn) max_pn = e;
+    }
+    EXPECT(max_pn <= 4, "Pinch with outside-layer pivot matches INT/FPU");
+    free(src); free(di); free(df);
+
+    /* 2. Pivot-based Vignette, Chromatic Aberration & Lens Flare with custom pivot */
+    AimDocument *doc = aim_doc_create(64, 64, false);
+    aim_layer_fill(doc->layers[0], aim_rgba(200, 200, 200, 255));
+    EXPECT(aim_filter_vignette_at(doc, 80, 60, 8, 8), "Vignette with top-left pivot");
+    AimPixel p_near, p_far;
+    aim_layer_get_pixel(doc->layers[0], 8, 8, &p_near);
+    aim_layer_get_pixel(doc->layers[0], 60, 60, &p_far);
+    EXPECT(p_near.r >= 195 && p_far.r < 120, "Vignette stayed bright at custom pivot & darkened far corner");
+
+    /* Chromatic Aberration splits R and B away from pivot */
+    aim_layer_fill(doc->layers[0], aim_rgba(0, 0, 0, 255));
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(40, 0, 10, 64), aim_rgba(255, 255, 255, 255));
+    EXPECT(aim_filter_chromatic_aberration_at(doc, 8, 10, 32), "Chromatic Aberration with off-center pivot");
+    AimPixel p_fringe;
+    aim_layer_get_pixel(doc->layers[0], 39, 32, &p_fringe);
+    EXPECT(p_fringe.b > p_fringe.r + 30, "Chromatic Aberration produced radial color fringe");
+
+    /* 3. Lens Blur (Bokeh): specular highlight spreads into disc bokeh */
+    aim_layer_fill(doc->layers[0], aim_rgba(20, 20, 20, 255));
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(30, 30, 3, 3), aim_rgba(255, 250, 240, 255));
+    EXPECT(aim_filter_lens_blur(doc, 4, 150, 180), "Lens Blur (Bokeh)");
+    AimPixel p_bokeh;
+    aim_layer_get_pixel(doc->layers[0], 33, 31, &p_bokeh);
+    EXPECT(p_bokeh.r > 80, "Lens Blur bloomed bright highlight into bokeh disc");
+
+    /* 4. Selective Gaussian Blur: smooths subtle noise while preserving sharp high-contrast edge */
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(0, 0, 32, 64), aim_rgba(40, 40, 40, 255));
+    aim_layer_fill_rect(doc->layers[0], aim_rect_make(32, 0, 32, 64), aim_rgba(220, 220, 220, 255));
+    aim_layer_set_pixel(doc->layers[0], 10, 10, aim_rgba(52, 52, 52, 255)); /* small noise */
+    EXPECT(aim_filter_selective_blur(doc, 3, 25), "Selective Gaussian Blur");
+    AimPixel p_edge_l, p_edge_r, p_smooth;
+    aim_layer_get_pixel(doc->layers[0], 31, 32, &p_edge_l);
+    aim_layer_get_pixel(doc->layers[0], 32, 32, &p_edge_r);
+    aim_layer_get_pixel(doc->layers[0], 10, 10, &p_smooth);
+    EXPECT(p_edge_l.r < 50 && p_edge_r.r > 210 && p_smooth.r < 48,
+           "Selective Gaussian smoothed subtle noise while preserving crisp edge");
+
+    /* 5. Median / Smart Denoise: eliminates salt-and-pepper outlier pixel cleanly */
+    aim_layer_fill(doc->layers[0], aim_rgba(100, 100, 100, 255));
+    aim_layer_set_pixel(doc->layers[0], 20, 20, aim_rgba(255, 0, 255, 255));
+    EXPECT(aim_filter_median_denoise(doc, 1, 0), "Median Denoise 3x3");
+    AimPixel p_med;
+    aim_layer_get_pixel(doc->layers[0], 20, 20, &p_med);
+    EXPECT(p_med.r == 100 && p_med.g == 100 && p_med.b == 100, "Median Denoise removed salt-and-pepper spike");
+
+    /* 6. Halftone / Retro Bayer, Seamless Tile Offset, Clouds/Plasma & Oil Paint */
+    aim_layer_fill(doc->layers[0], aim_rgba(128, 128, 128, 255));
+    EXPECT(aim_filter_halftone(doc, 6, 30, 0), "Halftone Newsprint Dots");
+    int ht_black = 0, ht_white = 0;
+    for (int32_t i = 0; i < 64 * 64; i++) {
+        if (doc->layers[0]->pixels[i].r == 0) ht_black++;
+        else if (doc->layers[0]->pixels[i].r == 255) ht_white++;
+    }
+    EXPECT(ht_black > 500 && ht_white > 500, "Halftone produced crisp dot pattern");
+
+    aim_layer_fill(doc->layers[0], aim_rgba(0, 0, 0, 255));
+    aim_layer_set_pixel(doc->layers[0], 5, 10, aim_rgba(255, 120, 40, 255));
+    EXPECT(aim_filter_tile_offset(doc, 32, 32, true), "Seamless Tile Offset wrap");
+    AimPixel p_wrap;
+    aim_layer_get_pixel(doc->layers[0], 37, 42, &p_wrap);
+    EXPECT(p_wrap.r == 255 && p_wrap.g == 120 && p_wrap.b == 40, "Tile Offset wrapped pixel cleanly");
+
+    EXPECT(aim_filter_clouds(doc, 16, 4, 7, aim_rgba(255, 255, 255, 255), aim_rgba(20, 40, 120, 255), 0),
+           "Perlin Clouds generator");
+    EXPECT(aim_filter_clouds(doc, 16, 3, 2, aim_rgba(0,0,0,255), aim_rgba(255,255,255,255), 1),
+           "Plasma RGB generator");
+    EXPECT(aim_filter_oil_paint(doc, 2, 0), "Oil Paint (Kuwahara) filter");
+
+    /* 7. Free Transform / 4-Corner Perspective Quad Warp (+ Mask + Undo) */
+    AimDocument *wdoc = aim_doc_create(100, 100, false);
+    AimLayer *wl = aim_layer_create("Card", 40, 40, aim_rgba(240, 40, 40, 255));
+    wl->offset_x = 30; wl->offset_y = 30;
+    aim_layer_add_mask(wl, 255);
+    aim_doc_insert_layer(wdoc, 1, wl);
+    /* Perspective trapezoid: top edge narrowed [40..60], bottom edge widened [20..80] */
+    AimPoint trap[4] = { { 40, 25 }, { 60, 25 }, { 80, 75 }, { 20, 75 } };
+    EXPECT(aim_transform_quad_warp(wdoc, 1, trap, true), "4-Corner Perspective Quad Warp");
+    wl = wdoc->layers[1];
+    EXPECT(wl->width == 60 && wl->height == 50 && wl->offset_x == 20 && wl->offset_y == 25,
+           "Quad Warp computed exact tight bounding box");
+    AimPixel p_top_out, p_top_in, p_bot_in;
+    aim_layer_get_pixel(wl, 25, 28, &p_top_out); /* outside narrowed top-left trapezoid -> transparent */
+    aim_layer_get_pixel(wl, 50, 30, &p_top_in);  /* inside top center -> opaque red */
+    aim_layer_get_pixel(wl, 25, 70, &p_bot_in);  /* inside widened bottom-left -> opaque red */
+    EXPECT(p_top_out.a == 0 && p_top_in.r > 220 && p_top_in.a > 220 && p_bot_in.r > 220 && p_bot_in.a > 220,
+           "Projective homography mapped perspective trapezoid accurately");
+    uint8_t mv_in = 0, mv_out = 255;
+    aim_layer_get_mask(wl, 50, 30, &mv_in);
+    aim_layer_get_mask(wl, 25, 28, &mv_out);
+    EXPECT(mv_in > 220 && mv_out == 0, "Quad Warp transformed 8-bit layer mask accurately");
+    EXPECT(aim_doc_undo(wdoc) && wdoc->layers[1]->width == 40 && wdoc->layers[1]->offset_x == 30,
+           "Undo restored pre-warp layer & dimensions");
+    aim_doc_destroy(wdoc);
+    aim_doc_destroy(doc);
+
+    printf("  [PASS] Module 5: Movable Pivot Filters, 4-Corner Perspective Warp, Lens/Selective Blur, Median, Vignette, Chromatic, Halftone, Offset, Clouds & Oil Paint\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -1787,6 +1918,7 @@ int main(void) {
     test_module2_painting_retouch_typography();
     test_module3_color_and_tone();
     test_module4_layers_masks_selections();
+    test_module5_transforms_filters_generators();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

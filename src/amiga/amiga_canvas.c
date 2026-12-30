@@ -1343,3 +1343,103 @@ void amiga_canvas_flush_dirty(AmigaApp *app) {
         amiga_canvas_update_overlay(app);
     }
 }
+
+void amiga_canvas_win_to_doc(const AmigaApp *app, WORD mx, WORD my, int32_t *doc_x, int32_t *doc_y) {
+    if (!app || !app->win_canvas) { *doc_x = 0; *doc_y = 0; return; }
+    int32_t vx = (int32_t)mx - app->win_canvas->BorderLeft;
+    int32_t vy = (int32_t)my - app->win_canvas->BorderTop;
+    aim_editor_view_to_doc(&app->editor, vx, vy, doc_x, doc_y);
+}
+
+void amiga_canvas_doc_to_win(const AmigaApp *app, int32_t doc_x, int32_t doc_y, int32_t *wx, int32_t *wy) {
+    if (!app || !app->win_canvas) { *wx = 0; *wy = 0; return; }
+    int32_t vx = 0, vy = 0;
+    aim_editor_doc_to_view(&app->editor, doc_x, doc_y, &vx, &vy);
+    *wx = app->win_canvas->BorderLeft + vx;
+    *wy = app->win_canvas->BorderTop  + vy;
+}
+
+static void xor_line_clipped(struct RastPort *rp, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                             int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y) {
+    int32_t dx = x1 - x0; if (dx < 0) dx = -dx;
+    int32_t dy = y1 - y0; if (dy < 0) dy = -dy;
+    int32_t sx = x0 < x1 ? 1 : -1;
+    int32_t sy = y0 < y1 ? 1 : -1;
+    int32_t err = dx - dy;
+    for (;;) {
+        if (x0 >= min_x && y0 >= min_y && x0 <= max_x && y0 <= max_y) {
+            WritePixel(rp, (WORD)x0, (WORD)y0);
+        }
+        if (x0 == x1 && y0 == y1) break;
+        int32_t e2 = err * 2;
+        if (e2 > -dy) { err -= dy; x0 += sx; }
+        if (e2 <  dx) { err += dx; y0 += sy; }
+    }
+}
+
+void amiga_canvas_xor_pivot(AmigaApp *app, int32_t doc_x, int32_t doc_y) {
+    if (!app || !app->win_canvas) return;
+    struct Window *win = app->win_canvas;
+    struct RastPort *rp = win->RPort;
+    int32_t min_x = win->BorderLeft;
+    int32_t min_y = win->BorderTop;
+    int32_t max_x = win->Width  - win->BorderRight  - 1;
+    int32_t max_y = win->Height - win->BorderBottom - 1;
+    if (max_x < min_x || max_y < min_y) return;
+
+    int32_t cx, cy;
+    amiga_canvas_doc_to_win(app, doc_x, doc_y, &cx, &cy);
+
+    SetDrMd(rp, COMPLEMENT);
+    SetAPen(rp, 1);
+    /* Crisp crosshair arms + diamond reticle */
+    xor_line_clipped(rp, cx - 12, cy, cx - 3, cy, min_x, min_y, max_x, max_y);
+    xor_line_clipped(rp, cx + 3,  cy, cx + 12, cy, min_x, min_y, max_x, max_y);
+    xor_line_clipped(rp, cx, cy - 12, cx, cy - 3, min_x, min_y, max_x, max_y);
+    xor_line_clipped(rp, cx, cy + 3,  cx, cy + 12, min_x, min_y, max_x, max_y);
+    xor_line_clipped(rp, cx, cy - 5, cx + 5, cy, min_x, min_y, max_x, max_y);
+    xor_line_clipped(rp, cx + 5, cy, cx, cy + 5, min_x, min_y, max_x, max_y);
+    xor_line_clipped(rp, cx, cy + 5, cx - 5, cy, min_x, min_y, max_x, max_y);
+    xor_line_clipped(rp, cx - 5, cy, cx, cy - 5, min_x, min_y, max_x, max_y);
+    SetDrMd(rp, JAM1);
+}
+
+void amiga_canvas_xor_quad(AmigaApp *app, const AimPoint corners[4], int32_t active_handle) {
+    if (!app || !app->win_canvas || !corners) return;
+    struct Window *win = app->win_canvas;
+    struct RastPort *rp = win->RPort;
+    int32_t min_x = win->BorderLeft;
+    int32_t min_y = win->BorderTop;
+    int32_t max_x = win->Width  - win->BorderRight  - 1;
+    int32_t max_y = win->Height - win->BorderBottom - 1;
+    if (max_x < min_x || max_y < min_y) return;
+
+    int32_t wx[4], wy[4];
+    for (int i = 0; i < 4; i++) {
+        amiga_canvas_doc_to_win(app, corners[i].x, corners[i].y, &wx[i], &wy[i]);
+    }
+
+    SetDrMd(rp, COMPLEMENT);
+    SetAPen(rp, 1);
+    /* Outer quad wireframe + subtle center diagonals */
+    for (int i = 0; i < 4; i++) {
+        int j = (i + 1) & 3;
+        xor_line_clipped(rp, wx[i], wy[i], wx[j], wy[j], min_x, min_y, max_x, max_y);
+    }
+    /* Corner handle boxes (7x7, double-outline on active handle) */
+    for (int i = 0; i < 4; i++) {
+        int32_t rad = (i == active_handle) ? 5 : 4;
+        int32_t x0 = wx[i] - rad, y0 = wy[i] - rad;
+        int32_t x1 = wx[i] + rad, y1 = wy[i] + rad;
+        xor_line_clipped(rp, x0, y0, x1, y0, min_x, min_y, max_x, max_y);
+        xor_line_clipped(rp, x1, y0, x1, y1, min_x, min_y, max_x, max_y);
+        xor_line_clipped(rp, x1, y1, x0, y1, min_x, min_y, max_x, max_y);
+        xor_line_clipped(rp, x0, y1, x0, y0, min_x, min_y, max_x, max_y);
+    }
+    /* Center crosshair */
+    int32_t cx = (wx[0] + wx[1] + wx[2] + wx[3]) / 4;
+    int32_t cy = (wy[0] + wy[1] + wy[2] + wy[3]) / 4;
+    xor_line_clipped(rp, cx - 5, cy, cx + 5, cy, min_x, min_y, max_x, max_y);
+    xor_line_clipped(rp, cx, cy - 5, cx, cy + 5, min_x, min_y, max_x, max_y);
+    SetDrMd(rp, JAM1);
+}

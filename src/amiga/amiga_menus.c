@@ -118,6 +118,7 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Scale Layer...", NULL, 0, 0, (APTR)MID_XFM_SCALE_LAYER_DLG },
     { NM_ITEM,  (STRPTR)"Scale Layer -10%",NULL, 0, 0, (APTR)MID_XFM_SCALE_LAYER_DOWN },
     { NM_ITEM,  (STRPTR)"Scale Layer +10%",NULL, 0, 0, (APTR)MID_XFM_SCALE_LAYER_UP },
+    { NM_ITEM,  (STRPTR)"Free Transform / Persp...", (STRPTR)"T", 0, 0, (APTR)MID_XFM_FREE_TRANSFORM },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Resize Image...", NULL, 0, 0, (APTR)MID_XFM_RESIZE_IMG_DLG },
     { NM_ITEM,  (STRPTR)"Crop Canvas to Sel", NULL, 0, 0, (APTR)MID_XFM_CROP_SEL },
@@ -146,6 +147,9 @@ static struct NewMenu g_new_menus[] = {
 
     { NM_ITEM,  (STRPTR)"Blur & Sharpen", NULL, 0, 0, NULL },
     { NM_SUB,   (STRPTR)"Gaussian Blur...",   (STRPTR)"B", 0, 0, (APTR)MID_FLT_BLUR_DLG },
+    { NM_SUB,   (STRPTR)"Lens Blur (Bokeh)...", NULL, 0, 0, (APTR)MID_FLT_LENS_BLUR },
+    { NM_SUB,   (STRPTR)"Selective Gaussian...", NULL, 0, 0, (APTR)MID_FLT_SELECTIVE_BLUR },
+    { NM_SUB,   (STRPTR)"Median / Denoise...", NULL, 0, 0, (APTR)MID_FLT_MEDIAN },
     { NM_SUB,   (STRPTR)"Motion Blur...",     NULL, 0, 0, (APTR)MID_FLT_MOTION_BLUR },
     { NM_SUB,   (STRPTR)"Radial Blur...",     NULL, 0, 0, (APTR)MID_FLT_RADIAL_BLUR },
     { NM_SUB,   NM_BARLABEL,                  NULL, 0, 0, NULL },
@@ -158,9 +162,15 @@ static struct NewMenu g_new_menus[] = {
     { NM_SUB,   (STRPTR)"Pinch / Spherize...",NULL, 0, 0, (APTR)MID_FLT_PINCH },
     { NM_SUB,   (STRPTR)"Concentric Ripple...",NULL,0, 0, (APTR)MID_FLT_RIPPLE },
     { NM_SUB,   (STRPTR)"Shear...",           NULL, 0, 0, (APTR)MID_FLT_SHEAR },
+    { NM_SUB,   (STRPTR)"Chromatic Aberration...",NULL,0,0,(APTR)MID_FLT_CHROMATIC },
+    { NM_SUB,   (STRPTR)"Tile Offset...",     NULL, 0, 0, (APTR)MID_FLT_TILE_OFFSET },
     { NM_SUB,   (STRPTR)"Pixelate / Mosaic...",NULL,0, 0, (APTR)MID_FLT_PIXELATE },
 
     { NM_ITEM,  (STRPTR)"Render & Style", NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Vignette...",        NULL, 0, 0, (APTR)MID_FLT_VIGNETTE },
+    { NM_SUB,   (STRPTR)"Halftone / Dither...",NULL,0, 0, (APTR)MID_FLT_HALFTONE },
+    { NM_SUB,   (STRPTR)"Oil Paint (Kuwahara)...",NULL,0,0,(APTR)MID_FLT_OIL_PAINT },
+    { NM_SUB,   (STRPTR)"Clouds / Plasma...", NULL, 0, 0, (APTR)MID_FLT_CLOUDS },
     { NM_SUB,   (STRPTR)"Add Noise...",       NULL, 0, 0, (APTR)MID_FLT_NOISE },
     { NM_SUB,   (STRPTR)"Lens Flare...",      NULL, 0, 0, (APTR)MID_FLT_LENS_FLARE },
     { NM_SUB,   (STRPTR)"Drop Shadow...",     NULL, 0, 0, (APTR)MID_FLT_DROP_SHADOW },
@@ -319,7 +329,7 @@ static ULONG run_timed_bench_ms(const AimMathOps *ops, struct Device *TimerBase)
     ops->blend_row(a, b, NULL, W * H, AIM_BLEND_MULTIPLY, 200);
     ops->gaussian_blur_h(b, a, W, H, 512);
     ops->gaussian_blur_v(a, b, W, H, 512);
-    ops->distort_twirl(b, a, W, H, 90);
+    ops->distort_twirl(b, a, W, H, 90, W / 2, H / 2);
     ops->resize_bicubic(a, W, H, b, W, H);
     ReadEClock(&t1);
 
@@ -843,6 +853,9 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                 }
             }
             break;
+        case MID_XFM_FREE_TRANSFORM:
+            amiga_dialog_free_transform(app);
+            break;
         case MID_XFM_RESIZE_IMG_DLG:
             amiga_dialog_resize_image(app);
             break;
@@ -863,6 +876,33 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
 
         case MID_FLT_BLUR_DLG:
             amiga_dialog_gaussian_blur(app);
+            break;
+        case MID_FLT_LENS_BLUR:
+            amiga_dialog_lens_blur(app);
+            break;
+        case MID_FLT_SELECTIVE_BLUR:
+            amiga_dialog_selective_blur(app);
+            break;
+        case MID_FLT_MEDIAN:
+            amiga_dialog_median_denoise(app);
+            break;
+        case MID_FLT_VIGNETTE:
+            amiga_dialog_vignette(app);
+            break;
+        case MID_FLT_CHROMATIC:
+            amiga_dialog_chromatic_aberration(app);
+            break;
+        case MID_FLT_HALFTONE:
+            amiga_dialog_halftone(app);
+            break;
+        case MID_FLT_OIL_PAINT:
+            amiga_dialog_oil_paint(app);
+            break;
+        case MID_FLT_TILE_OFFSET:
+            amiga_dialog_tile_offset(app);
+            break;
+        case MID_FLT_CLOUDS:
+            amiga_dialog_clouds(app);
             break;
         case MID_FLT_BC_DLG:
             amiga_dialog_brightness_contrast(app);

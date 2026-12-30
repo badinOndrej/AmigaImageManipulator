@@ -525,3 +525,198 @@ bool aim_transform_crop_to_selection(AimDocument *doc) {
     if (!doc || !doc->has_selection || aim_rect_empty(doc->selection)) return false;
     return aim_transform_crop_canvas(doc, doc->selection, true);
 }
+
+/* ==================== Module 5: Free Transform / 4-Corner Perspective Warp ==================== */
+
+static inline int64_t i64_abs(int64_t v) { return v < 0 ? -v : v; }
+
+static inline AimPixel xfm_sample_trans(const AimPixel *src, int32_t w, int32_t h, int32_t x, int32_t y) {
+    if (x < 0 || y < 0 || x >= w || y >= h) return aim_rgba(0, 0, 0, 0);
+    return src[(size_t)y * (size_t)w + (size_t)x];
+}
+
+static AimPixel xfm_bilerp_premul(AimPixel p00, AimPixel p10, AimPixel p01, AimPixel p11,
+                                  uint32_t fx, uint32_t fy) {
+    uint32_t ifx = 256U - fx, ify = 256U - fy;
+    uint32_t w00 = (ifx * ify) >> 8;
+    uint32_t w10 = (fx  * ify) >> 8;
+    uint32_t w01 = (ifx * fy)  >> 8;
+    uint32_t w11 = (fx  * fy)  >> 8;
+    uint32_t a00 = w00 * p00.a, a10 = w10 * p10.a;
+    uint32_t a01 = w01 * p01.a, a11 = w11 * p11.a;
+    uint32_t sa = a00 + a10 + a01 + a11;
+    uint32_t out_a = (sa + 128U) >> 8;
+    if (out_a == 0U || sa == 0U) return aim_rgba(0, 0, 0, 0);
+    uint32_t sr = p00.r * a00 + p10.r * a10 + p01.r * a01 + p11.r * a11;
+    uint32_t sg = p00.g * a00 + p10.g * a10 + p01.g * a01 + p11.g * a11;
+    uint32_t sb = p00.b * a00 + p10.b * a10 + p01.b * a01 + p11.b * a11;
+    return aim_rgba((uint8_t)(sr / sa), (uint8_t)(sg / sa), (uint8_t)(sb / sa),
+                    out_a > 255U ? 255U : (uint8_t)out_a);
+}
+
+bool aim_transform_quad_warp(AimDocument *doc, int32_t layer_index,
+                             const AimPoint dst_corners[4], bool bilinear) {
+    if (!doc || !dst_corners || layer_index < 0 || layer_index >= doc->layer_count) return false;
+    AimLayer *l = doc->layers[layer_index];
+    if (!l || l->locked || l->is_group || l->adj_kind != AIM_ADJ_NONE) return false;
+
+    /* Compute tight destination bounding box */
+    int32_t min_x = dst_corners[0].x, max_x = dst_corners[0].x;
+    int32_t min_y = dst_corners[0].y, max_y = dst_corners[0].y;
+    for (int k = 1; k < 4; k++) {
+        if (dst_corners[k].x < min_x) min_x = dst_corners[k].x;
+        if (dst_corners[k].x > max_x) max_x = dst_corners[k].x;
+        if (dst_corners[k].y < min_y) min_y = dst_corners[k].y;
+        if (dst_corners[k].y > max_y) max_y = dst_corners[k].y;
+    }
+    int32_t nw = max_x - min_x;
+    int32_t nh = max_y - min_y;
+    if (nw < 2 || nh < 2 || nw > 4096 || nh > 4096) return false;
+
+    /* Quad corners relative to destination buffer origin (min_x, min_y) */
+    int64_t x0 = (int64_t)(dst_corners[0].x - min_x);
+    int64_t y0 = (int64_t)(dst_corners[0].y - min_y);
+    int64_t x1 = (int64_t)(dst_corners[1].x - min_x);
+    int64_t y1 = (int64_t)(dst_corners[1].y - min_y);
+    int64_t x2 = (int64_t)(dst_corners[2].x - min_x);
+    int64_t y2 = (int64_t)(dst_corners[2].y - min_y);
+    int64_t x3 = (int64_t)(dst_corners[3].x - min_x);
+    int64_t y3 = (int64_t)(dst_corners[3].y - min_y);
+
+    /* Exact closed-form square-to-quad projective homography H (pure 64-bit integer!) */
+    int64_t dx1 = x1 - x2, dy1 = y1 - y2;
+    int64_t dx2 = x3 - x2, dy2 = y3 - y2;
+    int64_t sx  = x0 - x1 + x2 - x3;
+    int64_t sy  = y0 - y1 + y2 - y3;
+    int64_t den = dx1 * dy2 - dx2 * dy1;
+    if (den == 0) return false;
+
+    const int64_t S = 65536LL;
+    int64_t g = ((sx * dy2 - dx2 * sy) * S) / den;
+    int64_t h = ((dx1 * sy - sx * dy1) * S) / den;
+    int64_t a = (x1 - x0) * S + g * x1;
+    int64_t b = (x3 - x0) * S + h * x3;
+    int64_t c = x0 * S;
+    int64_t d = (y1 - y0) * S + g * y1;
+    int64_t e = (y3 - y0) * S + h * y3;
+    int64_t f = y0 * S;
+    int64_t ii = S;
+
+    /* Normalize H so max(|H|) <= 2^27 -> cofactors strictly < 2^55 (zero int64 overflow!) */
+    int64_t mH = i64_abs(a);
+    int64_t valsH[8] = { b, c, d, e, f, g, h, ii };
+    for (int k = 0; k < 8; k++) { int64_t av = i64_abs(valsH[k]); if (av > mH) mH = av; }
+    while (mH > (1LL << 27)) {
+        a >>= 1; b >>= 1; c >>= 1;
+        d >>= 1; e >>= 1; f >>= 1;
+        g >>= 1; h >>= 1; ii >>= 1;
+        mH >>= 1;
+    }
+
+    /* Inverse projective matrix M = adj(H): maps dst (x,y,1) -> unit square (u/w, v/w) */
+    int64_t A = e * ii - f * h;
+    int64_t B = c * h  - b * ii;
+    int64_t C = b * f  - c * e;
+    int64_t D = f * g  - d * ii;
+    int64_t E = a * ii - c * g;
+    int64_t F = c * d  - a * f;
+    int64_t G = d * h  - e * g;
+    int64_t H_ = b * g - a * h;
+    int64_t I = a * e  - b * d;
+
+    int64_t mM = i64_abs(A);
+    int64_t valsM[8] = { B, C, D, E, F, G, H_, I };
+    for (int k = 0; k < 8; k++) { int64_t av = i64_abs(valsM[k]); if (av > mM) mM = av; }
+    if (mM == 0) return false;
+    while (mM > (1LL << 27)) {
+        A >>= 1; B >>= 1; C >>= 1;
+        D >>= 1; E >>= 1; F >>= 1;
+        G >>= 1; H_ >>= 1; I >>= 1;
+        mM >>= 1;
+    }
+
+    size_t ncnt = (size_t)nw * (size_t)nh;
+    AimPixel *np = (AimPixel *)calloc(ncnt, sizeof(AimPixel));
+    uint8_t  *nm = l->mask ? (uint8_t *)calloc(ncnt, 1) : NULL;
+    if (!np || (l->mask && !nm)) { free(np); free(nm); return false; }
+
+    bool rec = aim_doc_undo_begin_snapshot(doc, "Free Transform");
+    if (l->is_text_layer) aim_layer_rasterize(l);
+
+    int32_t sw = l->width, sh = l->height;
+    int64_t sw_q8 = (int64_t)sw << 8;
+    int64_t sh_q8 = (int64_t)sh << 8;
+
+    for (int32_t y = 0; y < nh; y++) {
+        /* Sample at pixel center (x + 0.5, y + 0.5) using 2x coordinates to avoid half-pixel shift */
+        int64_t num_u0 = B * (2LL * y + 1LL) + 2LL * C;
+        int64_t num_v0 = E * (2LL * y + 1LL) + 2LL * F;
+        int64_t num_w0 = H_ * (2LL * y + 1LL) + 2LL * I;
+        AimPixel *drow = np + (size_t)y * (size_t)nw;
+        uint8_t  *mrow = nm ? (nm + (size_t)y * (size_t)nw) : NULL;
+
+        for (int32_t x = 0; x < nw; x++) {
+            int64_t xx = 2LL * x + 1LL;
+            int64_t w_val = G * xx + num_w0;
+            if (w_val == 0) continue;
+            int64_t u_num = A * xx + num_u0;
+            int64_t v_num = D * xx + num_v0;
+
+            /* Ensure u/w in [0, 1] and v/w in [0, 1] cleanly for either sign of w_val */
+            if (w_val > 0) {
+                if (u_num < 0 || u_num > w_val || v_num < 0 || v_num > w_val) continue;
+            } else {
+                if (u_num > 0 || u_num < w_val || v_num > 0 || v_num < w_val) continue;
+            }
+
+            /* Source pixel coordinates in Q8 centered: (u/w)*sw - 0.5 */
+            int64_t sx_q8 = (u_num * sw_q8) / w_val - 128LL;
+            int64_t sy_q8 = (v_num * sh_q8) / w_val - 128LL;
+
+            if (!bilinear) {
+                int32_t sx = (int32_t)((sx_q8 + 128LL) >> 8);
+                int32_t sy = (int32_t)((sy_q8 + 128LL) >> 8);
+                if (sx >= 0 && sx < sw && sy >= 0 && sy < sh) {
+                    drow[x] = l->pixels[(size_t)sy * (size_t)sw + (size_t)sx];
+                    if (mrow) mrow[x] = l->mask[(size_t)sy * (size_t)sw + (size_t)sx];
+                }
+            } else {
+                int32_t sx0 = (sx_q8 >= 0) ? (int32_t)(sx_q8 >> 8) : -(int32_t)((-sx_q8 + 255LL) >> 8);
+                int32_t sy0 = (sy_q8 >= 0) ? (int32_t)(sy_q8 >> 8) : -(int32_t)((-sy_q8 + 255LL) >> 8);
+                uint32_t fx = (uint32_t)(sx_q8 - ((int64_t)sx0 << 8));
+                uint32_t fy = (uint32_t)(sy_q8 - ((int64_t)sy0 << 8));
+                drow[x] = xfm_bilerp_premul(
+                    xfm_sample_trans(l->pixels, sw, sh, sx0,     sy0),
+                    xfm_sample_trans(l->pixels, sw, sh, sx0 + 1, sy0),
+                    xfm_sample_trans(l->pixels, sw, sh, sx0,     sy0 + 1),
+                    xfm_sample_trans(l->pixels, sw, sh, sx0 + 1, sy0 + 1),
+                    fx, fy);
+                if (mrow) {
+                    uint32_t ifx = 256U - fx, ify = 256U - fy;
+                    uint8_t m00 = (sx0 >= 0 && sx0 < sw && sy0 >= 0 && sy0 < sh) ? l->mask[(size_t)sy0 * sw + sx0] : 0;
+                    uint8_t m10 = (sx0 + 1 >= 0 && sx0 + 1 < sw && sy0 >= 0 && sy0 < sh) ? l->mask[(size_t)sy0 * sw + sx0 + 1] : 0;
+                    uint8_t m01 = (sx0 >= 0 && sx0 < sw && sy0 + 1 >= 0 && sy0 + 1 < sh) ? l->mask[(size_t)(sy0 + 1) * sw + sx0] : 0;
+                    uint8_t m11 = (sx0 + 1 >= 0 && sx0 + 1 < sw && sy0 + 1 >= 0 && sy0 + 1 < sh) ? l->mask[(size_t)(sy0 + 1) * sw + sx0 + 1] : 0;
+                    uint32_t top = (m00 * ifx + m10 * fx) >> 8;
+                    uint32_t bot = (m01 * ifx + m11 * fx) >> 8;
+                    uint32_t mv  = (top * ify + bot * fy + 128U) >> 8;
+                    mrow[x] = mv > 255U ? 255U : (uint8_t)mv;
+                }
+            }
+        }
+    }
+
+    free(l->pixels);
+    l->pixels = np;
+    if (l->mask) { free(l->mask); l->mask = nm; }
+    l->offset_x = min_x;
+    l->offset_y = min_y;
+    l->width    = nw;
+    l->height   = nh;
+
+    doc->modified = true;
+    aim_doc_invalidate_caches(doc);
+    aim_doc_mark_all_dirty(doc);
+    if (rec) aim_doc_undo_commit(doc);
+    return true;
+}

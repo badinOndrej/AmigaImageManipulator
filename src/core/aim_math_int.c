@@ -1098,12 +1098,12 @@ static void int_motion_blur(AimPixel *dst, const AimPixel *src,
 }
 
 static void int_radial_blur(AimPixel *dst, const AimPixel *src,
-                            int32_t w, int32_t h, int32_t strength_pct, bool zoom_mode) {
+                            int32_t w, int32_t h, int32_t strength_pct, bool zoom_mode,
+                            int32_t cx, int32_t cy) {
     if (strength_pct < 1) strength_pct = 1;
     if (strength_pct > 100) strength_pct = 100;
     const int32_t samples = 9;
     const int32_t half = samples / 2;
-    int32_t cx = w / 2, cy = h / 2;
 
     for (int32_t y = 0; y < h; y++) {
         int32_t dy = y - cy;
@@ -1143,14 +1143,24 @@ static void int_radial_blur(AimPixel *dst, const AimPixel *src,
     }
 }
 
-static void int_distort_twirl(AimPixel *dst, const AimPixel *src,
-                              int32_t w, int32_t h, int32_t angle_deg) {
-    int32_t cx = w / 2, cy = h / 2;
-    int32_t rad = (w < h ? w : h) / 2;
+static int32_t pivot_effective_radius(int32_t w, int32_t h, int32_t cx, int32_t cy) {
+    int32_t base = (w < h ? w : h) / 2;
+    int32_t ox = cx - (w / 2); if (ox < 0) ox = -ox;
+    int32_t oy = cy - (h / 2); if (oy < 0) oy = -oy;
+    int32_t off = ox > oy ? ox : oy;
+    int32_t rad = base + off;
     if (rad < 2) rad = 2;
+    if (rad > 4096) rad = 4096;
+    return rad;
+}
+
+static void int_distort_twirl(AimPixel *dst, const AimPixel *src,
+                              int32_t w, int32_t h, int32_t angle_deg,
+                              int32_t cx, int32_t cy) {
+    int32_t rad = pivot_effective_radius(w, h, cx, cy);
     uint64_t rad2 = (uint64_t)rad * (uint64_t)rad;
-    uint32_t shift = (rad <= 1024) ? 12U : 8U;
-    uint32_t scale = (rad <= 1024) ? 64U : 16U;
+    uint32_t shift = (rad <= 1024) ? 12U : ((rad <= 2048) ? 8U : 4U);
+    uint32_t scale = (rad <= 1024) ? 64U : ((rad <= 2048) ? 16U : 4U);
     uint32_t rad_fp = (uint32_t)rad * scale;
 
     for (int32_t y = 0; y < h; y++) {
@@ -1212,7 +1222,8 @@ static void int_distort_wave(AimPixel *dst, const AimPixel *src,
 }
 
 static void int_distort_pinch(AimPixel *dst, const AimPixel *src,
-                              int32_t w, int32_t h, int32_t amount_pct) {
+                              int32_t w, int32_t h, int32_t amount_pct,
+                              int32_t cx, int32_t cy) {
     if (amount_pct < -100) amount_pct = -100;
     if (amount_pct > 100)  amount_pct = 100;
     if (amount_pct == 0) {
@@ -1220,12 +1231,10 @@ static void int_distort_pinch(AimPixel *dst, const AimPixel *src,
         return;
     }
 
-    int32_t cx = w / 2, cy = h / 2;
-    int32_t rad = (w < h ? w : h) / 2;
-    if (rad < 2) rad = 2;
+    int32_t rad = pivot_effective_radius(w, h, cx, cy);
     uint64_t rad2 = (uint64_t)rad * (uint64_t)rad;
-    uint32_t shift = (rad <= 1024) ? 12U : 8U;
-    uint32_t scale_f = (rad <= 1024) ? 64U : 16U;
+    uint32_t shift = (rad <= 1024) ? 12U : ((rad <= 2048) ? 8U : 4U);
+    uint32_t scale_f = (rad <= 1024) ? 64U : ((rad <= 2048) ? 16U : 4U);
     uint32_t rad_fp = (uint32_t)rad * scale_f;
 
     for (int32_t y = 0; y < h; y++) {
@@ -1268,11 +1277,13 @@ static void int_distort_pinch(AimPixel *dst, const AimPixel *src,
 }
 
 static void int_distort_ripple(AimPixel *dst, const AimPixel *src,
-                               int32_t w, int32_t h, int32_t amp_px, int32_t wavelength_px) {
+                               int32_t w, int32_t h, int32_t amp_px, int32_t wavelength_px,
+                               int32_t cx, int32_t cy) {
     if (wavelength_px < 4) wavelength_px = 4;
-    int32_t cx = w / 2, cy = h / 2;
-    uint32_t shift = (w <= 2048 && h <= 2048) ? 8U : 4U;
-    uint32_t scale_f = (shift == 8U) ? 16U : 4U;
+    uint32_t shift = 8U, scale_f = 16U;
+    int32_t mdist = pivot_effective_radius(w, h, cx, cy) * 2;
+    if (mdist > 2048) { shift = 4U; scale_f = 4U; }
+    if (mdist > 8192) { shift = 0U; scale_f = 1U; }
 
     for (int32_t y = 0; y < h; y++) {
         int32_t dy = y - cy;
@@ -1305,8 +1316,8 @@ static void int_distort_ripple(AimPixel *dst, const AimPixel *src,
 }
 
 static void int_distort_shear(AimPixel *dst, const AimPixel *src,
-                              int32_t w, int32_t h, int32_t shear_x_pct, int32_t shear_y_pct) {
-    int32_t cx = w / 2, cy = h / 2;
+                              int32_t w, int32_t h, int32_t shear_x_pct, int32_t shear_y_pct,
+                              int32_t cx, int32_t cy) {
     int64_t kx_q16 = (shear_x_pct >= 0) ? (((int64_t)shear_x_pct * 65536LL + 50LL) / 100LL)
                                         : -(((int64_t)(-shear_x_pct) * 65536LL + 50LL) / 100LL);
     int64_t ky_q16 = (shear_y_pct >= 0) ? (((int64_t)shear_y_pct * 65536LL + 50LL) / 100LL)

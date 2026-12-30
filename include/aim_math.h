@@ -74,21 +74,26 @@ typedef struct AimMathOps {
     void (*resize_bicubic)(AimPixel *dst, int32_t dst_w, int32_t dst_h,
                            const AimPixel *src, int32_t src_w, int32_t src_h);
 
-    /* Advanced FPU/Integer filters & geometric distortions */
+    /* Advanced FPU/Integer filters & geometric distortions (cx, cy = buffer-local pivot, may lie outside [0..w/h]) */
     void (*motion_blur)(AimPixel *dst, const AimPixel *src,
                         int32_t w, int32_t h, int32_t distance_px, int32_t angle_deg);
     void (*radial_blur)(AimPixel *dst, const AimPixel *src,
-                        int32_t w, int32_t h, int32_t strength_pct, bool zoom_mode);
+                        int32_t w, int32_t h, int32_t strength_pct, bool zoom_mode,
+                        int32_t cx, int32_t cy);
     void (*distort_twirl)(AimPixel *dst, const AimPixel *src,
-                          int32_t w, int32_t h, int32_t angle_deg);
+                          int32_t w, int32_t h, int32_t angle_deg,
+                          int32_t cx, int32_t cy);
     void (*distort_wave)(AimPixel *dst, const AimPixel *src,
                          int32_t w, int32_t h, int32_t amp_px, int32_t wavelength_px);
     void (*distort_pinch)(AimPixel *dst, const AimPixel *src,
-                          int32_t w, int32_t h, int32_t amount_pct);
+                          int32_t w, int32_t h, int32_t amount_pct,
+                          int32_t cx, int32_t cy);
     void (*distort_ripple)(AimPixel *dst, const AimPixel *src,
-                           int32_t w, int32_t h, int32_t amp_px, int32_t wavelength_px);
+                           int32_t w, int32_t h, int32_t amp_px, int32_t wavelength_px,
+                           int32_t cx, int32_t cy);
     void (*distort_shear)(AimPixel *dst, const AimPixel *src,
-                          int32_t w, int32_t h, int32_t shear_x_pct, int32_t shear_y_pct);
+                          int32_t w, int32_t h, int32_t shear_x_pct, int32_t shear_y_pct,
+                          int32_t cx, int32_t cy);
 } AimMathOps;
 
 /* Initialize runtime CPU/FPU detection and select active backend */

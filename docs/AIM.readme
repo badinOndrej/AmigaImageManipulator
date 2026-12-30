@@ -57,8 +57,11 @@ Features:
   Levels/Contrast/White Balance, Color to Alpha, Sharpen, Unsharp Mask, Twirl,
   Wave, Pinch/Spherize, Concentric Ripple, Shear, Pixelate, Add Noise, Lens
   Flare, Drop Shadow, Bevel & Chamfer
-- Transforms & Crop: Flip H/V, Rotate 90/180, Arbitrary Rotate/Scale Layer,
-  Bilinear & Bicubic Resize, Canvas/Layer Crop, Crop Layer to Image Bounds
+- Transforms & Filters: Interactive 4-corner Free Transform / Perspective
+  (Amiga+T), on-canvas clickable pivot crosshair (+Reset Pvt) for all center-
+  based filters, Lens Blur (Bokeh), Selective Gaussian, Median Denoise,
+  Vignette, Chromatic Aberration, Halftone/Bayer, Tile Offset, Clouds/Plasma,
+  and Oil Paint (Kuwahara)
 - Single 68020+ binary with runtime FPU detection (68881/68882/040/060),
   zero FPU traps on FPU-less machines, and built-in EClock benchmarking
 - RLE-compressed Undo/Redo history & ARexx scripting port (AIM.1)

@@ -883,13 +883,14 @@ static void fpu_motion_blur(AimPixel *dst, const AimPixel *src,
 }
 
 static void fpu_radial_blur(AimPixel *dst, const AimPixel *src,
-                            int32_t w, int32_t h, int32_t strength_pct, bool zoom_mode) {
+                            int32_t w, int32_t h, int32_t strength_pct, bool zoom_mode,
+                            int32_t cx_i, int32_t cy_i) {
     if (strength_pct < 1) strength_pct = 1;
     if (strength_pct > 100) strength_pct = 100;
     const int32_t samples = 9;
     const int32_t half = samples / 2;
     const float inv_s = 1.0f / (float)samples;
-    float cx = (float)(w / 2), cy = (float)(h / 2);
+    float cx = (float)cx_i, cy = (float)cy_i;
 
     float cos_tbl[9], sin_tbl[9], zoom_tbl[9];
     for (int32_t k = -half; k <= half; k++) {
@@ -935,11 +936,22 @@ static void fpu_radial_blur(AimPixel *dst, const AimPixel *src,
     }
 }
 
+static float fpu_pivot_effective_radius(int32_t w, int32_t h, int32_t cx, int32_t cy) {
+    int32_t base = (w < h ? w : h) / 2;
+    int32_t ox = cx - (w / 2); if (ox < 0) ox = -ox;
+    int32_t oy = cy - (h / 2); if (oy < 0) oy = -oy;
+    int32_t off = ox > oy ? ox : oy;
+    int32_t rad = base + off;
+    if (rad < 2) rad = 2;
+    if (rad > 4096) rad = 4096;
+    return (float)rad;
+}
+
 static void fpu_distort_twirl(AimPixel *dst, const AimPixel *src,
-                              int32_t w, int32_t h, int32_t angle_deg) {
-    float cx = (float)(w / 2), cy = (float)(h / 2);
-    float rad = (float)((w < h ? w : h) / 2);
-    if (rad < 2.0f) rad = 2.0f;
+                              int32_t w, int32_t h, int32_t angle_deg,
+                              int32_t cx_i, int32_t cy_i) {
+    float cx = (float)cx_i, cy = (float)cy_i;
+    float rad = fpu_pivot_effective_radius(w, h, cx_i, cy_i);
     float inv_rad = 1.0f / rad;
     float ang10_max = (float)angle_deg * 10.0f;
 
@@ -1000,7 +1012,8 @@ static void fpu_distort_wave(AimPixel *dst, const AimPixel *src,
 }
 
 static void fpu_distort_pinch(AimPixel *dst, const AimPixel *src,
-                              int32_t w, int32_t h, int32_t amount_pct) {
+                              int32_t w, int32_t h, int32_t amount_pct,
+                              int32_t cx_i, int32_t cy_i) {
     if (amount_pct < -100) amount_pct = -100;
     if (amount_pct > 100)  amount_pct = 100;
     if (amount_pct == 0) {
@@ -1008,9 +1021,8 @@ static void fpu_distort_pinch(AimPixel *dst, const AimPixel *src,
         return;
     }
 
-    float cx = (float)(w / 2), cy = (float)(h / 2);
-    float rad = (float)((w < h ? w : h) / 2);
-    if (rad < 2.0f) rad = 2.0f;
+    float cx = (float)cx_i, cy = (float)cy_i;
+    float rad = fpu_pivot_effective_radius(w, h, cx_i, cy_i);
     float inv_rad = 1.0f / rad;
     float k = (float)(amount_pct > 0 ? amount_pct : -amount_pct) * 0.01f;
 
@@ -1049,9 +1061,10 @@ static void fpu_distort_pinch(AimPixel *dst, const AimPixel *src,
 }
 
 static void fpu_distort_ripple(AimPixel *dst, const AimPixel *src,
-                               int32_t w, int32_t h, int32_t amp_px, int32_t wavelength_px) {
+                               int32_t w, int32_t h, int32_t amp_px, int32_t wavelength_px,
+                               int32_t cx_i, int32_t cy_i) {
     if (wavelength_px < 4) wavelength_px = 4;
-    float cx = (float)(w / 2), cy = (float)(h / 2);
+    float cx = (float)cx_i, cy = (float)cy_i;
     float famp = (float)amp_px;
     float inv_wl = 3600.0f / (float)wavelength_px;
 
@@ -1084,8 +1097,9 @@ static void fpu_distort_ripple(AimPixel *dst, const AimPixel *src,
 }
 
 static void fpu_distort_shear(AimPixel *dst, const AimPixel *src,
-                              int32_t w, int32_t h, int32_t shear_x_pct, int32_t shear_y_pct) {
-    float cx = (float)(w / 2), cy = (float)(h / 2);
+                              int32_t w, int32_t h, int32_t shear_x_pct, int32_t shear_y_pct,
+                              int32_t cx_i, int32_t cy_i) {
+    float cx = (float)cx_i, cy = (float)cy_i;
     float kx = (float)shear_x_pct * 0.01f;
     float ky = (float)shear_y_pct * 0.01f;
 
