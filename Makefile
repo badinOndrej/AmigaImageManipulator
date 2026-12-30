@@ -46,7 +46,8 @@ AMIGA_UI_SRCS := \
 	src/amiga/amiga_text.c \
 	src/amiga/amiga_arexx.c \
 	src/amiga/amiga_clipboard.c \
-	src/amiga/amiga_locale.c
+	src/amiga/amiga_locale.c \
+	src/amiga/amiga_studio.c
 
 BUILD_LINUX := build/linux
 BUILD_AMIGA := build/amiga
@@ -127,7 +128,7 @@ package: amiga
 	cp build/amiga/AIM build/amiga/AIM_Test dist/stage/AIM/
 	cp docs/AIM.guide docs/AIM.readme docs/AIM.cd LICENSE dist/stage/AIM/
 	cp docs/AIM.readme dist/AIM.readme
-	cp img/*.aim img/*.tga img/*.jpg Samples/*.rexx dist/stage/AIM/Samples/
+	cp img/*.aim img/*.psd img/*.tga img/*.jpg Samples/*.rexx dist/stage/AIM/Samples/
 	python3 scripts/make_amiga_icon.py img/aimLogo.tga dist/stage
 	python3 scripts/make_lha.py dist/stage dist/AIM.lha
 	@ls -lh dist/AIM.lha dist/AIM.readme dist/stage/AIM/AIM.info

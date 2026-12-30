@@ -27,7 +27,7 @@
 #include <string.h>
 #include <ctype.h>
 
-const char g_amiga_ver[] = "$VER: AIM " AIM_VERSION_STR " (29.12.2026) Amiga Image Manipulator RTG";
+const char g_amiga_ver[] = "$VER: AIM " AIM_VERSION_STR " (30.12.2026) Amiga Image Manipulator RTG";
 
 /* Request automatic 64 KB stack via libnix swapstack so launching from a
  * default 4 KB Workbench icon or Shell never overflows the stack! */
@@ -160,13 +160,105 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
     struct Window *win = app->win_canvas;
     if (!win) return;
 
-    int32_t vx = (int32_t)mx - (int32_t)win->BorderLeft;
-    int32_t vy = (int32_t)my - (int32_t)win->BorderTop;
-    int32_t inner_w = win->Width - win->BorderLeft - win->BorderRight;
-    int32_t inner_h = win->Height - win->BorderTop - win->BorderBottom;
+    int32_t vox, voy, inner_w, inner_h;
+    amiga_canvas_viewport_rect(app, win, &vox, &voy, &inner_w, &inner_h);
+    int32_t vx = (int32_t)mx - vox;
+    int32_t vy = (int32_t)my - voy;
     bool inside = (vx >= 0 && vy >= 0 && vx < inner_w && vy < inner_h);
     int32_t dx, dy;
     aim_editor_view_to_doc(&app->editor, vx, vy, &dx, &dy);
+
+    /* Dragging a new guide off the top/left ruler or moving an existing guide */
+    if (app->guide_dragging) {
+        AimDocument *gdoc = app->editor.doc;
+        if (cl == IDCMP_MOUSEMOVE) {
+            app->guide_drag_pos = app->guide_drag_vert ? dx : dy;
+            if (gdoc && app->guide_drag_idx >= 0 && app->guide_drag_idx < gdoc->guide_count) {
+                gdoc->guides[app->guide_drag_idx].pos = app->guide_drag_pos;
+            }
+            amiga_canvas_redraw_all(app);
+            return;
+        } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTUP) {
+            app->guide_dragging = FALSE;
+            if (gdoc) {
+                int32_t pos = app->guide_drag_vert ? dx : dy;
+                int32_t max_c = app->guide_drag_vert ? gdoc->width : gdoc->height;
+                if (inside && pos >= 0 && pos <= max_c) {
+                    if (app->guide_drag_idx >= 0 && app->guide_drag_idx < gdoc->guide_count) {
+                        gdoc->guides[app->guide_drag_idx].pos = pos;
+                    } else {
+                        app->prefs.show_guides = true;
+                        aim_doc_add_guide(gdoc, app->guide_drag_vert != FALSE, pos);
+                    }
+                } else if (app->guide_drag_idx >= 0) {
+                    /* Dragged guide back onto ruler / outside viewport -> delete it! */
+                    aim_doc_remove_guide(gdoc, app->guide_drag_idx);
+                }
+            }
+            app->guide_drag_idx = -1;
+            amiga_canvas_redraw_all(app);
+            return;
+        }
+    }
+
+    if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN && app->editor.doc) {
+        /* Pull horizontal guide from top ruler or vertical guide from left ruler */
+        if (app->prefs.show_rulers) {
+            if (my >= win->BorderTop && my < voy && mx >= vox && mx < vox + inner_w) {
+                app->guide_dragging  = TRUE;
+                app->guide_drag_idx  = -1;
+                app->guide_drag_vert = FALSE;
+                app->guide_drag_pos  = dy;
+                app->prefs.show_guides = true;
+                return;
+            }
+            if (mx >= win->BorderLeft && mx < vox && my >= voy && my < voy + inner_h) {
+                app->guide_dragging  = TRUE;
+                app->guide_drag_idx  = -1;
+                app->guide_drag_vert = TRUE;
+                app->guide_drag_pos  = dx;
+                app->prefs.show_guides = true;
+                return;
+            }
+        }
+        /* Grab existing guide with Move tool */
+        if (inside && !app->space_held && app->editor.active_tool == AIM_TOOL_MOVE &&
+            app->prefs.show_guides && app->editor.doc->guide_count > 0) {
+            int32_t z = app->editor.zoom_pct > 0 ? app->editor.zoom_pct : 100;
+            int32_t tol = (5 * 100) / z;
+            if (tol < 2) tol = 2;
+            int32_t gi = aim_doc_find_guide(app->editor.doc, true, dx, tol);
+            if (gi >= 0) {
+                app->guide_dragging  = TRUE;
+                app->guide_drag_idx  = gi;
+                app->guide_drag_vert = TRUE;
+                app->guide_drag_pos  = dx;
+                return;
+            }
+            gi = aim_doc_find_guide(app->editor.doc, false, dy, tol);
+            if (gi >= 0) {
+                app->guide_dragging  = TRUE;
+                app->guide_drag_idx  = gi;
+                app->guide_drag_vert = FALSE;
+                app->guide_drag_pos  = dy;
+                return;
+            }
+        }
+    }
+
+    /* Optional guide snapping for alignment-sensitive tools */
+    if (inside && app->editor.doc && app->prefs.show_guides && app->prefs.snap_guides &&
+        app->editor.doc->guide_count > 0) {
+        AimToolType t = app->editor.active_tool;
+        if (t == AIM_TOOL_MARQUEE || t == AIM_TOOL_ELLIPSE_SEL || t == AIM_TOOL_CROP ||
+            t == AIM_TOOL_LINE || t == AIM_TOOL_RECT || t == AIM_TOOL_ELLIPSE ||
+            t == AIM_TOOL_PEN || t == AIM_TOOL_TEXT || t == AIM_TOOL_MOVE) {
+            int32_t z = app->editor.zoom_pct > 0 ? app->editor.zoom_pct : 100;
+            int32_t stol = (6 * 100) / z;
+            if (stol < 3) stol = 3;
+            aim_doc_snap_point(app->editor.doc, &dx, &dy, stol);
+        }
+    }
 
     /* Spacebar + Left-Drag panning */
     if (app->space_held || app->panning) {
@@ -286,10 +378,13 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
                 amiga_canvas_flush_dirty(app);
                 amiga_panels_draw_layers(app);
                 amiga_canvas_update_overlay(app);
+                if (app->win_history) amiga_history_redraw(app);
             }
         }
     } else if (cl == IDCMP_MOUSEMOVE) {
         aim_editor_pointer_hover(&app->editor, dx, dy, inside);
+        amiga_canvas_draw_status_bar(app);
+        if (app->prefs.show_rulers) amiga_canvas_draw_rulers(app);
         if (app->editor.dragging) {
             aim_editor_pointer_move(&app->editor, dx, dy);
             if (app->editor.active_tool == AIM_TOOL_CROP) {
@@ -313,10 +408,29 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
     }
 }
 
-static void handle_rawkey(AmigaApp *app, UWORD code) {
+static void select_tool_shortcut(AmigaApp *app, AimToolType tool) {
+    if (!app || app->editor.active_tool == tool) return;
+    app->editor.active_tool = tool;
+    amiga_panels_sync_tools(app);
+    amiga_canvas_update_title(app);
+    amiga_canvas_draw_status_bar(app);
+    amiga_canvas_update_overlay(app);
+}
+
+static void handle_rawkey(AmigaApp *app, UWORD code, UWORD qual) {
     /* Spacebar down (0x40) / up (0xC0) for hand-panning */
     if (code == 0x40) { app->space_held = TRUE; return; }
     if (code == 0xC0) { app->space_held = FALSE; app->panning = FALSE; return; }
+    if (code & 0x80) return; /* Ignore other key-up transitions */
+
+    /* Ctrl+0 -> Zoom Fit-to-Window */
+    if (code == 0x0A && (qual & IEQUALIFIER_CONTROL)) {
+        amiga_canvas_zoom_fit(app);
+        return;
+    }
+
+    /* Do not hijack Amiga/Ctrl menu shortcuts */
+    BOOL mod_cmd = (qual & (IEQUALIFIER_RCOMMAND | IEQUALIFIER_LCOMMAND | IEQUALIFIER_CONTROL)) != 0;
 
     switch (code) {
     case 0x44: /* Return: commit polygon selection, Bezier path stroke, or active crop */
@@ -411,6 +525,46 @@ static void handle_rawkey(AmigaApp *app, UWORD code) {
         amiga_canvas_redraw_all(app);
         break;
     default:
+        /* Single-Key Photoshop/GIMP Tool Shortcuts (Module 7) */
+        if (!mod_cmd) {
+            switch (code) {
+            case 0x34: select_tool_shortcut(app, AIM_TOOL_MOVE); break;       /* V */
+            case 0x37: /* M: Marquee / Ellipse Sel */
+                select_tool_shortcut(app, (app->editor.active_tool == AIM_TOOL_MARQUEE)
+                                          ? AIM_TOOL_ELLIPSE_SEL : AIM_TOOL_MARQUEE);
+                break;
+            case 0x28: /* L: Lasso / Polygon Sel */
+                select_tool_shortcut(app, (app->editor.active_tool == AIM_TOOL_LASSO)
+                                          ? AIM_TOOL_POLY_SEL : AIM_TOOL_LASSO);
+                break;
+            case 0x11: select_tool_shortcut(app, AIM_TOOL_WAND); break;       /* W */
+            case 0x33: select_tool_shortcut(app, AIM_TOOL_CROP); break;       /* C */
+            case 0x35: select_tool_shortcut(app, AIM_TOOL_BRUSH); break;      /* B */
+            case 0x12: select_tool_shortcut(app, AIM_TOOL_ERASER); break;     /* E */
+            case 0x24: /* G: Gradient / Fill */
+                select_tool_shortcut(app, (app->editor.active_tool == AIM_TOOL_GRADIENT)
+                                          ? AIM_TOOL_FILL : AIM_TOOL_GRADIENT);
+                break;
+            case 0x17: select_tool_shortcut(app, AIM_TOOL_EYEDROPPER); break; /* I */
+            case 0x21: select_tool_shortcut(app, AIM_TOOL_CLONE); break;      /* S */
+            case 0x14: select_tool_shortcut(app, AIM_TOOL_TEXT); break;       /* T */
+            case 0x19: select_tool_shortcut(app, AIM_TOOL_PEN); break;        /* P */
+            case 0x26: select_tool_shortcut(app, AIM_TOOL_HEAL); break;       /* J */
+            case 0x25: select_tool_shortcut(app, AIM_TOOL_SMUDGE); break;     /* H */
+            case 0x18: /* O: Dodge / Burn / Sponge */
+                if (app->editor.active_tool == AIM_TOOL_DODGE)      select_tool_shortcut(app, AIM_TOOL_BURN);
+                else if (app->editor.active_tool == AIM_TOOL_BURN)  select_tool_shortcut(app, AIM_TOOL_SPONGE);
+                else                                                select_tool_shortcut(app, AIM_TOOL_DODGE);
+                break;
+            case 0x16: /* U: Rect / Ellipse / Line */
+                if (app->editor.active_tool == AIM_TOOL_RECT)         select_tool_shortcut(app, AIM_TOOL_ELLIPSE);
+                else if (app->editor.active_tool == AIM_TOOL_ELLIPSE) select_tool_shortcut(app, AIM_TOOL_LINE);
+                else                                                  select_tool_shortcut(app, AIM_TOOL_RECT);
+                break;
+            default:
+                break;
+            }
+        }
         break;
     }
 }
@@ -442,6 +596,7 @@ int main(int argc, char **argv) {
     /* Load saved preferences before parsing CLI/ToolType overrides */
     if (debug_trace) { printf("[AIM] 2: prefs_load\n"); fflush(stdout); }
     aim_prefs_load(&app.prefs, "ENVARC:AIM.prefs");
+    amiga_theme_apply(&app, app.prefs.ui_theme);
     req_math = app.prefs.math_mode;
 
     if (argc == 0 && IconBase) {
@@ -695,7 +850,7 @@ int main(int argc, char **argv) {
                 handle_canvas_mouse(&app, cl, code, qual, mx, my);
             } else if (cl == IDCMP_RAWKEY) {
                 if (doc_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, doc_slot);
-                handle_rawkey(&app, code);
+                handle_rawkey(&app, code, qual);
             } else if (cl == IDCMP_INTUITICKS) {
                 if (doc_slot == app.active_doc_slot &&
                     app.editor.doc && app.editor.doc->has_selection &&
@@ -730,12 +885,17 @@ int main(int argc, char **argv) {
 
             if (cl == IDCMP_MENUPICK) {
                 amiga_menus_handle(&app, code);
+            } else if (cl == IDCMP_CLOSEWINDOW) {
+                if (win == app.win_nav)          amiga_navigator_close(&app);
+                else if (win == app.win_history) amiga_history_close(&app);
             } else if (cl == IDCMP_REFRESHWINDOW) {
                 GT_BeginRefresh(win);
                 GT_EndRefresh(win, TRUE);
-                if (win == app.win_tools)       amiga_panels_draw_tools(&app);
-                else if (win == app.win_layers) amiga_panels_draw_layers(&app);
-                else if (win == app.win_color)  amiga_colorwheel_redraw(&app);
+                if (win == app.win_tools)        amiga_panels_draw_tools(&app);
+                else if (win == app.win_layers)  amiga_panels_draw_layers(&app);
+                else if (win == app.win_color)   amiga_colorwheel_redraw(&app);
+                else if (win == app.win_nav)     amiga_navigator_redraw(&app);
+                else if (win == app.win_history) amiga_history_redraw(&app);
             } else if (cl == IDCMP_NEWSIZE) {
                 if (win == app.win_layers) amiga_panels_draw_layers(&app);
             } else if (cl == IDCMP_INACTIVEWINDOW) {
@@ -753,6 +913,8 @@ int main(int argc, char **argv) {
                     }
                 } else if (win == app.win_tools) {
                     app.tools_drag_slider = 0;
+                } else if (win == app.win_nav) {
+                    app.nav_dragging = FALSE;
                 }
             } else if (cl == IDCMP_GADGETUP || cl == IDCMP_GADGETDOWN) {
                 amiga_panels_handle_gadget(&app, (struct Gadget *)iaddr, code);
@@ -763,12 +925,18 @@ int main(int argc, char **argv) {
                     amiga_panels_handle_layers_mouse(&app, cl, code, mx, my);
                 } else if (win == app.win_color) {
                     amiga_colorwheel_handle_mouse(&app, cl, code, qual, mx, my);
+                } else if (win == app.win_nav) {
+                    amiga_navigator_handle_mouse(&app, cl, code, mx, my);
+                } else if (win == app.win_history) {
+                    amiga_history_handle_mouse(&app, cl, code, mx, my);
                 }
             } else if (cl == IDCMP_RAWKEY) {
                 if (win == app.win_layers && (code == 0x7A || code == 0x7B)) {
                     amiga_panels_scroll_layers(&app, (code == 0x7A) ? -1 : 1);
+                } else if (win == app.win_history && (code == 0x7A || code == 0x7B)) {
+                    amiga_history_scroll(&app, (code == 0x7A) ? -1 : 1);
                 } else {
-                    handle_rawkey(&app, code);
+                    handle_rawkey(&app, code, qual);
                 }
             }
         }
@@ -776,6 +944,8 @@ int main(int argc, char **argv) {
 
     amiga_arexx_close(&app);
     amiga_menus_destroy(&app);
+    amiga_history_close(&app);
+    amiga_navigator_close(&app);
     amiga_colorwheel_close(&app);
     amiga_panels_close(&app);
     amiga_canvas_close(&app);

@@ -1,6 +1,6 @@
-# AIM — Future Roadmap & Ideas (v1.5+)
+# AIM — Feature Roadmap (Completed in v2.0.0)
 
-Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM v1.1.0** (see [TODO.md](TODO.md)), and Modules 1–4 below are now shipped in **AIM v1.5.0**. This list tracks remaining improvements for future releases.
+Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM v1.1.0** (see [TODO.md](TODO.md)), Modules 1–4 shipped in **AIM v1.5.0**, and Modules 5–7 are now shipped in **AIM v2.0.0**.
 
 ---
 
@@ -73,9 +73,9 @@ Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM
 
 ---
 
-## 7. Studio UI & Ergonomics
-- [ ] **Single-Key Tool Shortcuts**: Classic Photoshop/GIMP keys (`V` Move, `M` Marquee, `L` Lasso, `W` Wand, `C` Crop, `B` Brush, `E` Eraser, `G` Fill/Gradient, `I` Eyedropper, `S` Clone, `T` Text) when no text input gadget is active.
-- [ ] **Rulers, Guides & Pixel Grid**: Toggleable canvas rulers, draggable snap guides, and a subtle pixel grid overlay when zoomed to 400%+.
-- [ ] **Status Info Bar & Navigator Window**: Live cursor `(X, Y)` coordinates, sampled RGBA/Hex color readout, zoom fit-to-window (`Ctrl/Amiga + 0`), and optional bird's-eye minimap window for large canvases.
-- [ ] **Visual Undo History Panel**: Scrollable list of named undo states to jump backward or forward multiple steps in one click.
-- [ ] **Custom UI Themes**: Optional light/classic Amiga Workbench 3.x theme alongside the Dark Studio theme in preferences.
+## 7. Studio UI & Ergonomics (Completed)
+- [x] **Single-Key Tool Shortcuts**: Classic Photoshop/GIMP keys (`V` Move, `M` Marquee/Ellipse, `L` Lasso/Poly, `W` Wand, `C` Crop, `B` Brush, `E` Eraser, `G` Gradient/Fill, `I` Eyedropper, `S` Clone, `T` Text, `P` Pen, `J` Heal, `H` Smudge, `O` Dodge/Burn/Sponge, `U` Shapes) when no text input gadget is active.
+- [x] **Rulers, Guides & Pixel Grid**: Toggleable top/left canvas rulers (`View -> Toggle Rulers`), draggable snap guides pulled right off the rulers (and movable/deletable with Move tool; `View -> Guides`), and a crisp pixel grid overlay at `400%+` zoom (`View -> Toggle Pixel Grid`, zoom expanded to `12%..800%`).
+- [x] **Status Info Bar & Navigator Window**: Live canvas bottom info bar showing cursor `(X, Y)`, live sampled RGBA/Hex swatch & readout, zoom `%`, and doc size; Zoom Fit-to-Window (`View -> Zoom Fit Window`, `Amiga+0` / `Ctrl+0`); and a floating **Navigator** bird's-eye minimap (`View -> Navigator Window`) with click/drag red viewport panning and `- / Fit / 100% / +` zoom buttons.
+- [x] **Visual Undo History Panel**: Scrollable floating **Undo History** panel (`View -> Undo History Window`) showing named undo states with 1-click multi-step jump backward/forward (`aim_doc_undo_jump`) and Undo/Redo buttons.
+- [x] **Custom UI Themes**: Runtime-switchable **Dark Studio**, **Classic Workbench 3.x**, and **Midnight Teal** themes (`View -> UI Theme`), persisted in `ENVARC:AIM.prefs` alongside view options.

@@ -123,8 +123,8 @@ void aim_editor_reset_colors(AimEditorState *ed) {
 
 void aim_editor_zoom_in(AimEditorState *ed) {
     if (!ed) return;
-    static const int32_t levels[] = { 25, 50, 100, 200, 300, 400 };
-    for (int i = 0; i < 6; i++) {
+    static const int32_t levels[] = { 12, 25, 50, 100, 200, 300, 400, 600, 800 };
+    for (int i = 0; i < 9; i++) {
         if (levels[i] > ed->zoom_pct) {
             ed->zoom_pct = levels[i];
             return;
@@ -134,8 +134,8 @@ void aim_editor_zoom_in(AimEditorState *ed) {
 
 void aim_editor_zoom_out(AimEditorState *ed) {
     if (!ed) return;
-    static const int32_t levels[] = { 25, 50, 100, 200, 300, 400 };
-    for (int i = 5; i >= 0; i--) {
+    static const int32_t levels[] = { 12, 25, 50, 100, 200, 300, 400, 600, 800 };
+    for (int i = 8; i >= 0; i--) {
         if (levels[i] < ed->zoom_pct) {
             ed->zoom_pct = levels[i];
             return;
@@ -148,6 +148,27 @@ void aim_editor_zoom_reset(AimEditorState *ed) {
     ed->zoom_pct = 100;
     ed->pan_x = 0;
     ed->pan_y = 0;
+}
+
+void aim_editor_zoom_fit(AimEditorState *ed, int32_t view_w, int32_t view_h) {
+    if (!ed || !ed->doc || view_w < 16 || view_h < 16) return;
+    int32_t dw = ed->doc->width;
+    int32_t dh = ed->doc->height;
+    if (dw <= 0 || dh <= 0) return;
+    int32_t avail_w = view_w - 12;
+    int32_t avail_h = view_h - 12;
+    if (avail_w < 8) avail_w = view_w;
+    if (avail_h < 8) avail_h = view_h;
+    int32_t zx = (avail_w * 100) / dw;
+    int32_t zy = (avail_h * 100) / dh;
+    int32_t z = zx < zy ? zx : zy;
+    if (z < 10)  z = 10;
+    if (z > 800) z = 800;
+    ed->zoom_pct = z;
+    int32_t disp_w = (dw * z) / 100;
+    int32_t disp_h = (dh * z) / 100;
+    ed->pan_x = (view_w - disp_w) / 2;
+    ed->pan_y = (view_h - disp_h) / 2;
 }
 
 void aim_editor_view_to_doc(const AimEditorState *ed, int32_t vx, int32_t vy,

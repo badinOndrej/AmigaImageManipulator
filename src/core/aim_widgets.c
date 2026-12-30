@@ -260,24 +260,31 @@ static const uint16_t TOOL_GLYPHS[AIM_TOOL_COUNT][16] = {
       0x0180,0x0180,0x0180,0x0180,0x0180,0x07E0,0x0FF0,0x0000 }
 };
 
-void aim_widget_render_tool_icon(AimToolType tool, AimPixel *buf, int32_t size,
-                                 bool selected, bool hovered) {
+void aim_widget_render_tool_icon_themed(AimToolType tool, AimPixel *buf, int32_t size,
+                                        bool selected, bool hovered,
+                                        AimPixel face, AimPixel hi, AimPixel lo,
+                                        AimPixel fg, AimPixel sh) {
     if (!buf || size < 16 || (int)tool < 0 || tool >= AIM_TOOL_COUNT) return;
 
-    AimPixel bg    = selected ? aim_rgba(74, 118, 202, 255)
-                              : (hovered ? aim_rgba(88, 94, 114, 255) : aim_rgba(68, 72, 86, 255));
-    AimPixel hi    = selected ? aim_rgba(40, 62, 116, 255) : aim_rgba(128, 134, 152, 255);
-    AimPixel lo    = selected ? aim_rgba(128, 168, 238, 255) : aim_rgba(36, 38, 48, 255);
-    AimPixel fg    = selected ? aim_rgba(255, 255, 255, 255) : aim_rgba(232, 236, 246, 255);
-    AimPixel sh    = aim_rgba(24, 28, 38, 255);
+    AimPixel bg = face;
+    if (!selected && hovered) {
+        int32_t r = (int32_t)bg.r + 18;
+        int32_t g = (int32_t)bg.g + 18;
+        int32_t b = (int32_t)bg.b + 22;
+        bg = aim_rgba((uint8_t)(r > 255 ? 255 : r),
+                      (uint8_t)(g > 255 ? 255 : g),
+                      (uint8_t)(b > 255 ? 255 : b), 255);
+    }
 
     /* Fill + 3D Amiga bevel (sunken when selected, raised otherwise) */
+    AimPixel tl = selected ? lo : hi;
+    AimPixel br = selected ? hi : lo;
     for (int32_t y = 0; y < size; y++) {
         AimPixel *row = buf + (size_t)y * (size_t)size;
         for (int32_t x = 0; x < size; x++) {
-            if (y == 0 || x == 0)              row[x] = hi;
-            else if (y == size - 1 || x == size - 1) row[x] = lo;
-            else                               row[x] = bg;
+            if (y == 0 || x == 0)                   row[x] = tl;
+            else if (y == size - 1 || x == size - 1) row[x] = br;
+            else                                    row[x] = bg;
         }
     }
 
@@ -312,7 +319,7 @@ void aim_widget_render_tool_icon(AimToolType tool, AimPixel *buf, int32_t size,
         for (int32_t gx = 0; gx < 16; gx++) {
             if (bits & (0x8000U >> gx)) {
                 int32_t sx = ox + gx + 1, sy = oy + gy + 1;
-                if (sx > 0 && sy > 0 && sx < size - 1 && sy < size - 1) {
+                if (sx > 0 && sy > 0 && sx < size - 1 && sy < size - 1 && sh.a > 0) {
                     buf[(size_t)sy * (size_t)size + (size_t)sx] = sh;
                 }
             }
@@ -329,6 +336,16 @@ void aim_widget_render_tool_icon(AimToolType tool, AimPixel *buf, int32_t size,
             }
         }
     }
+}
+
+void aim_widget_render_tool_icon(AimToolType tool, AimPixel *buf, int32_t size,
+                                 bool selected, bool hovered) {
+    AimPixel face = selected ? aim_rgba(74, 118, 202, 255) : aim_rgba(68, 72, 86, 255);
+    AimPixel hi   = selected ? aim_rgba(128, 168, 238, 255) : aim_rgba(128, 134, 152, 255);
+    AimPixel lo   = selected ? aim_rgba(40, 62, 116, 255) : aim_rgba(36, 38, 48, 255);
+    AimPixel fg   = selected ? aim_rgba(255, 255, 255, 255) : aim_rgba(232, 236, 246, 255);
+    AimPixel sh   = aim_rgba(24, 28, 38, 255);
+    aim_widget_render_tool_icon_themed(tool, buf, size, selected, hovered, face, hi, lo, fg, sh);
 }
 
 void aim_widget_render_layer_thumb(const AimLayer *layer, AimPixel *buf,
@@ -423,6 +440,14 @@ const char *aim_text_align_name(AimTextAlign align) {
     return names[align];
 }
 
+const char *aim_theme_name(AimThemeId theme) {
+    static const char *names[AIM_THEME_COUNT] = {
+        "Dark Studio", "Classic Workbench 3.x", "Midnight Teal"
+    };
+    if ((int)theme < 0 || theme >= AIM_THEME_COUNT) return "Dark Studio";
+    return names[theme];
+}
+
 /* ---------- Preferences Persistence ---------- */
 void aim_prefs_defaults(AimPrefs *p) {
     if (!p) return;
@@ -442,6 +467,12 @@ void aim_prefs_defaults(AimPrefs *p) {
     p->swatches[7] = aim_rgba( 24,  26,  32, 255); /* Charcoal */
     p->undo_budget_mb = 8;
     p->undo_disk_swap = false;
+    p->ui_theme        = AIM_THEME_DARK_STUDIO;
+    p->show_rulers     = false;
+    p->show_guides     = true;
+    p->snap_guides     = true;
+    p->show_pixel_grid = true;
+    p->show_status_bar = true;
     p->valid = true;
 }
 
@@ -471,6 +502,11 @@ bool aim_prefs_save(const AimPrefs *p, const char *path) {
     fprintf(fp, "MATH %d\n", (int)p->math_mode);
     fprintf(fp, "UNDO_MB %d\n", (int)p->undo_budget_mb);
     fprintf(fp, "UNDO_SWAP %d\n", p->undo_disk_swap ? 1 : 0);
+    fprintf(fp, "THEME %d\n", (int)p->ui_theme);
+    fprintf(fp, "VIEW_OPTS %d %d %d %d %d\n",
+            p->show_rulers ? 1 : 0, p->show_guides ? 1 : 0,
+            p->snap_guides ? 1 : 0, p->show_pixel_grid ? 1 : 0,
+            p->show_status_bar ? 1 : 0);
     for (int i = 0; i < AIM_SWATCH_COUNT; i++) {
         fprintf(fp, "SWATCH %d %u %u %u\n", i, p->swatches[i].r, p->swatches[i].g, p->swatches[i].b);
     }
@@ -505,6 +541,17 @@ bool aim_prefs_load(AimPrefs *p, const char *path) {
             if (a >= 0 && a <= 512) p->undo_budget_mb = a;
         } else if (sscanf(line, "UNDO_SWAP %d", &a) == 1) {
             p->undo_disk_swap = (a != 0);
+        } else if (sscanf(line, "THEME %d", &a) == 1) {
+            if (a >= 0 && a < AIM_THEME_COUNT) p->ui_theme = (AimThemeId)a;
+        } else if (strncmp(line, "VIEW_OPTS ", 10) == 0) {
+            int e = 1;
+            if (sscanf(line + 10, "%d %d %d %d %d", &a, &b, &c, &d, &e) >= 4) {
+                p->show_rulers     = (a != 0);
+                p->show_guides     = (b != 0);
+                p->snap_guides     = (c != 0);
+                p->show_pixel_grid = (d != 0);
+                p->show_status_bar = (e != 0);
+            }
         } else if (sscanf(line, "SWATCH %d %d %d %d", &a, &b, &c, &d) == 4) {
             if (a >= 0 && a < AIM_SWATCH_COUNT) {
                 p->swatches[a] = aim_rgba(aim_clamp_u8(b), aim_clamp_u8(c), aim_clamp_u8(d), 255);

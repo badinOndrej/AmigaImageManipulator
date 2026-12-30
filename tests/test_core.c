@@ -2131,6 +2131,87 @@ static void test_module6_formats_clipboard_palette_psd(void) {
     printf("  [PASS] Module 6: Export Options (JPEG/PNG/TIFF/GIF), Indexed Palette/ILBM, Clipboard ILBM, Multi-Layer PSD & Recent Prefs\n");
 }
 
+static void test_module7_studio_ui_ergonomics(void) {
+    printf("Testing Module 7 (Guides & Snapping, Multi-Step Undo Jump, Zoom Fit 12..800%%, UI Themes & View Prefs)...\n");
+
+    AimDocument *doc = aim_doc_create(200, 100, true);
+    EXPECT(doc != NULL, "Create Module 7 test doc");
+
+    /* 1. Draggable Guides & Snapping */
+    int32_t g0 = aim_doc_add_guide(doc, true, 50);
+    int32_t g1 = aim_doc_add_guide(doc, false, 40);
+    int32_t g2 = aim_doc_add_guide(doc, true, 120);
+    EXPECT(g0 == 0 && g1 == 1 && g2 == 2 && doc->guide_count == 3, "Add vertical & horizontal guides");
+    EXPECT(aim_doc_find_guide(doc, true, 53, 5) == 0, "Find nearest vertical guide within tolerance");
+    EXPECT(aim_doc_find_guide(doc, true, 70, 5) == -1, "No guide match outside tolerance");
+    int32_t sx = 54, sy = 37;
+    aim_doc_snap_point(doc, &sx, &sy, 6);
+    EXPECT(sx == 50 && sy == 40, "Snap point aligns X & Y to guides");
+    EXPECT(aim_doc_remove_guide(doc, 0) && doc->guide_count == 2, "Remove single guide");
+    aim_doc_clear_guides(doc);
+    EXPECT(doc->guide_count == 0, "Clear all guides");
+
+    /* 2. Multi-Step Visual Undo History Jump */
+    AimRect r = aim_rect_make(0, 0, 20, 20);
+    aim_doc_undo_begin_region(doc, 0, r, "Step Red");
+    aim_layer_fill_rect(doc->layers[0], r, aim_rgba(220, 20, 20, 255));
+    aim_doc_undo_commit(doc);
+
+    aim_doc_undo_begin_region(doc, 0, r, "Step Green");
+    aim_layer_fill_rect(doc->layers[0], r, aim_rgba(20, 220, 20, 255));
+    aim_doc_undo_commit(doc);
+
+    aim_doc_undo_begin_region(doc, 0, r, "Step Blue");
+    aim_layer_fill_rect(doc->layers[0], r, aim_rgba(20, 20, 220, 255));
+    aim_doc_undo_commit(doc);
+
+    EXPECT(doc->undo_count == 3 && doc->undo_pos == 3, "Recorded 3 named undo states");
+    EXPECT(strcmp(aim_doc_undo_step_label(doc, 0), "Initial State") == 0 &&
+           strcmp(aim_doc_undo_step_label(doc, 1), "Step Red") == 0 &&
+           strcmp(aim_doc_undo_step_label(doc, 3), "Step Blue") == 0,
+           "Undo history step labels match");
+    EXPECT(aim_doc_undo_jump(doc, 1) && doc->undo_pos == 1, "Jump backward 2 steps in one call");
+    AimPixel p;
+    aim_layer_get_pixel(doc->layers[0], 5, 5, &p);
+    EXPECT(p.r == 220 && p.g == 20, "Multi-step undo jump restored Step Red");
+    EXPECT(aim_doc_undo_jump(doc, 3) && doc->undo_pos == 3, "Jump forward 2 steps in one call");
+    aim_layer_get_pixel(doc->layers[0], 5, 5, &p);
+    EXPECT(p.b == 220 && p.r == 20, "Multi-step redo jump restored Step Blue");
+    aim_doc_destroy(doc);
+
+    /* 3. Zoom Fit-to-Window & Extended 12%..800% Zoom Levels */
+    AimEditorState ed;
+    aim_editor_init(&ed, 1000, 500);
+    aim_editor_zoom_fit(&ed, 512, 400);
+    EXPECT(ed.zoom_pct == 50 && ed.pan_x == 6 && ed.pan_y == 75,
+           "Zoom Fit scaled & centered 1000x500 document cleanly inside 512x400 viewport");
+    for (int i = 0; i < 10; i++) aim_editor_zoom_in(&ed);
+    EXPECT(ed.zoom_pct == 800, "Zoom In reaches 800% for Pixel Grid");
+    for (int i = 0; i < 12; i++) aim_editor_zoom_out(&ed);
+    EXPECT(ed.zoom_pct == 12, "Zoom Out reaches 12% for large PSDs");
+    aim_editor_shutdown(&ed);
+
+    /* 4. Custom UI Themes & View Preferences Persistence */
+    AimPrefs pr1, pr2;
+    aim_prefs_defaults(&pr1);
+    pr1.ui_theme        = AIM_THEME_WORKBENCH;
+    pr1.show_rulers     = true;
+    pr1.show_guides     = true;
+    pr1.snap_guides     = false;
+    pr1.show_pixel_grid = true;
+    pr1.show_status_bar = false;
+    EXPECT(strcmp(aim_theme_name(AIM_THEME_WORKBENCH), "Classic Workbench 3.x") == 0,
+           "Theme display name matches");
+    EXPECT(aim_prefs_save(&pr1, "/tmp/aim_m7_prefs.cfg"), "Save Module 7 prefs");
+    EXPECT(aim_prefs_load(&pr2, "/tmp/aim_m7_prefs.cfg"), "Load Module 7 prefs");
+    remove("/tmp/aim_m7_prefs.cfg");
+    EXPECT(pr2.ui_theme == AIM_THEME_WORKBENCH && pr2.show_rulers &&
+           pr2.show_guides && !pr2.snap_guides && pr2.show_pixel_grid && !pr2.show_status_bar,
+           "UI theme and view options persisted across prefs roundtrip");
+
+    printf("  [PASS] Module 7: Guides/Snap, Multi-Step Undo Jump, Zoom Fit (12..800%%) & UI Theme Prefs\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -2151,6 +2232,7 @@ int main(void) {
     test_module4_layers_masks_selections();
     test_module5_transforms_filters_generators();
     test_module6_formats_clipboard_palette_psd();
+    test_module7_studio_ui_ergonomics();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

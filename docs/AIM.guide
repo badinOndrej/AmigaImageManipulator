@@ -1,318 +1,877 @@
 @database AIM.guide
 @master AIM.guide
-@$VER: AIM.guide 1.5 (29.12.2026)
-@author "AIM Development Team"
-@remark "AmigaGuide documentation for AIM — Amiga Image Manipulator"
+@$VER: AIM.guide 2.0 (30.12.2026)
+@author "AIM Contributors"
+@remark "Complete AmigaGuide User Manual for AIM -- Amiga Image Manipulator v2.0.0"
 
-@node Main "AIM — Amiga Image Manipulator v1.5.0"
+@node Main "AIM -- Amiga Image Manipulator v2.0.0"
+@next Overview
 
-                    @{b}AIM — Amiga Image Manipulator v1.5.0@{ub}
-       Photoshop-Class Multi-Layer 32-Bit RGBA RTG Paint & Compositor
-                  for AmigaOS 3.0+ with Optional 68881+ FPU
+                  @{b}=========================================@{ub}
+                  @{b}   AIM -- Amiga Image Manipulator 2.0.0  @{ub}
+                  @{b}=========================================@{ub}
+         Photoshop-Class Multi-Layer 32-Bit RGBA RTG Paint & Compositor
+                   for AmigaOS 3.0+ with Optional 68881+ FPU
 
-    @{" 1. Overview & Highlights      " link Overview}
-    @{" 2. System Requirements        " link Requirements}
-    @{" 3. Installation & ToolTypes   " link Install}
-    @{" 4. Studio UI & Tools          " link Tools}
-    @{" 5. Layers, Masks & Blending   " link Layers}
-    @{" 6. Filters & Adjustments      " link Filters}
-    @{" 7. 68020 / FPU Math Engine    " link Engine}
-    @{" 8. Supported File Formats     " link Formats}
-    @{" 9. Keyboard Shortcuts         " link Shortcuts}
-    @{"10. Release Notes & Credits    " link Credits}
+    @{b}Getting Started@{ub}
+      @{"  1. Overview & Quick Start       " link Overview}
+      @{"  2. System Requirements          " link Requirements}
+      @{"  3. Installation, CLI & Prefs    " link Install}
+
+    @{b}Workspace & Tools@{ub}
+      @{"  4. Studio Workspace & Themes    " link Workspace}
+      @{"  5. Tools Reference (All 23)     " link Tools}
+      @{"  6. Selections & Quick Mask      " link Selections}
+      @{"  7. Layers, Masks & Groups       " link Layers}
+
+    @{b}Editing & Effects@{ub}
+      @{"  8. Color & Tone Adjustments     " link ColorTone}
+      @{"  9. Filters, Pivots & Generators " link Filters}
+      @{" 10. Transforms, Warp & Crop      " link Transforms}
+
+    @{b}Integration & Reference@{ub}
+      @{" 11. File Formats & Export Dialog " link Formats}
+      @{" 12. ARexx Automation Reference   " link ARexx}
+      @{" 13. 68020/FPU Engine & Tuning    " link Engine}
+      @{" 14. Keyboard & Mouse Shortcuts   " link Shortcuts}
+      @{" 15. Release History & Credits    " link History}
 
 @endnode
 
-@node Overview "1. Overview & Highlights"
+@node Overview "1. Overview & Quick Start"
+@toc Main
+@prev Main
+@next Requirements
+
+@{b}1. OVERVIEW & QUICK START@{ub}
+===========================================================================
+
 @{b}AIM (Amiga Image Manipulator)@{ub} is a native 32-bit RGBA multi-layer image
-editor designed specifically for @{b}AmigaOS 3.0+ RTG systems@{ub} using
+editor engineered specifically for @{b}AmigaOS 3.0+ RTG systems@{ub} using
 CyberGraphX or Picasso96, with zero external GUI library dependencies (pure
 Intuition + GadTools + CyberGraphX).
 
-@{b}Key Highlights:@{ub}
- * Up to 64 independent 32-bit RGBA layers with per-layer 8-bit alpha masks
- * 12 Photoshop-compatible blend modes + full Porter-Duff alpha compositing
- * Unified Dark Studio floating UI: 4x6 RTG pixel-art tool icons, context-
-   sensitive tool options, 24-bit HSV Color Wheel + swatches, visual layer
-   thumbnails, custom dropdowns, and ASL Font & File requesters
- * Single 68020+ executable with runtime FPU detection (68881/68882/040/060)
-   and zero FPU traps on FPU-less machines
- * Native built-in PNG, Baseline JPEG, compressed .AIM v5 (with editable text,
-   layer groups, clipping masks & adjustment layers), 32-bit TGA, 24-bit BMP,
-   PPM, and enhanced ByteRun1 / 8-bit Indexed IFF-ILBM support
- * RLE-compressed Undo/Redo history with configurable Fast RAM budget & T: swap
+@{b}What Makes AIM 2.0.0 Special:@{ub}
+ * True 32-bit RGBA compositing (up to 64 layers, 12 Photoshop blend modes,
+   8-bit alpha masks, collapsible Layer Groups, Clipping Masks, and live
+   Non-Destructive Adjustment Layers).
+ * Multi-Document MDI studio workspace (up to 8 open canvas windows with
+   drag-and-drop layer transfer, Rulers, Snap Guides, 400%+ Pixel Grid,
+   Live Status Bar, Bird's-Eye Navigator, Visual Undo History, and 3 UI
+   Themes including Classic Workbench 3.x).
+ * 23 dedicated tools including Editable Text Layers, Bezier Pen/Paths,
+   Healing Brush, Dodge/Burn/Sponge, Symmetry Painting, .abr brush tips,
+   and a Multi-Stop Gradient Editor.
+ * Interactive live-preview filters with clickable on-canvas pivot points,
+   4-corner Perspective Free Transform, monotone cubic Curves, Lens Blur
+   (Bokeh), Selective Gaussian, Median Denoise, Oil Paint, and Clouds.
+ * Zero-dependency native I/O for .AIM v5, multi-layer Adobe .PSD, PNG,
+   JPEG, TIFF, GIF89a, IFF-ILBM (24-bit, HAM8, HAM6, EHB, 2..256c Indexed
+   with a 16x16 Palette Editor), TGA, BMP, PPM, AmigaOS clipboard.device,
+   ARexx scripting, and locale.library catalogs.
+
+@{b}60-Second Quick Start:@{ub}
+ 1. Double-click the @{b}AIM@{ub} icon on Workbench (or launch from Shell).
+ 2. Open an existing image or sample project via @{i}Project -> Open...@{ui}
+    (@{b}Amiga+O@{ub}), or drag-and-drop any image icon onto an AIM canvas window.
+ 3. Pick a tool from @{b}Tools & Options@{ub} (or press @{b}B@{ub} for Brush, @{b}V@{ub} for Move,
+    @{b}M@{ub} for Marquee, @{b}T@{ub} for Text). Tool-specific controls appear immediately
+    underneath the icon grid.
+ 4. Pick Foreground/Background colors on the @{b}Color Wheel@{ub} (press @{b}X@{ub} to swap,
+    @{b}D@{ub} to reset to Black & White).
+ 5. Add layers, masks, groups, or adjustment layers in @{b}Layers & Masks@{ub}.
+ 6. Save your layered work with @{i}Project -> Save .AIM...@{ui} (@{b}Amiga+S@{ub}) or
+    export finished artwork via @{i}Project -> Export Image@{ui}.
+
 @endnode
 
 @node Requirements "2. System Requirements"
+@toc Main
+@prev Overview
+@next Install
+
+@{b}2. SYSTEM REQUIREMENTS@{ub}
+===========================================================================
+
 @{b}Minimum Requirements:@{ub}
- * Motorola 68020 CPU or higher (68030, 68040, 68060, PiStorm/Emu68, Vampire)
- * AmigaOS 3.0 (V39) or higher (tested on AmigaOS 3.1 / 3.2 / 3.9)
- * RTG graphics card or UAEGFX running @{b}cybergraphics.library V41+@{ub}
-   (CyberGraphX or Picasso96) on a 15/16/24/32-bit screen mode
- * 4 MB+ Fast RAM (8-32 MB Fast RAM recommended for large multi-layer projects)
+ * CPU       : Motorola 68020 or higher (68020/030/040/060, PiStorm/Emu68,
+               Vampire, WinUAE, FS-UAE, Amiberry).
+ * OS        : AmigaOS 3.0 (V39) or higher (tested on 3.1, 3.2, and 3.9).
+ * Graphics  : RTG board or UAEGFX with @{b}cybergraphics.library V41+@{ub}
+               (CyberGraphX or Picasso96) running a 15/16/24/32-bit mode.
+ * Memory    : 4 MB Fast RAM minimum (8-32 MB+ recommended for large
+               multi-layer documents or multi-megapixel PSD/JPEG files).
 
-@{b}Recommended Hardware:@{ub}
- * AIM is intended for @{b}accelerated Amigas@{ub} (fast 68060, PiStorm/Emu68,
-   Vampire) or @{b}emulated Amigas@{ub} (WinUAE, FS-UAE, Amiberry). Full 32-bit
-   RGBA multi-layer compositing and live filters will run noticeably slower
-   on classic 68020/030/040 accelerators, especially on larger canvases.
+@{b}Recommended Hardware (Performance Note):@{ub}
+ Full 32-bit RGBA multi-layer compositing and live-preview filters are
+ CPU- and memory-bandwidth-intensive. AIM is intended for @{b}accelerated
+ Amigas@{ub} (fast 68060, PiStorm/Emu68, Vampire) or @{b}emulated Amigas@{ub} (WinUAE,
+ FS-UAE, Amiberry). On stock 68020/030 accelerators, stick to smaller
+ canvases (e.g. 320x256 - 640x480) and keep Undo RAM budget conservative
+ (see @{"Engine & Performance Tuning" link Engine}).
 
-@{b}Optional Enhancements:@{ub}
- * Motorola 68881, 68882, 68040, or 68060 FPU (auto-detected via AttnFlags)
- * @{b}asl.library@{ub} V38+ (File & Font requesters)
- * @{b}diskfont.library@{ub} V36+ (2x supersampled Amiga bitmap/outline font rendering)
- * @{b}datatypes.library@{ub} V39+ (fallback import for additional picture formats)
- * @{b}workbench.library@{ub} V36+ (AppWindow drag-and-drop file loading)
+@{b}Optional AmigaOS Libraries & Services:@{ub}
+ * @{b}68881/68882/040/060 FPU@{ub} : Auto-detected via Exec AttnFlags (single
+                             binary; zero FPU traps on FPU-less machines).
+ * @{b}asl.library V38+@{ub}        : Native File and Font requesters.
+ * @{b}diskfont.library V36+@{ub}   : 2x supersampled bitmap/Compugraphic text.
+ * @{b}iffparse.library V36+@{ub}   : System clipboard.device IFF-ILBM Copy/Paste.
+ * @{b}datatypes.library V39+@{ub}  : Fallback import for extra picture formats.
+ * @{b}workbench.library V36+@{ub}  : AppWindow drag-and-drop file loading.
+ * @{b}rexxsyslib.library V36+@{ub} : Public ARexx port (AIM.1) & ARexx menu.
+ * @{b}locale.library V38+@{ub}     : External translated AIM.catalog support.
+
 @endnode
 
-@node Install "3. Installation & ToolTypes"
-Copy the entire @{b}AIM@{ub} drawer anywhere on your hard drive (e.g. @{i}Work:AIM@{ui}).
-No assigns or third-party GUI toolkits (MUI/ReAction) are required.
+@node Install "3. Installation, CLI, Preferences & Localization"
+@toc Main
+@prev Requirements
+@next Workspace
 
-AIM automatically requests a 64 KB stack via libnix stack-swap AND sets
-@{b}Stack=65536@{ub} in @{b}AIM.info@{ub}.
+@{b}3. INSTALLATION, CLI, PREFERENCES & LOCALIZATION@{ub}
+===========================================================================
 
-@{b}Workbench ToolTypes (in AIM.info):@{ub}
-  SCREEN   - Open a dedicated 24-bit RTG screen instead of using Workbench
-  NOFPU    - Force pure 68020 integer/fixed-point math engine
-  FPU      - Prefer hardware FPU backend (falls back safely if no FPU)
-  NOTABLET - Disable Intuition WA_TabletMessages stylus pressure reporting
-  NOAREXX  - Disable public ARexx scripting port (AIM.1)
+@{b}Installation:@{ub}
+ Extract the @{b}AIM@{ub} drawer anywhere on your hard drive (e.g. @{i}Work:AIM@{ui}).
+ No assigns or third-party GUI toolkits (MUI/ReAction) are needed.
+ AIM automatically requests a 64 KB stack via libnix stack-swap AND sets
+ @{b}Stack=65536@{ub} in @{b}AIM.info@{ub}.
 
-@{b}CLI Usage:@{ub}
+@{b}Workbench ToolTypes (edit in AIM.info):@{ub}
+  @{b}SCREEN@{ub}    - Open a dedicated 24-bit RTG screen instead of Workbench.
+  @{b}NOFPU@{ub}     - Force pure 68020 integer/fixed-point math engine.
+  @{b}FPU@{ub}       - Prefer hardware FPU backend (falls back safely if absent).
+  @{b}NOTABLET@{ub}  - Disable Intuition WA_TabletMessages stylus pressure.
+  @{b}NOAREXX@{ub}   - Disable public ARexx scripting port (AIM.1).
+
+@{b}Shell / CLI Usage:@{ub}
   AIM [filename] [SCREEN] [NOFPU | FPU] [NOTABLET] [NOAREXX] [DEBUG]
 
-Window positions, math engine choice, and custom color swatches can be saved
-to @{b}ENVARC:AIM.prefs@{ub} via @{i}Project -> Save Window Prefs@{ui}.
+ Passing a filename opens it directly at startup. Passing @{b}DEBUG@{ub} prints
+ step-by-step startup diagnostics to stdout.
+
+@{b}Preferences (ENVARC:AIM.prefs):@{ub}
+ Select @{i}Project -> Save Window Prefs@{ui} to persist:
+  * Positions and sizes of Canvas, Tools, Layers, and Color Wheel windows
+  * Selected UI Theme (Dark Studio / Classic Workbench 3.x / Midnight Teal)
+  * View toggles (Rulers, Guides, Snap to Guides, Pixel Grid, Status Bar)
+  * Active Math Engine mode, Undo RAM budget, and Undo T: Disk Swap toggle
+  * Your 8 custom Color Wheel swatches
+  * Up to 6 recently opened/saved files (also auto-updated on Open/Save)
+
+@{b}Localization (locale.library & AIM.cd):@{ub}
+ AIM ships with @{b}AIM.cd@{ub} (a standard CatComp / FlexCat catalog descriptor).
+ Translators can compile a localized @{b}AIM.catalog@{ub} and place it in:
+   @{i}LOCALE:Catalogs/<language>/AIM.catalog@{ui}
+ When absent, AIM uses its built-in English strings automatically.
+
 @endnode
 
-@node Tools "4. Studio UI & Tools"
-The floating @{b}Tools & Options@{ub} palette provides 23 custom RTG pixel-art tools
-with context-sensitive options directly below the icon grid:
+@node Workspace "4. Studio Workspace, Guides, Navigator & Themes"
+@toc Main
+@prev Install
+@next Tools
 
- * @{b}Brush / Eraser@{ub}     : Round, Calligraphy, Square, Chalk, Star, Splatter &
-                        loadable .abr/image tips (with multi-tip .abr picker!),
-                        live 22x22 tip thumbnail, Brush Dynamics dialog
-                        (Spacing, Rotation, Scatter, Angle/Size/Opacity jitter)
-                        + Intuition Tablet pressure!
- * @{b}Symmetry Painting@{ub}  : View -> Symmetry enables live Horizontal, Vertical,
-                        Quad (4-Way), Radial 6-Way, and Radial 8-Way mirror
-                        painting guides across Brush, Eraser, Tone, and Line!
- * @{b}Bezier Pen / Paths@{ub} : Click to place nodes, drag to pull cubic Bezier
-                        tangent handles; Stroke with active brush, convert To
-                        Sel, toggle Closed, Bksp=Pop, Ret=Stroke, Esc=Clear!
- * @{b}Text Tool (.AIM v4)@{ub}: Editable Text Layers! Type text, pick any Amiga font
-                        via native ASL Font Selector, set Left/Center/Right
-                        align & Size (8-96px), with live cursor preview. Select
-                        any text layer ('T' badge) to Update or Rasterize!
- * @{b}Dodge / Burn / Spg@{ub} : Local Shadows/Midtones/Highlights exposure (Dodge &
-                        Burn) and Saturate/Desaturate (Sponge) retouch tools
- * @{b}Healing Brush@{ub}      : Alt-click source anchor; transfers source texture
-                        while seamlessly matching destination local tone
- * @{b}Flood Fill@{ub}         : Contiguous fill with adjustable Tolerance
- * @{b}Eyedropper@{ub}         : Sample composite canvas color into Foreground
- * @{b}Marquee / Ellipse@{ub}  : Rectangular & elliptical 8-bit selection masks
- * @{b}Lasso / Poly Sel@{ub}   : Freehand & click-vertex polygon selection (Bksp=Pop, Ret=Close)
- * @{b}Magic Wand@{ub}         : Contiguous color selection (+Sample Merged)
- * @{b}Move Layer@{ub}         : Drag active layer offset freely
- * @{b}Line / Rect / Ellp@{ub} : Live rubber-band preview; Filled or Stroked border width
- * @{b}Gradient@{ub}           : Linear, Radial, Reflected, Diamond; FG->BG, FG->Alpha,
-                        or Multi-Stop Editor (custom color & opacity stops,
-                        6 built-in presets), Reverse toggle & 4x4 Bayer dither
- * @{b}Clone Stamp@{ub}        : Alt-click to set source point, paint to retouch
- * @{b}Smudge@{ub}             : Soft pixel-pickup blending with Strength slider
- * @{b}Crop Tool@{ub}          : Drag crop box with rule-of-thirds guides; Canvas or
-                        Layer-only crop + Delete Cropped toggle (Ret=Crop, Esc=Cancel)
+@{b}4. STUDIO WORKSPACE, GUIDES, NAVIGATOR & THEMES@{ub}
+===========================================================================
 
-@{b}Color Wheel Window:@{ub}
- * 24-bit RTG HSV Wheel + Value bar + overlapping FG/BG swatches + hex readout
- * Click FG/BG swatch to swap colors (or press @{b}X@{ub}); click the mini B/W icon
-   (or press @{b}D@{ub}) to reset to Black & White; click any of the 8 bottom swatches
-   to pick, or @{b}Shift-click@{ub} a swatch to store the current foreground color.
+AIM uses a floating multi-window studio layout tailored to Amiga Workbench:
+
+@{b}Multi-Document MDI Canvas Windows:@{ub}
+ * Open up to @{b}8 documents simultaneously@{ub} via @{i}Project -> New Window (MDI)@{ui}
+   or @{i}Project -> Open in New Win...@{ui} (or drop multiple icons onto AIM).
+ * Each window tracks its own zoom level, pan position, layers, masks,
+   guides, and undo stack independently.
+ * @{b}Cross-Document Layer Transfer:@{ub} With the @{b}Move@{ub} tool (@{b}V@{ub}), drag the active
+   layer directly onto another AIM canvas window and release to clone it
+   into that document (or use @{i}Layer -> Send Layer to Next Doc@{ui}).
+ * Unsaved documents show an asterisk (@{b}*@{ub}) in the title bar and prompt
+   @{i}Save | Discard | Cancel@{ui} before closing or quitting.
+
+@{b}Canvas Navigation & Zoom (12% to 800%):@{ub}
+ * @{b}Space + Left-Drag@{ub} : Smooth hand-panning at any time, with any tool.
+ * @{b}Mouse Wheel@{ub}       : Zoom In / Zoom Out (NewMouse 0x7A / 0x7B).
+ * @{b}Amiga + / - / 1 / 0@{ub}: Zoom In, Zoom Out, 100%, or @{b}Zoom Fit Window@{ub}.
+ * Window border scrollbars stay synced with zoom and pan.
+
+@{b}Rulers, Draggable Snap Guides & 400%+ Pixel Grid:@{ub}
+ * @{i}View -> Toggle Rulers@{ui}: Shows 18px horizontal and vertical rulers with
+   zoom-adaptive ticks, pixel numbers, and live cursor tracking ticks.
+ * @{b}Create Guides:@{ub} Click and drag straight out of the top ruler to drop a
+   horizontal cyan guide, or out of the left ruler for a vertical guide.
+ * @{b}Move / Delete Guides:@{ub} With the @{b}Move@{ub} tool (@{b}V@{ub}), grab any guide and drag
+   it; drag it back onto a ruler (or outside the viewport) to delete it.
+ * @{i}View -> Guides@{ui}: Toggle guide visibility, toggle magnetic snapping for
+   Move/Selection/Crop/Shape/Pen/Text tools, or @{i}Clear All Guides@{ui}.
+ * @{i}View -> Toggle Pixel Grid@{ui}: Displays a crisp 1px grid between document
+   pixels automatically whenever zoom is @{b}400% or higher@{ub}.
+
+@{b}Live Status Info Bar:@{ub}
+ Shown along the bottom edge of the active canvas (@{i}View -> Toggle Status
+ Bar@{ui}). Displays live cursor @{b}(X, Y)@{ub}, a 12x12 live sampled color swatch,
+ @{b}#RRGGBB@{ub} + Alpha value, zoom %, canvas dimensions, and @{b}[SNAP]@{ub}/@{b}[G]@{ub} badges.
+
+@{b}Bird's-Eye Navigator Window (@{i}View -> Navigator Window@{ui}):@{ub}
+ Displays a flicker-free double-buffered minimap of the whole document
+ with a red viewport box. Click or drag anywhere inside the minimap to
+ pan large canvases effortlessly, or click @{b}[-]@{ub}, @{b}[Fit]@{ub}, @{b}[100%]@{ub}, @{b}[+]@{ub}.
+
+@{b}Visual Undo History Window (@{i}View -> Undo History Window@{ui}):@{ub}
+ Lists @{i}Initial State@{ui} followed by every named edit step in the Undo stack
+ (scroll with the mouse wheel). Click @{b}any@{ub} step to jump backward or
+ forward multiple undo levels in a single click, or use @{b}[Undo]@{ub} / @{b}[Redo]@{ub}.
+
+@{b}Color Wheel & Swatches:@{ub}
+ * 24-bit HSV wheel + vertical Value bar + live @{b}#RRGGBB@{ub} readout.
+ * Click the overlapping FG/BG swatches (or press @{b}X@{ub}) to swap colors.
+ * Click the mini B/W icon (or press @{b}D@{ub}) to reset to Black & White.
+ * Click any of the 8 bottom swatches to select it; @{b}Shift-click@{ub} any
+   swatch to store the current Foreground color (saved in AIM.prefs).
+
+@{b}Custom UI Themes (@{i}View -> UI Theme@{ui}):@{ub}
+ Switch live at runtime (saved to ENVARC:AIM.prefs) between:
+  * @{b}Dark Studio@{ub}           -- Neutral dark slate with blue accents.
+  * @{b}Classic Workbench 3.x@{ub} -- Authentic light AmigaOS 3.1 gray & blue look.
+  * @{b}Midnight Teal@{ub}         -- Deep obsidian with high-contrast teal accents.
+
 @endnode
 
-@node Layers "5. Layers, Masks & Blending"
-The @{b}Layers & Masks@{ub} panel manages up to 64 layers with live 28x20 RTG
-thumbnails and transparency checkerboards:
+@node Tools "5. Tools Reference (All 23 Tools)"
+@toc Main
+@prev Workspace
+@next Selections
 
- * @{b}Layer Name@{ub}    : Type a new name directly (commits on Enter or window unfocus)
- * @{b}Blend Mode@{ub}    : Custom dark popup menu with 12 Photoshop blend modes:
-                   Normal, Multiply, Screen, Overlay, Darken, Lighten, Add,
-                   Subtract, Difference, Soft Light, Hard Light, Color Dodge
- * @{b}Opacity@{ub}       : Real-time smooth opacity slider (0-100%)
- * @{b}Vis/Lock/Alpha@{ub}: Toggle visibility, pixel lock, and alpha-channel lock
- * @{b}Layer Masks@{ub}   : +Mask / -Mask, EdMask (highlights blue while painting on mask),
-                   AppMsk (permanently applies mask to alpha), Invert Mask
- * @{b}Layer Groups@{ub}  : Collapsible folders (Layer -> New Layer Group, Group/Ungroup
-                   Layer, [-]/[+] button) with isolated or pass-through blending
- * @{b}Clipping Masks@{ub}: Clip layer (or chain of layers) to the alpha of the base
-                   layer beneath it (Layer -> Toggle Clipping Mask)
- * @{b}Adj. Layers@{ub}   : Non-destructive Brightness/Contrast, HSL, Levels & Invert
-                   layers (click badge or Layer -> Adjustment Layer -> Edit)
- * @{b}Drag Reorder@{ub}  : Drag layer rows directly up/down inside the Layers list
- * @{b}Selections@{ub}    : Shift=Add, Alt=Subtract, Shift+Alt=Intersect; Grow, Shrink,
-                   Border, Smooth, From Layer Alpha; animated marching ants;
-                   press @{b}Q@{ub} for rubylith Quick Mask mode (paint mask with Brush)
- * @{b}Clipboard@{ub}     : Cut, Copy, Copy Merged, Paste as New Layer (with selection support)
+@{b}5. TOOLS REFERENCE (ALL 23 TOOLS)@{ub}
+===========================================================================
+
+The 4x6 grid in @{b}Tools & Options@{ub} arranges tools logically (Move, Selection
+& Crop, Vector/Pen, Paint & Retouch, Tone, Shapes, Text). Context-sensitive
+controls appear directly below the icon grid.
+
+@{b}--- Navigation, Selection & Crop ---@{ub}
+ * @{b}Move [V]@{ub}
+   Drag the active layer freely (even partially off-canvas without clipping
+   pixels!). Dragging onto another open AIM window clones the layer there.
+   Also drags cyan snap guides when clicked within 5px of a guide.
+ * @{b}Rect Marquee [M] / Ellipse Select [M]@{ub}
+   Drag rectangular or anti-aliased elliptical selections. Press @{b}M@{ub} again to
+   toggle between Rectangle and Ellipse. Supports Shift/Alt modifiers.
+ * @{b}Freehand Lasso [L] / Polygon Select [L]@{ub}
+   Lasso draws freehand loops. Polygon Select places vertices click by
+   click; press @{b}Backspace@{ub} to pop the last point, @{b}Return@{ub} (or click @{b}Close@{ub})
+   to close the polygon, @{b}ESC@{ub} to cancel.
+ * @{b}Magic Wand [W]@{ub}
+   Selects contiguous similarly-colored pixels. Adjust @{b}Tolerance@{ub} (0-255)
+   and toggle @{b}Sample Merged@{ub} to sample the composite instead of one layer.
+ * @{b}Crop [C]@{ub}
+   Drag a crop box with rule-of-thirds guides. Toggle @{b}Canvas@{ub} vs @{b}Layer Only@{ub}
+   and @{b}Delete Cropped@{ub} (off = non-destructive layer offset). Press @{b}Return@{ub}
+   (or click @{b}Crop@{ub}) to apply, @{b}ESC@{ub} to cancel.
+
+@{b}--- Vector Path ---@{ub}
+ * @{b}Bezier Pen / Paths [P]@{ub}
+   Click to place sharp corner nodes; click-and-drag to pull smooth cubic
+   Bezier tangent handles. Toggle @{b}Closed@{ub}, press @{b}Backspace@{ub} to pop the last
+   node, click @{b}Stroke@{ub} (or @{b}Return@{ub}) to stroke the path with the active Brush
+   settings, click @{b}To Sel@{ub} to turn the path into an anti-aliased selection,
+   or @{b}Clear@{ub} (@{b}ESC@{ub}) to discard.
+
+@{b}--- Painting, Fill & Gradient ---@{ub}
+ * @{b}Brush [B] / Eraser [E]@{ub}
+   Full-featured brush engine with @{b}Size@{ub} (1-96px, also @{b}[@{ub} / @{b}]@{ub} keys),
+   @{b}Hardness@{ub} (0% true soft airbrush falloff up to 100% crisp edge), and
+   @{b}Opacity@{ub}. Choose built-in tips (@{b}Round@{ub}, @{b}Calligraphy@{ub}, @{b}Square@{ub}, @{b}Chalk@{ub},
+   @{b}Star@{ub}, @{b}Splatter@{ub}) or click @{b}Tip@{ub} to load any image or multi-tip Photoshop
+   @{b}.abr@{ub} (v1/v2) brush file via the live visual tip picker!
+   Click @{b}Dyn@{ub} to open @{b}Brush Dynamics@{ub}: Spacing %, Rotation angle, Scatter,
+   Angle Jitter, Size Jitter, and Opacity Jitter, plus automatic Intuition
+   @{b}TabletData@{ub} stylus pressure response.
+ * @{b}Flood Fill [G]@{ub}
+   Contiguous bucket fill with adjustable @{b}Tolerance@{ub} and @{b}Sample Merged@{ub}.
+ * @{b}Gradient [G]@{ub}
+   Click-and-drag a rubber-band vector. Choose Type (@{b}Linear@{ub}, @{b}Radial@{ub},
+   @{b}Reflected@{ub}, @{b}Diamond@{ub}), Mode (@{b}FG->BG@{ub}, @{b}FG->Alpha@{ub}, or @{b}Multi-Stop@{ub}), @{b}Reverse@{ub},
+   and @{b}Bayer 4x4 Dither@{ub}. Click @{b}Edit Stops...@{ub} to edit custom color/opacity
+   stops or pick from 6 built-in presets (Sunset, Rainbow, Chrome, etc.).
+ * @{b}Eyedropper [I]@{ub}
+   Samples the composited canvas color directly into Foreground.
+
+@{b}--- Retouching & Tonal Brushes ---@{ub}
+ * @{b}Clone Stamp [S]@{ub}
+   @{b}Alt-Click@{ub} on the canvas to set the source crosshair, then paint to copy
+   pixels from that source offset using the active brush tip & softness.
+ * @{b}Healing Brush [J]@{ub}
+   @{b}Alt-Click@{ub} to set source anchor, then paint: transfers high-frequency
+   source texture while seamlessly matching destination local color/tone!
+ * @{b}Smudge [H]@{ub}
+   Picks up and smears paint smoothly along the stroke with adjustable
+   @{b}Strength@{ub}.
+ * @{b}Dodge / Burn / Sponge [O]@{ub}
+   Press @{b}O@{ub} to cycle. Dodge lightens and Burn darkens selectively across
+   @{b}Shadows@{ub}, @{b}Midtones@{ub}, or @{b}Highlights@{ub} (with Exposure slider). Sponge boosts
+   or reduces local color saturation (@{b}Saturate@{ub} / @{b}Desaturate@{ub}).
+
+@{b}--- Shapes & Editable Text ---@{ub}
+ * @{b}Line / Rectangle / Ellipse [U]@{ub}
+   Press @{b}U@{ub} to cycle. Live rubber-band preview; toggle @{b}Filled@{ub} or stroked
+   @{b}Border Width@{ub} (Line uses active Brush diameter).
+ * @{b}Editable Text [T]@{ub}
+   Click @{b}Font...@{ub} to choose any Amiga bitmap or Compugraphic outline font
+   via native ASL Font Requester, set Size (8-96px) and Alignment (Left /
+   Center / Right), and type your string. Hovering shows a live true-color
+   cursor preview! Click empty canvas to create an @{b}Editable Text Layer@{ub}
+   (marked with a @{b}T@{ub} badge, preserved in .AIM v4/v5). Click any existing
+   text layer to re-edit its text, font, size, alignment, or color live!
+   Click @{b}+New@{ub} to place another text layer, or @{b}Raster@{ub} to convert to pixels
+   (painting on a text layer also auto-rasterizes it cleanly with Undo).
+
+@{b}--- Symmetry Painting (@{i}View -> Symmetry@{ui}) ---@{ub}
+ Enable @{b}Horizontal@{ub}, @{b}Vertical@{ub}, @{b}Quad (4-Way)@{ub}, @{b}Radial 6-Way@{ub}, or @{b}Radial 8-Way@{ub}
+ live mirror axes across Brush, Eraser, Dodge/Burn/Sponge, and Line tools!
+
 @endnode
 
-@node Filters "6. Filters & Adjustments"
-All parametric filters open interactive Dark Studio live-preview requesters
-with instant cancel/undo rollback (@{b}Return@{ub} = Apply, @{b}ESC@{ub} = Cancel):
+@node Selections "6. Selections, Modifiers & Quick Mask"
+@toc Main
+@prev Tools
+@next Layers
 
- * @{b}Gaussian Blur...@{ub}        : Separable H/V Gaussian blur (0.5 - 10.0 px)
- * @{b}Brightness / Contrast...@{ub}: Live bipolar sliders (-100 .. +100)
- * @{b}Hue / Saturation...@{ub}     : Hue shift (-180..+180 deg), Saturation, Lightness
- * @{b}Levels & Histogram...@{ub}   : 256-bin luminance histogram with 3 draggable
-                             Photoshop triangle pointers (Black / Gamma / White)
- * @{b}Curves...@{ub}               : Monotone cubic spline editor with live histogram
-                             backdrop & independent RGB, R, G, B, Alpha channels
- * @{b}Color Balance...@{ub}        : Cyan/Red, Magenta/Green, Yellow/Blue across
-                             Shadows, Midtones, Highlights (+Preserve Luminosity)
- * @{b}Auto Adjust@{ub}             : One-click Auto Levels, Auto Contrast & Auto WB
- * @{b}Threshold / Posterize@{ub}   : Live B&W threshold (0-255) & 2-32 level posterize
- * @{b}Channel Mixer...@{ub}        : Per-channel R/G/B/Constant weights + Monochrome B&W
- * @{b}Gradient Map...@{ub}         : Map luminance to FG/BG, Multi-Stop or built-in ramps
- * @{b}Color to Alpha...@{ub}       : GIMP-style inverse alpha solver (FG/White/Black +
-                             Transparency & Opacity thresholds)
- * @{b}Sharpen / Unsharp Mask@{ub}  : Sharpen strength + Radius/Amount/Threshold USM
- * @{b}Blur & Denoise@{ub}          : Gaussian, Lens Blur (Bokeh), Selective Gaussian
-                             (edge-preserving), Median/Smart Denoise, Motion,
-                             and pivotable Radial Blur (Spin/Zoom)
- * @{b}Distort & Pivot Filters@{ub} : Twirl, Pinch/Spherize, Concentric Ripple, Shear,
-                             Chromatic Aberration, Vignette, and Lens Flare all
-                             support click-on-canvas movable pivot (+Reset Pvt)
-                             even outside layer bounds! Plus Wave, Pixelate,
-                             and Seamless Tile Offset (+50% wrap-around)
- * @{b}Render & Stylize@{ub}        : Clouds/Plasma/Marble generator, Halftone/Bayer
-                             Dither, Oil Paint (Kuwahara), Add Noise, Drop
-                             Shadow, Bevel & Chamfer, Edge Detect, Emboss
- * @{b}Transforms & Crop@{ub}       : Interactive 4-corner Free Transform / Perspective
-                             (Amiga+T), Flip H/V, Rotate Layer... (arbitrary),
-                             Rotate 90/180, Scale Layer..., Resize Image...,
-                             Crop Canvas to Sel, Crop Layer to Image/Sel
+@{b}6. SELECTIONS, MODIFIERS & QUICK MASK@{ub}
+===========================================================================
+
+AIM uses a full-resolution @{b}8-bit grayscale selection mask@{ub} (0 = unselected,
+255 = fully selected, 1-254 = smooth anti-aliased or feathered selection)
+so selections work seamlessly across painting, fills, copy/cut, filters,
+and layer masks.
+
+@{b}Boolean Selection Modifiers (Marquee, Ellipse, Lasso, Polygon, Wand):@{ub}
+ * @{b}Normal Drag / Click@{ub} : Replace current selection.
+ * @{b}Shift + Drag/Click@{ub}  : @{b}Add@{ub} (union) to existing selection.
+ * @{b}Alt + Drag/Click@{ub}    : @{b}Subtract@{ub} from existing selection.
+ * @{b}Shift + Alt + Drag@{ub}  : @{b}Intersect@{ub} with existing selection.
+
+@{b}Selection Operations (@{i}Edit -> Selection@{ui}):@{ub}
+ * @{b}Select All (Amiga+A)@{ub}    : Selects entire canvas.
+ * @{b}Clear Selection (Amiga+D / ESC)@{ub} : Clears active selection.
+ * @{b}Invert Selection@{ub}        : Flips selected and unselected areas.
+ * @{b}From Layer Alpha@{ub}        : Loads active layer's transparency as selection.
+ * @{b}Grow (+2px) / Shrink (-2px)@{ub} : Morphological dilation / erosion.
+ * @{b}Border (3px)@{ub}            : Converts selection into a 3px frame outline.
+ * @{b}Smooth (2px)@{ub}            : Rounds jagged selection corners smoothly.
+ * @{b}Feather (3px)@{ub}           : Soft Gaussian edge blur for seamless blends.
+
+@{b}Animated Marching Ants & Rubylith Quick Mask (@{b}Q@{ub}):@{ub}
+ * Active selections animate via lightweight 5 Hz XOR-delta marching ants
+   with zero idle CPU overhead when no selection is active.
+ * Press @{b}Q@{ub} (or @{i}Edit -> Selection -> Quick Mask Mode@{ui}) to enter @{b}Quick Mask@{ub}:
+   unselected regions are tinted translucent rubylith red. Paint directly
+   with @{b}Brush@{ub} (White = select, Black = deselect, Gray = soft feather) or
+   @{b}Eraser@{ub}, then press @{b}Q@{ub} again to convert your painted mask back into a
+   live selection!
+
 @endnode
 
-@node Engine "7. 68020 / FPU Math Engine"
-AIM uses a strict dual-backend architecture (@{b}AimMathOps@{ub}):
- * All core & UI modules compile with @{i}-m68020 -msoft-float@{ui} (zero FPU opcodes).
+@node Layers "7. Layers, Masks, Groups, Clipping & Clipboard"
+@toc Main
+@prev Selections
+@next ColorTone
+
+@{b}7. LAYERS, MASKS, GROUPS, CLIPPING & CLIPBOARD@{ub}
+===========================================================================
+
+The resizable, scrollable @{b}Layers & Masks@{ub} panel manages up to @{b}64 layers@{ub}
+with live 28x20 RTG thumbnails and transparency checkerboards.
+
+@{b}Layer Controls:@{ub}
+ * @{b}Layer Name@{ub}  : Type directly in the string gadget (commits on Enter or
+                 window unfocus).
+ * @{b}Opacity@{ub}     : Smooth real-time slider (0-100%).
+ * @{b}Vis / Lock / Alpha@{ub}: Toggle visibility (green square in row), full
+                 pixel lock, or Alpha Lock (paint only onto opaque pixels).
+ * @{b}Drag-and-Drop Reorder@{ub}: Click and drag any layer row up or down inside
+                 the list (a gold bar marks the exact drop insertion slot).
+
+@{b}All 12 Photoshop-Compatible Blend Modes:@{ub}
+  @{b}Normal@{ub}      -- Standard Porter-Duff alpha compositing.
+  @{b}Multiply@{ub}    -- Multiplies RGB channels (darkens; great for shadows/ink).
+  @{b}Screen@{ub}      -- Inverse multiply (brightens; great for glows/flares).
+  @{b}Overlay@{ub}     -- Multiply in darks + Screen in lights (boosts contrast).
+  @{b}Darken@{ub}      -- Keeps darker channel per pixel.
+  @{b}Lighten@{ub}     -- Keeps lighter channel per pixel.
+  @{b}Add@{ub}         -- Linear additive blend (clamped at 255; light effects).
+  @{b}Subtract@{ub}    -- Subtracts top RGB from bottom RGB.
+  @{b}Difference@{ub}  -- Absolute RGB difference |B - A|.
+  @{b}Soft Light@{ub}  -- Gentle photographic contrast shading.
+  @{b}Hard Light@{ub}  -- Vivid contrast driven by top layer luminance.
+  @{b}Color Dodge@{ub} -- Brightens highlights intensely for glowing effects.
+
+@{b}8-Bit Layer Masks:@{ub}
+ * @{b}+Mask@{ub} (or @{i}Layer -> Layer Mask -> Add Mask From Sel@{ui}): Attaches an
+   8-bit transparency mask without destroying layer pixels.
+ * @{b}EdMask@{ub}: Toggles mask editing mode (button turns blue and canvas title
+   shows @{b}[MASK]@{ub}). Paint White to reveal, Black to hide, Gray to fade.
+ * @{b}AppMsk@{ub}: Permanently bakes the mask into the layer's alpha channel.
+ * @{i}Toggle Mask Enable@{ui} / @{i}Invert Mask@{ui} / @{i}Delete Mask@{ui} in @{i}Layer -> Layer Mask@{ui}.
+
+@{b}Collapsible Layer Groups (@{i}Layer -> New Layer Group@{ui}):@{ub}
+ * Organize complex projects into folders; click @{b}[-]@{ub} / @{b}[+]@{ub} on a group row
+   to collapse or expand its children, and use @{i}Group / Ungroup Layer@{ui}.
+ * Groups support both @{b}Pass-Through@{ub} (Normal 100%, no mask) and @{b}Isolated@{ub}
+   compositing (group opacity, group blend mode, group mask, and group-
+   scoped Adjustment Layers!).
+
+@{b}Clipping Masks (@{i}Layer -> Toggle Clipping Mask@{ui}):@{ub}
+ * Clips a layer (or stack of consecutive clipped layers, marked with a
+   cyan hook) strictly to the alpha silhouette of the unclipped base layer
+   immediately beneath it.
+
+@{b}Non-Destructive Adjustment Layers (@{i}Layer -> Adjustment Layer@{ui}):@{ub}
+ * Live @{b}Brightness/Contrast@{ub}, @{b}Hue/Saturation@{ub}, @{b}Levels@{ub}, and @{b}Invert@{ub} layers
+   that adjust everything beneath them (or only inside their parent Group)
+   without altering pixel data. They support opacity, masks, clipping,
+   and can be re-edited anytime via @{i}Edit Adjustment...@{ui}. Saved in .AIM v5!
+
+@{b}Internal & AmigaOS System Clipboard:@{ub}
+ * @{b}Cut (Amiga+X)@{ub}, @{b}Copy (Amiga+C)@{ub}, and @{b}Copy Merged@{ub} copy to AIM's internal
+   32-bit RGBA clipboard AND automatically write a standard IFF-ILBM to
+   AmigaOS @{b}clipboard.device@{ub} (Unit 0 via iffparse.library).
+ * @{b}Paste as Layer (Amiga+V)@{ub} pastes internal RGBA data (or falls back to
+   system clipboard if internal is empty). @{i}Edit -> Paste System Clipboard@{ui}
+   explicitly imports any IFF-ILBM (1-8 bit, HAM, EHB, 24/32-bit) copied
+   from DPaint, PPaint, ImageFX, MultiView, or emulator host sharing!
+
+@endnode
+
+@node ColorTone "8. Color & Tone Adjustments"
+@toc Main
+@prev Layers
+@next Filters
+
+@{b}8. COLOR & TONE ADJUSTMENTS@{ub}
+===========================================================================
+
+Located under @{i}Filter -> Color & Tone@{ui} and @{i}Filter -> Auto Adjust@{ui}. All
+parametric dialogs provide live preview on the canvas (@{b}Return@{ub} = Apply,
+@{b}ESC@{ub} = Cancel with instant zero-loss rollback):
+
+ * @{b}Brightness / Contrast...@{ub}
+   Bipolar -100..+100 Brightness and Contrast sliders.
+ * @{b}Hue / Saturation... (Amiga+U)@{ub}
+   Hue rotation (-180..+180 deg), Saturation (-100..+100), and Lightness.
+ * @{b}Levels & Histogram...@{ub}
+   Live 256-bin luminance histogram with 3 draggable Photoshop-style
+   triangle pointers directly below the graph: @{b}Black Point@{ub} (left),
+   @{b}Midtone Gamma@{ub} (center), and @{b}White Point@{ub} (right).
+ * @{b}Curves... (Amiga+K)@{ub}
+   Interactive @{b}Fritsch-Carlson monotone cubic spline@{ub} editor over a live
+   256-bin histogram backdrop. Click the curve to add control points (up
+   to 16), drag to shape, click @{b}Del Pt@{ub} or @{b}Reset@{ub}. Switch independently
+   between @{b}RGB (Master)@{ub}, @{b}Red@{ub}, @{b}Green@{ub}, @{b}Blue@{ub}, and @{b}Alpha@{ub} channels!
+ * @{b}Color Balance...@{ub}
+   Cyan/Red, Magenta/Green, and Yellow/Blue sliders split independently
+   across @{b}Shadows@{ub}, @{b}Midtones@{ub}, and @{b}Highlights@{ub}, plus @{b}Preserve Luminosity@{ub}.
+ * @{b}Channel Mixer...@{ub}
+   Mix R/G/B weights (-200%..+200%) and Constant offset (-100%..+100%) per
+   output channel, or toggle @{b}Monochrome (B&W)@{ub} for classic darkroom filter
+   conversions (red/green/blue channel weighting).
+ * @{b}Gradient Map...@{ub}
+   Remaps image luminance to FG->BG, custom Multi-Stop ramps, or built-in
+   presets (with @{b}Reverse@{ub} toggle and direct @{b}Edit Stops...@{ub} button).
+ * @{b}Color to Alpha...@{ub}
+   GIMP-style inverse alpha solver: turns a chosen key color (FG, White,
+   or Black) into smooth transparency with Transparency & Opacity
+   threshold sliders -- ideal for removing white backgrounds from scans!
+ * @{b}Threshold...@{ub} / @{b}Posterize...@{ub}
+   Live B&W threshold cutoff (0-255) and discrete posterize (2-32 levels).
+ * @{b}Auto Adjust@{ub}
+   One-click @{b}Auto Levels@{ub} (per-channel stretch), @{b}Auto Contrast@{ub} (unified
+   luminance stretch preserving color balance), and @{b}Auto White Balance@{ub}
+   (gray-world color cast removal).
+ * @{b}Grayscale@{ub} / @{b}Invert (Amiga+I)@{ub}
+   Instant luminance desaturation and RGB negative inversion.
+
+@endnode
+
+@node Filters "9. Filters, Movable Pivots & Generators"
+@toc Main
+@prev ColorTone
+@next Transforms
+
+@{b}9. FILTERS, MOVABLE PIVOTS & GENERATORS@{ub}
+===========================================================================
+
+@{b}On-Canvas Movable Filter Pivot Point:@{ub}
+ Every center-based filter -- @{b}Twirl@{ub}, @{b}Pinch / Spherize@{ub}, @{b}Concentric Ripple@{ub},
+ @{b}Radial Blur (Spin/Zoom)@{ub}, @{b}Shear@{ub}, @{b}Lens Flare@{ub}, @{b}Vignette@{ub}, and @{b}Chromatic
+ Aberration@{ub} -- displays a live crosshair reticle on the canvas.
+  * @{b}Click or drag directly on the canvas@{ub} (even OUTSIDE the active layer's
+    bounds!) to move the effect center in real time.
+  * Click @{b}Reset Pvt@{ub} inside the dialog to snap back to the active layer's
+    exact center.
+
+@{b}Fast 2x / 3x Draft Live Preview:@{ub}
+ On layers larger than 256x256, dragging a filter slider automatically
+ renders a 2x/3x downsampled draft preview (4x-9x faster on m68k!), then
+ snaps immediately to crisp full resolution as soon as you release the
+ slider or click @{b}Apply@{ub}.
+
+@{b}--- Blur, Denoise & Sharpen (@{i}Filter -> Blur & Sharpen@{ui}) ---@{ub}
+ * @{b}Gaussian Blur... (Amiga+B)@{ub} : Separable H/V Gaussian blur (0.5-10.0px).
+ * @{b}Lens Blur (Bokeh)...@{ub}       : Circular aperture disc blur with specular
+                                highlight @{b}Bloom@{ub} & @{b}Threshold@{ub} controls.
+ * @{b}Selective Gaussian...@{ub}      : Edge-preserving bilateral blur (Radius +
+                                Edge Threshold) -- smooths skin/noise
+                                while keeping sharp edges intact!
+ * @{b}Median / Denoise...@{ub}        : Sliding-histogram median filter with
+                                optional Smart Edge Threshold to remove
+                                salt-and-pepper / scan noise cleanly.
+ * @{b}Motion Blur...@{ub}             : Directional blur (Angle + Distance).
+ * @{b}Radial Blur...@{ub}             : @{b}Spin@{ub} or @{b}Zoom@{ub} blur around movable pivot.
+ * @{b}Sharpen...@{ub}                 : Adjustable 3x3 sharpening kernel.
+ * @{b}Unsharp Mask...@{ub}            : Radius, Amount %, and Threshold USM.
+
+@{b}--- Distort (@{i}Filter -> Distort@{ui}) ---@{ub}
+ * @{b}Twirl Distortion...@{ub}        : Swirl twist (-360..+360 deg) around pivot.
+ * @{b}Wave Ripple...@{ub}             : Sinusoidal H/V wave (Amp + Wavelength).
+ * @{b}Pinch / Spherize...@{ub}        : Concave pinch or convex fisheye bulge.
+ * @{b}Concentric Ripple...@{ub}       : Water-drop rings radiating from pivot.
+ * @{b}Shear...@{ub}                   : Horizontal & vertical skew around pivot.
+ * @{b}Chromatic Aberration...@{ub}    : Radial Red/Blue lens color fringing.
+ * @{b}Tile Offset...@{ub}             : X/Y pixel shift with Wrap-Around or Clear
+                                edge + 1-click @{b}+50%@{ub} button for checking
+                                and painting seamless textures!
+ * @{b}Pixelate / Mosaic...@{ub}       : Crisp block mosaic (2-64px cells).
+
+@{b}--- Render & Style (@{i}Filter -> Render & Style@{ui}) ---@{ub}
+ * @{b}Vignette...@{ub}                : Darken or brighten edges around pivot
+                                (Amount, Radius, Softness).
+ * @{b}Halftone / Dither...@{ub}       : B&W or Color rotated Newsprint Dots, or
+                                retro ordered Bayer 4x4 dithering!
+ * @{b}Oil Paint (Kuwahara)...@{ub}    : Painterly 4-quadrant min-variance strokes.
+ * @{b}Clouds / Plasma...@{ub}         : Multi-octave tileable generator: @{b}Clouds@{ub}
+                                (FG/BG), @{b}Plasma RGB@{ub}, and @{b}Marble/Turbulence@{ub}
+                                with Scale, Octaves, and Random Seed.
+ * @{b}Add Noise...@{ub}               : Uniform or Gaussian, Color or Monochrome.
+ * @{b}Lens Flare...@{ub}              : Click canvas to place sun/flare + Intensity.
+ * @{b}Drop Shadow...@{ub}             : Soft offset shadow behind opaque layer art.
+ * @{b}Bevel & Chamfer...@{ub}         : 3D lit bevel along layer alpha edges.
+ * @{b}Edge Detect / Emboss@{ub}       : Sobel edge extraction & 3D relief emboss.
+
+@endnode
+
+@node Transforms "10. Transforms, Free Transform / Perspective & Crop"
+@toc Main
+@prev Filters
+@next Formats
+
+@{b}10. TRANSFORMS, FREE TRANSFORM / PERSPECTIVE & CROP@{ub}
+===========================================================================
+
+Located under the @{b}Transform@{ub} menu (all operations record full Undo):
+
+ * @{b}Free Transform / Persp... (Amiga+T)@{ub}
+   Opens an interactive 4-corner bounding quad directly on the canvas!
+    - @{b}Persp@{ub}  : Drag any of the 4 corners independently for true 3D
+               perspective distortion (exact 64-bit integer 3x3 projective
+               homography -- works identically with or without FPU!).
+    - @{b}Scale@{ub}  : Drag corners to stretch width/height cleanly.
+    - @{b}Rotate@{ub} : Drag around the center crosshair to rotate smoothly.
+    - Drag inside the quad to reposition; click @{b}Flip H@{ub}, @{b}Flip V@{ub}, or @{b}Reset@{ub};
+      press @{b}Return@{ub} to commit with high-quality bilinear resampling (warps
+      both layer pixels AND its 8-bit layer mask!).
+ * @{b}Flip Layer Horiz / Vert@{ub}    : Mirror active layer & mask in place.
+ * @{b}Rotate Layer...@{ub}            : Arbitrary angle (-180..+180 deg) in one
+                                pass to avoid cumulative resampling blur.
+ * @{b}Rotate 90 CW / CCW / 180@{ub}   : Lossless exact canvas rotation.
+ * @{b}Scale Layer...@{ub}             : Arbitrary width/height (+ Lock Aspect,
+                                Bilinear/Bicubic) or quick -10% / +10%.
+ * @{b}Resize Image...@{ub}            : Resample entire document & all layers
+                                (Bilinear or Bicubic) with Aspect Lock.
+ * @{b}Crop Canvas to Sel@{ub}         : Crops document to active selection box.
+ * @{b}Expand Canvas +64px@{ub}        : Adds centered padding around the canvas.
+ * @{b}Crop Layer to Image / Sel@{ub}  : Under @{i}Layer@{ui} menu -- trims off-canvas layer
+                                pixels to save Fast RAM.
+
+@endnode
+
+@node Formats "11. File Formats, Export Options & Palette Editor"
+@toc Main
+@prev Transforms
+@next ARexx
+
+@{b}11. FILE FORMATS, EXPORT OPTIONS & PALETTE EDITOR@{ub}
+===========================================================================
+
+All core codecs are built directly into AIM with zero external library
+dependencies (plus safe V43+ @{b}datatypes.library@{ub} fallback on load):
+
+@{b}Multi-Layer Project Formats:@{ub}
+ * @{b}.AIM (v1-v5)@{ub} -- AIM's native lossless PackBits-RLE format. Preserves all
+   layers, names, offsets, blend modes, opacity, locks, 8-bit masks,
+   Editable Text metadata (v4), Layer Groups, Clipping Masks, and
+   Non-Destructive Adjustment Layers (v5).
+ * @{b}.PSD (Adobe Photoshop)@{ub} -- Multi-layer import & export! Preserves layer
+   names, offsets, opacity, visibility, clipping, layer masks, and blend
+   modes (Raw, PackBits RLE, ZIP, and ZIP+Prediction channels). Handles
+   PSDs with >64 layers and hidden Photoshop folders cleanly via streamed
+   low-RAM channel loading.
+
+@{b}Unified Interactive Export Options Dialog (@{i}Project -> Export Image@{ui}):@{ub}
+ Choosing PNG, JPEG, TIFF, GIF, or Indexed IFF-ILBM opens an interactive
+ settings dialog before saving (settings persist across exports):
+
+ * @{b}PNG (Options)@{ub}
+    - Compression  : Fast (Uncompressed), Balanced (Deflate), Best
+    - Color Mode   : RGBA 32-bit, RGB 24-bit, Grayscale 8-bit, or
+                     @{b}Indexed PNG8 (PLTE + tRNS)@{ub}
+    - Row Filter   : None, Sub, Up, Paeth, or Adaptive (Auto)
+ * @{b}JPEG (Options)@{ub}
+    - Quality      : 1-100% slider
+    - Subsampling  : 4:4:4 (Sharpest Chroma) or 4:2:0 (Smaller File)
+    - Color Space  : RGB Color (YCbCr) or Grayscale (1-Channel)
+    - Alpha Matte  : White, Black, FG Color, or BG Color backdrop for
+                     transparent areas
+ * @{b}TIFF (Options)@{ub} (Full Load & Save)
+    - Compression  : Uncompressed, PackBits RLE, or Deflate (ZIP)
+    - Pixel Format : RGBA 32-bit or RGB 24-bit
+    - Byte Order   : Big-Endian (MM / Amiga) or Little-Endian (II / PC)
+ * @{b}GIF89a (Options)@{ub} (Full Load & Save)
+    - Palette Size : 2, 4, 8, 16, 32, 64, 128, or 256 colors
+    - Dithering    : None, Bayer 4x4, Floyd-Steinberg, or Atkinson
+    - Options      : Transparency Index toggle & 4-Pass Interlacing
+ * @{b}Classic Amiga IFF-ILBM@{ub}
+    - @{b}Indexed ILBM@{ub} : 1..8 bitplane (2..256 color) ECS/AGA ByteRun1 ILBM
+    - @{b}IFF-ILBM 24@{ub}  : 24-bit deep planar ByteRun1
+    - @{b}HAM8 (AGA)@{ub}   : 8-plane AGA Hold-And-Modify with median-cut palette
+    - @{b}HAM6 (OCS)@{ub}   : 6-plane OCS/ECS Hold-And-Modify
+    - @{b}EHB (64c)@{ub}    : 6-plane Extra Half-Brite (32 + 32 half-bright colors)
+    - Load supports 1-8 bit Indexed (including 4-bit OCS CMAP scaling),
+      EHB, HAM6, HAM8, 24-bit, 32-bit, stencil masks & transparent color!
+ * @{b}TGA / BMP / PPM@{ub} -- 32-bit RGBA TGA, 24-bit BMP, binary P6 PPM.
+
+@{b}16x16 RTG Indexed Palette Editor:@{ub}
+ Open via @{i}Edit Palette...@{ui} inside PNG8 / GIF / Indexed ILBM Export Options
+ (or @{i}Project -> Export Image -> Indexed Palette Editor...@{ui}):
+  * Click any of the 256 swatches to inspect its index & RGB values.
+  * @{b}Lock / Unlock@{ub}: Marks a swatch with a gold dot so @{b}Re-Quant@{ub} preserves
+    your key colors (e.g. sprite background or UI colors) untouched!
+  * @{b}Set = FG Color@{ub} replaces and locks the selected entry with Foreground;
+    @{b}Pick -> FG@{ub} samples the swatch into the Color Wheel.
+  * @{b}Transp@{ub} assigns the transparency index for GIF / PNG8 / Indexed ILBM.
+
+@endnode
+
+@node ARexx "12. ARexx Automation Reference"
+@toc Main
+@prev Formats
+@next Engine
+
+@{b}12. AREXX AUTOMATION REFERENCE@{ub}
+===========================================================================
+
+AIM opens a public ARexx host port named @{b}AIM.1@{ub} (or AIM.2..AIM.9 if
+multiple instances run). Ensure @{b}SYS:System/RexxMast@{ub} is running first.
+
+@{b}ARexx Menu & Bundled Sample Scripts (in Samples/):@{ub}
+ All scripts launched from AIM's @{b}ARexx@{ub} menu execute asynchronously so AIM
+ stays responsive, and open a closable output window for progress/errors.
+  * @{b}Run ARexx Script...@{ub}  -- Pick and launch any custom .rexx script.
+  * @{b}BatchResize.rexx@{ub}     -- Prompts for a source drawer (C:RequestFile)
+                            and batch-resizes all images inside to 320x256
+                            Bicubic + Sharpen PNGs in @{i}RAM:AIM_Batch/@{ui}.
+  * @{b}ConvertToHAM8.rexx@{ub}   -- Exports the active document to HAM8 ILBM,
+                            256-color Indexed ILBM, and PNG in @{i}RAM:@{ui}.
+  * @{b}ThumbnailSheet.rexx@{ub}  -- Builds a 2x2 640x480 contact sheet from the
+                            bundled sample images -> @{i}RAM:aim_thumbnail_sheet.png@{ui}.
+
+@{b}Complete ARexx Command Reference (ADDRESS 'AIM.1'):@{ub}
+  @{b}NEW w h [WHITE|BLACK|TRANS]@{ub}  -- Open new document window (16..2048).
+  @{b}OPEN "path"@{ub}                  -- Load image / .AIM / .PSD into active doc.
+  @{b}IMPORT "path"@{ub}                -- Import image file as a new layer.
+  @{b}SAVE "path"@{ub}                  -- Save multi-layer .AIM project.
+  @{b}EXPORT fmt "path"@{ub}            -- Export flattened/layered file.
+                                  fmt: PNG, JPEG, TIFF, GIF, PSD, TGA, BMP,
+                                  PPM, ILBM, INDEXED, HAM8, HAM6, EHB.
+  @{b}GETINFO@{ub}                      -- Returns RESULT: "width height layers file"
+                                  (use OPTIONS RESULTS).
+  @{b}RESIZE w h [BICUBIC]@{ub}         -- Resize entire document (default bilinear).
+  @{b}CROP x y w h@{ub}                 -- Crop canvas to rectangle.
+  @{b}FLIP H|V@{ub}                     -- Flip active layer horizontally/vertically.
+  @{b}ROTATE deg@{ub}                   -- Rotate canvas (90/-90/180) or layer (deg).
+  @{b}SCALELAYER w h@{ub}               -- Scale active layer to w x h (bicubic).
+  @{b}MOVELAYER x y@{ub}                -- Set active layer offset_x, offset_y.
+  @{b}FLATTEN@{ub}                      -- Flatten all visible layers to one.
+  @{b}BLUR radius@{ub}                  -- Gaussian blur (integer pixel radius).
+  @{b}SHARPEN pct@{ub}                  -- Sharpen strength (10..200).
+  @{b}GRAYSCALE@{ub} / @{b}INVERT@{ub}           -- Convert to grayscale / invert RGB.
+  @{b}NOISE strength@{ub}               -- Add color noise (1..100).
+  @{b}PIXELATE blocksize@{ub}           -- Mosaic pixelation (2..64).
+  @{b}COLORTOALPHA r g b@{ub}           -- Remove key RGB color to alpha.
+  @{b}QUIT@{ub}                         -- Exit AIM cleanly.
+
+@{b}Example Custom Script:@{ub}
+  /* Make a thumbnail and HAM8 copy */
+  OPTIONS RESULTS
+  ADDRESS 'AIM.1'
+  OPEN 'Work:Photos/holiday.jpg'
+  RESIZE 640 512 BICUBIC
+  SHARPEN 40
+  EXPORT HAM8 'RAM:holiday_ham8.iff'
+  EXPORT JPEG 'RAM:holiday_web.jpg'
+
+@endnode
+
+@node Engine "13. 68020/FPU Math Engine & Performance Tuning"
+@toc Main
+@prev ARexx
+@next Shortcuts
+
+@{b}13. 68020/FPU MATH ENGINE & PERFORMANCE TUNING@{ub}
+===========================================================================
+
+@{b}Strict Dual-Backend Architecture (AimMathOps):@{ub}
+ * All core and Amiga UI code compiles with @{i}-m68020 -msoft-float@{ui} so
+   FPU-less 68020/030/040LC/060LC machines NEVER hit an Line-F FPU trap.
  * Only @{i}aim_math_fpu.c@{ui} compiles with @{i}-m68020 -m68881@{ui}, emitting strictly
-   hardware-native instructions (@{i}fadd/fsub/fmul/fdiv/fsqrt@{ui} — zero 68040/060
-   FPSP transcendental traps).
+   hardware-native instructions (@{i}fadd/fsub/fmul/fdiv/fsqrt@{ui}) with zero
+   emulated 68040/060 FPSP transcendental traps!
+ * Hand-tuned pure @{b}68020 Assembly@{ub} (@{i}aim_math_m68k.S@{ui}) accelerates Normal
+   blending, Multiply blending, and checkerboard compositing with 0-LSB
+   bit-exact accuracy.
 
-From the @{b}Engine@{ub} menu you can:
- * Switch live between @{b}Auto-Detect FPU@{ub}, @{b}Force Integer (68020)@{ub}, and @{b}Force FPU@{ub}
- * Run the built-in @{b}timer.device UNIT_ECLOCK@{ub} INT-vs-FPU benchmark
- * Inspect CPU/FPU detection and live RLE-compressed Undo Fast RAM savings
- * Uses CyberGraphX/Picasso96 @{b}WritePixelArray@{ub} with 16-row batched zoomed
-   strip blitting and precomputed X lookup tables for responsive panning/zooming
+@{b}Split-Stack Composite Cache & 64x64 Tiled Dirty Compositor:@{ub}
+ * Editing one layer inside a 10-layer document caches flattened 64x64
+   tiles below and above the active layer, so brush strokes and moves only
+   re-blend the touched tiles (typically 5x-10x faster!).
+ * View live cache hits/misses, FPU status, and Undo RAM usage anytime in
+   @{i}Engine -> CPU / FPU / RAM Info...@{ui}.
+
+@{b}Undo Fast RAM Budget & T: Disk Swap:@{ub}
+ * All Undo steps use PackBits RLE compression (typically 5x-50x smaller
+   than raw RGBA).
+ * Cycle @{i}Engine -> Undo RAM Budget@{ui} between @{b}2 MB@{ub}, @{b}8 MB@{ub}, @{b}32 MB@{ub}, or
+   @{b}Unlimited@{ub}. Enable @{i}Engine -> Toggle Undo Disk Swap (T:)@{ui} to spill older
+   undo entries cleanly to @{b}T:@{ub} instead of discarding them when Fast RAM is
+   tight!
+
+@{b}Built-In EClock Benchmark:@{ub}
+ Run @{i}Engine -> Run INT vs FPU Bench...@{ui} (or run CLI @{b}AIM_Test@{ub}) to measure
+ real hardware @{b}timer.device UNIT_ECLOCK@{ub} timings on your exact Amiga!
+
 @endnode
 
-@node Formats "8. Supported File Formats"
-@{b}Native Built-In Load & Save (zero external libraries required):@{ub}
- * @{b}.AIM (v1-v5)@{ub}    : Lossless multi-layer project format preserving layer names,
-                     offsets, blend modes, opacity, locks, 8-bit masks, editable
-                     text (v4), and groups/clipping/adjustment layers (v5). Uses
-                     PackBits RLE compression (5x-10x smaller on Amiga drives).
- * @{b}.PSD (Layers)@{ub}   : Native multi-layer Adobe Photoshop .PSD import & export
-                     preserving layer names, offsets, opacity, visibility,
-                     clipping, and common blend modes (PackBits RLE channels).
- * @{b}PNG (Options)@{ub}   : Interactive export options (Fast/Balanced/Best, RGBA 32-bit
-                     / RGB 24-bit / Grayscale / Indexed PNG8+tRNS, None/Sub/Up/
-                     Paeth/Adaptive filters) plus full PNG load.
- * @{b}JPEG (Options)@{ub}  : Pure-integer Baseline JFIF load & save with interactive
-                     Quality (1-100%), 4:4:4 vs 4:2:0 subsampling, Grayscale,
-                     and transparency background matte color.
- * @{b}TIFF (Options)@{ub}  : Uncompressed, PackBits RLE, or Deflate compression,
-                     RGB 24-bit / RGBA 32-bit, Big-Endian (MM) or Little-Endian
-                     (II) byte order (full load & save).
- * @{b}GIF89a (Options)@{ub}: 2..256-color LZW load & save with transparency index,
-                     4-pass interlacing, and None/Bayer/Floyd/Atkinson dither.
- * @{b}IFF-ILBM & Pal@{ub}  : 24-bit deep planar, AGA @{b}HAM8@{ub}, OCS/ECS @{b}HAM6@{ub}, @{b}EHB@{ub} (64c),
-                     and classic 2..256-color Indexed IFF-ILBM with the built-in
-                     16x16 RTG @{b}Indexed Palette Editor@{ub} (lockable colors!).
- * @{b}System Clipboard@{ub}: Native AmigaOS @{b}clipboard.device@{ub} IFF-ILBM Copy/Paste for
-                     interoperability with DPaint, PPaint, ImageFX & MultiView.
- * @{b}ARexx Menu/Port@{ub} : Public port @{b}AIM.1@{ub} + dedicated @{b}ARexx@{ub} menu (async script
-                     launcher + Samples/BatchResize.rexx, ConvertToHAM8.rexx,
-                     ThumbnailSheet.rexx; commands include SCALELAYER/MOVELAYER).
- * @{b}Localization@{ub}    : @{b}locale.library@{ub} V38+ external AIM.catalog support
-                     (CatComp descriptor @{b}AIM.cd@{ub} included).
- * @{b}Project Safety@{ub}  : Unsaved-changes protection prompt on Close/Quit/Open +
-                     @{b}Project -> Open Recent@{ub} persisted in ENVARC:AIM.prefs.
- * @{b}Multi-Doc MDI@{ub}   : Open up to 8 canvas windows simultaneously; drag a layer
-                     with Move tool onto another window (or Layer -> Send Layer
-                     to Next Doc) to transfer layers between documents!
- * @{b}TGA / BMP / PPM@{ub} : 32-bit RGBA TGA, 24-bit BMP, binary P6 PPM.
- * @{b}DataTypes@{ub}       : Safe V43+ picture.datatype fallback for additional formats.
+@node Shortcuts "14. Keyboard & Mouse Shortcuts Reference"
+@toc Main
+@prev Engine
+@next History
+
+@{b}14. KEYBOARD & MOUSE SHORTCUTS REFERENCE@{ub}
+===========================================================================
+
+@{b}Menu Shortcuts (Right-Amiga + Key):@{ub}
+  Amiga + N     New Document...          Amiga + O     Open Project/Image...
+  Amiga + S     Save .AIM Project...     Amiga + W     Close Document
+  Amiga + Q     Quit AIM                 Amiga + ?     About AIM...
+  Amiga + Z     Undo                     Amiga + Y     Redo
+  Amiga + X     Cut                      Amiga + C     Copy (+ Sys Clip)
+  Amiga + V     Paste as Layer           Amiga + A     Select All
+  Amiga + D     Clear Selection          Amiga + L     New Layer
+  Amiga + M     Merge Layer Down         Amiga + T     Free Transform/Persp
+  Amiga + B     Gaussian Blur...         Amiga + U     Hue & Saturation...
+  Amiga + K     Curves...                Amiga + I     Invert Colors
+  Amiga + +     Zoom In                  Amiga + -     Zoom Out
+  Amiga + 1     Zoom 100%                Amiga + 0     Zoom Fit Window
+
+@{b}Single-Key Tool Shortcuts (when no text input box is active):@{ub}
+  V   Move Layer                         M   Rect / Ellipse Marquee (cycle)
+  L   Lasso / Polygon Select (cycle)     W   Magic Wand
+  C   Crop Tool                          P   Bezier Pen / Paths
+  B   Brush                              E   Eraser
+  G   Gradient / Flood Fill (cycle)      I   Eyedropper
+  S   Clone Stamp                        J   Healing Brush
+  H   Smudge                             O   Dodge / Burn / Sponge (cycle)
+  U   Rect / Ellipse / Line (cycle)      T   Editable Text Tool
+
+@{b}Quick Canvas & Brush Keys:@{ub}
+  [ / ]         Decrease / Increase Brush Size (-2px / +2px)
+  Q             Toggle Rubylith Quick Mask Mode
+  X             Swap Foreground & Background Colors
+  D             Reset Colors to Black & White
+  Return        Commit Crop, Close Polygon Sel, Stroke Bezier, Apply Dialog
+  Backspace     Pop last Polygon Selection vertex or Bezier Pen node
+  ESC           Cancel active Crop/Polygon/Path/Dialog, or Clear Selection
+  Ctrl + 0      Zoom Fit-to-Window (alias for Amiga+0)
+
+@{b}Mouse Modifiers:@{ub}
+  Space + Left-Drag        Pan Canvas smoothly
+  Mouse Wheel              Zoom Canvas / Scroll Layers or Undo History
+  Shift + Selection        Add to Selection
+  Alt + Selection          Subtract from Selection
+  Shift + Alt + Selection  Intersect Selection
+  Alt + Click              Set Clone Stamp or Healing Brush source point
+  Shift + Swatch Click     Store Foreground color into Color Wheel swatch
+  Drag from Top/Left Ruler Pull a new Cyan Snap Guide onto the canvas
+  Move Tool + Drag Guide   Reposition guide (drop back on ruler to delete)
+  Move Tool + Cross-Window Clone active layer into another open AIM doc
+
 @endnode
 
-@node Shortcuts "9. Keyboard & Mouse Shortcuts"
-  @{b}Right-Amiga + N@{ub}    : New Document...
-  @{b}Right-Amiga + O@{ub}    : Open Image / .AIM Project...
-  @{b}Right-Amiga + S@{ub}    : Save .AIM Project...
-  @{b}Right-Amiga + Z / Y@{ub}: Undo / Redo
-  @{b}Right-Amiga + X/C/V@{ub}: Cut / Copy / Paste as Layer
-  @{b}Right-Amiga + A / D@{ub}: Select All / Clear Selection
-  @{b}Right-Amiga + L / M@{ub}: New Layer / Merge Down
-  @{b}Right-Amiga + B / U@{ub}: Gaussian Blur... / Hue & Saturation...
-  @{b}Right-Amiga + I@{ub}    : Invert Colors
-  @{b}Right-Amiga + +/-/1@{ub}: Zoom In / Zoom Out / Reset 100%
-  @{b}Right-Amiga + Q@{ub}    : Quit AIM
+@node History "15. Release History, Credits & License"
+@toc Main
+@prev Shortcuts
 
-  @{b}[ / ]@{ub}              : Decrease / Increase Brush Size
-  @{b}Q@{ub}                  : Toggle Quick Mask Mode (rubylith selection painting)
-  @{b}X / D@{ub}              : Swap FG/BG Colors / Reset to Black & White
-  @{b}Shift / Alt + Sel@{ub}  : Add / Subtract / Shift+Alt Intersect with Selection tools
-  @{b}ESC@{ub}                : Clear Selection (or Cancel active filter dialog)
-  @{b}Space + Left-Drag@{ub}  : Pan Canvas smoothly
-  @{b}Mouse Wheel@{ub}        : Zoom In / Out (NewMouse 0x7A/0x7B)
-  @{b}Alt + Click@{ub}        : Set Clone Stamp source point
-  @{b}Shift + Click@{ub}      : Store Foreground color into a Color Wheel swatch
-@endnode
+@{b}15. RELEASE HISTORY, CREDITS & LICENSE@{ub}
+===========================================================================
 
-@node Credits "10. Release Notes & Credits"
-@{b}AIM v1.5.0 (29.12.2026)@{ub}
- * Performance: Split-stack composite cache + 64x64 tile dirty tracking,
-   68020 ASM hot loops, 2x/3x draft live preview in filters, and configurable
-   Undo RAM budget with optional T: disk swap.
- * Painting & Typography: Editable Text Layers (.AIM v4), Dodge/Burn/Sponge,
-   Healing Brush, Bezier Pen/Paths, Symmetry Painting (Horiz/Vert/Quad/Rad6/8),
-   Brush Dynamics + multi-tip .abr picker, and Multi-Stop Gradient Editor.
- * Color & Tone: Curves (RGB/R/G/B/A), Color Balance, Auto Levels/Contrast/WB,
-   Threshold, Posterize, Channel Mixer (+Monochrome B&W), and Gradient Map.
- * Layers, Masks & Selections: Shift/Alt/Shift+Alt selection modifiers, Grow,
-   Shrink, Border, Smooth, From Layer Alpha, animated marching ants, Quick
-   Mask mode (Q), collapsible Layer Groups, Clipping Masks, drag-and-drop
-   layer reordering, and Non-Destructive Adjustment Layers (.AIM v5).
- * Transforms & Filters: Interactive 4-corner Free Transform / Perspective
-   (Amiga+T), on-canvas movable pivot crosshair (+Reset Pvt) for center-based
-   filters, Lens Blur, Selective Gaussian, Median Denoise, Vignette, Chromatic
-   Aberration, Halftone/Bayer, Seamless Tile Offset, Clouds/Plasma & Oil Paint.
- * AmigaOS Integration & Formats: Unified interactive Export Options dialog
-   (JPEG/PNG/TIFF/GIF/Indexed ILBM), 16x16 RTG Indexed Palette Editor with
-   lockable colors & Bayer/Floyd/Atkinson dithering, multi-layer .PSD load &
-   save, AmigaOS clipboard.device IFF-ILBM Copy/Paste, Unsaved-Changes guard
-   + Open Recent (ENVARC:AIM.prefs), ARexx menu + sample scripts, and
+@{b}AIM v2.0.0 (30.12.2026) -- Major Feature Release:@{ub}
+ * Transforms & Filters: Interactive 4-corner Free Transform/Perspective
+   (Amiga+T), on-canvas clickable filter pivot (+Reset Pvt) for all
+   center-based filters, Lens Blur (Bokeh), Selective Gaussian, Median /
+   Smart Denoise, Vignette, Chromatic Aberration, Halftone/Bayer Dither,
+   Seamless Tile Offset (+50%), Clouds/Plasma/Marble, Oil Paint (Kuwahara).
+ * AmigaOS & File Formats: Interactive Export Options dialog (JPEG, PNG,
+   TIFF, GIF89a, Indexed ILBM), 16x16 Indexed Palette Editor with lockable
+   colors & 4 dithers, multi-layer Adobe .PSD load/save (>64 layers &
+   groups), clipboard.device IFF-ILBM (via iffparse.library), Unsaved-
+   Changes protection + Open Recent, ARexx menu + 3 sample scripts, and
    locale.library external AIM.catalog support (AIM.cd included).
+ * Studio UI & Ergonomics: Single-key tool shortcuts, Rulers + draggable
+   Snap Guides + 400%+ Pixel Grid, live canvas Status Bar, Zoom Fit
+   (Amiga+0), double-buffered Navigator minimap, Visual Undo History jump
+   panel, and 3 UI Themes (Dark Studio, Classic Workbench 3.x, Midnight).
+ * Expanded comprehensive 16-node AmigaGuide user manual.
 
-@{b}AIM v1.1.0 (29.12.2026)@{ub}
- * Milestone 7 ("GIMP-ify"): Color to Alpha, Interactive Crop (Canvas/Layer
-   + Crop Layer to Image/Selection), Polygon Selection, Add Noise, Lens Flare,
-   Drop Shadow, Bevel & Chamfer, Pinch/Spherize, Concentric Ripple, Shear
-   (68020 Int + FPU), and Pixelate/Mosaic.
- * Multi-Document MDI (up to 8 open canvas windows + drag-and-drop layer
-   transfer), Custom Brush Presets & .abr/bitmap tips (+ Scatter & Angle
-   Jitter), AGA HAM8 / OCS HAM6 / EHB IFF-ILBM export & import, live Text
-   cursor preview, Intuition Tablet pressure, and ARexx scripting port (AIM.1).
- * Redesigned & reordered 18 RTG tool icons, Black/White default colors with
-   B/W reset button (D key), and 4 additional multi-layer sample projects.
+@{b}AIM v1.5.0 (29.12.2026):@{ub}
+ * Performance: Split-stack composite cache + 64x64 tile dirty compositor,
+   hand-tuned 68020 ASM hot loops, 2x/3x draft live preview in filters,
+   and configurable Undo RAM budget with optional T: disk swap.
+ * Painting & Typography: Editable Text Layers (.AIM v4), Dodge/Burn/
+   Sponge, Healing Brush, Bezier Pen/Paths, Symmetry Painting (5 modes),
+   Brush Dynamics + multi-tip .abr picker, true 0% airbrush falloff, and
+   Multi-Stop Gradient Editor with 6 presets.
+ * Color & Tone: Monotone cubic Curves (RGB/R/G/B/A), Color Balance,
+   Auto Levels/Contrast/WB, Threshold, Posterize, Channel Mixer (+B&W),
+   and Gradient Map.
+ * Layers & Selections: Shift/Alt/Shift+Alt modifiers, Grow/Shrink/Border/
+   Smooth/From Layer Alpha, animated marching ants, Quick Mask (Q),
+   collapsible Layer Groups, Clipping Masks, drag-and-drop layer reorder,
+   and Non-Destructive Adjustment Layers (.AIM v5).
 
-@{b}AIM v1.0.0 (28.12.2026)@{ub}
- * Initial Aminet release (Milestones 1-6): Multi-layer RGBA engine, Masks,
-   Selections, Gradients, Clone/Smudge/Text, Unified Dark Studio RTG UI,
-   Interactive live-preview filter dialogs, 68020/FPU dual backend, RLE Undo,
-   compressed .AIM v3, native PNG & JPEG load/save, and enhanced IFF-ILBM.
+@{b}AIM v1.1.0 (29.12.2026):@{ub}
+ * Milestone 7 ("GIMP-ify"): Color to Alpha, Interactive Crop, Polygon
+   Selection, Add Noise, Lens Flare, Drop Shadow, Bevel & Chamfer, Pinch,
+   Concentric Ripple, Shear, Pixelate, Multi-Doc MDI, .abr tips, HAM8/
+   HAM6/EHB planar export, live Text preview, Tablet pressure, ARexx port.
 
-Includes @{b}AIM_Test@{ub} CLI self-test & EClock benchmark utility.
+@{b}AIM v1.0.0 (28.12.2026):@{ub}
+ * Initial Aminet release: Multi-layer RGBA compositor, 12 blend modes,
+   8-bit masks, Dark Studio RTG UI, interactive filter dialogs, 68020/FPU
+   dual backend, RLE Undo, .AIM v3, native PNG/JPEG/IFF-ILBM/TGA/BMP/PPM.
+
+@{b}License & Sample Artwork Credits:@{ub}
+ AIM is freeware released under the @{b}MIT License@{ub} (see @{i}LICENSE@{ui} in the AIM
+ drawer). Sample images @{i}aimLogo@{ui}, @{i}aimSampleImage@{ui}, and @{i}WallpaperAim@{ui} are
+ original works by the author; @{i}aimAhead@{ui}, @{i}aimForward@{ui}, @{i}aimSkyHigh@{ui}, and
+ @{i}aimToTheFuture@{ui} are derived from public-domain Wikimedia Commons
+ photographs (see @{i}LICENSE@{ui}).
 @endnode

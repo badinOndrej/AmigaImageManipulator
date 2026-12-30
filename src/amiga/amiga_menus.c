@@ -202,7 +202,25 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Zoom In",        (STRPTR)"+", 0, 0, (APTR)MID_ZOOM_IN },
     { NM_ITEM,  (STRPTR)"Zoom Out",       (STRPTR)"-", 0, 0, (APTR)MID_ZOOM_OUT },
     { NM_ITEM,  (STRPTR)"Zoom 100%",      (STRPTR)"1", 0, 0, (APTR)MID_ZOOM_RESET },
-    { NM_ITEM,  (STRPTR)"Toggle Checkerboard", NULL, 0, 0, (APTR)MID_TOGGLE_CHECKER },
+    { NM_ITEM,  (STRPTR)"Zoom Fit Window",(STRPTR)"0", 0, 0, (APTR)MID_ZOOM_FIT },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Toggle Rulers",      NULL, 0, 0, (APTR)MID_TOGGLE_RULERS },
+    { NM_ITEM,  (STRPTR)"Guides",             NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Toggle Show Guides", NULL, 0, 0, (APTR)MID_TOGGLE_GUIDES },
+    { NM_SUB,   (STRPTR)"Toggle Snap Guides", NULL, 0, 0, (APTR)MID_TOGGLE_SNAP },
+    { NM_SUB,   NM_BARLABEL,                  NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Clear All Guides",   NULL, 0, 0, (APTR)MID_CLEAR_GUIDES },
+    { NM_ITEM,  (STRPTR)"Toggle Pixel Grid",  NULL, 0, 0, (APTR)MID_TOGGLE_PIXEL_GRID },
+    { NM_ITEM,  (STRPTR)"Toggle Status Bar",  NULL, 0, 0, (APTR)MID_TOGGLE_STATUS_BAR },
+    { NM_ITEM,  (STRPTR)"Toggle Checkerboard",NULL, 0, 0, (APTR)MID_TOGGLE_CHECKER },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Navigator Window",   NULL, 0, 0, (APTR)MID_TOGGLE_NAVIGATOR },
+    { NM_ITEM,  (STRPTR)"Undo History Window",NULL, 0, 0, (APTR)MID_TOGGLE_HISTORY },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"UI Theme",           NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Dark Studio",        NULL, 0, 0, (APTR)MID_THEME_DARK },
+    { NM_SUB,   (STRPTR)"Classic Workbench 3.x", NULL, 0, 0, (APTR)MID_THEME_WORKBENCH },
+    { NM_SUB,   (STRPTR)"Midnight Teal",      NULL, 0, 0, (APTR)MID_THEME_MIDNIGHT },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Symmetry",       NULL, 0, 0, NULL },
     { NM_SUB,   (STRPTR)"Off",            NULL, 0, 0, (APTR)MID_SYM_NONE },
@@ -521,9 +539,11 @@ void amiga_menus_attach_all(AmigaApp *app) {
             SetMenuStrip(app->docs[i].win, app->menu_strip);
         }
     }
-    if (app->win_tools)  SetMenuStrip(app->win_tools,  app->menu_strip);
-    if (app->win_layers) SetMenuStrip(app->win_layers, app->menu_strip);
-    if (app->win_color)  SetMenuStrip(app->win_color,  app->menu_strip);
+    if (app->win_tools)   SetMenuStrip(app->win_tools,   app->menu_strip);
+    if (app->win_layers)  SetMenuStrip(app->win_layers,  app->menu_strip);
+    if (app->win_color)   SetMenuStrip(app->win_color,   app->menu_strip);
+    if (app->win_nav)     SetMenuStrip(app->win_nav,     app->menu_strip);
+    if (app->win_history) SetMenuStrip(app->win_history, app->menu_strip);
 }
 
 void amiga_menus_detach_all(AmigaApp *app) {
@@ -532,9 +552,11 @@ void amiga_menus_detach_all(AmigaApp *app) {
             ClearMenuStrip(app->docs[i].win);
         }
     }
-    if (app->win_tools)  ClearMenuStrip(app->win_tools);
-    if (app->win_layers) ClearMenuStrip(app->win_layers);
-    if (app->win_color)  ClearMenuStrip(app->win_color);
+    if (app->win_tools)   ClearMenuStrip(app->win_tools);
+    if (app->win_layers)  ClearMenuStrip(app->win_layers);
+    if (app->win_color)   ClearMenuStrip(app->win_color);
+    if (app->win_nav)     ClearMenuStrip(app->win_nav);
+    if (app->win_history) ClearMenuStrip(app->win_history);
 }
 
 static ULONG run_timed_bench_ms(const AimMathOps *ops, struct Device *TimerBase) {
@@ -1315,6 +1337,52 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             amiga_canvas_sync_scrollbars(app);
             amiga_canvas_update_title(app);
             amiga_canvas_redraw_all(app);
+            break;
+        case MID_ZOOM_FIT:
+            amiga_canvas_zoom_fit(app);
+            break;
+        case MID_TOGGLE_RULERS:
+            app->prefs.show_rulers = !app->prefs.show_rulers;
+            amiga_canvas_sync_scrollbars(app);
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_TOGGLE_GUIDES:
+            app->prefs.show_guides = !app->prefs.show_guides;
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_TOGGLE_SNAP:
+            app->prefs.snap_guides = !app->prefs.snap_guides;
+            amiga_canvas_draw_status_bar(app);
+            break;
+        case MID_CLEAR_GUIDES:
+            if (doc) {
+                aim_doc_clear_guides(doc);
+                amiga_canvas_redraw_all(app);
+            }
+            break;
+        case MID_TOGGLE_PIXEL_GRID:
+            app->prefs.show_pixel_grid = !app->prefs.show_pixel_grid;
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_TOGGLE_STATUS_BAR:
+            app->prefs.show_status_bar = !app->prefs.show_status_bar;
+            amiga_canvas_sync_scrollbars(app);
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_TOGGLE_NAVIGATOR:
+            amiga_navigator_toggle(app);
+            break;
+        case MID_TOGGLE_HISTORY:
+            amiga_history_toggle(app);
+            break;
+        case MID_THEME_DARK:
+            amiga_theme_apply(app, AIM_THEME_DARK_STUDIO);
+            break;
+        case MID_THEME_WORKBENCH:
+            amiga_theme_apply(app, AIM_THEME_WORKBENCH);
+            break;
+        case MID_THEME_MIDNIGHT:
+            amiga_theme_apply(app, AIM_THEME_MIDNIGHT);
             break;
         case MID_TOGGLE_CHECKER:
             if (doc) {

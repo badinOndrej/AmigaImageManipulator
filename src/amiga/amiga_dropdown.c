@@ -25,27 +25,28 @@ void amiga_dropdown_draw(struct Window *win, int32_t x, int32_t y, int32_t w, in
     struct RastPort *rp = win->RPort;
 
     /* 3D beveled RTG dropdown face */
-    FillPixelArray(rp, (UWORD)x, (UWORD)y, (UWORD)w, (UWORD)h, 0xFF444958UL);
+    FillPixelArray(rp, (UWORD)x, (UWORD)y, (UWORD)w, (UWORD)h, AIM_UI_CTRL);
     /* Top/Left highlight */
-    FillPixelArray(rp, (UWORD)x, (UWORD)y, (UWORD)w, 1, 0xFF8890A4UL);
-    FillPixelArray(rp, (UWORD)x, (UWORD)y, 1, (UWORD)h, 0xFF8890A4UL);
+    FillPixelArray(rp, (UWORD)x, (UWORD)y, (UWORD)w, 1, AIM_UI_CTRL_HI);
+    FillPixelArray(rp, (UWORD)x, (UWORD)y, 1, (UWORD)h, AIM_UI_CTRL_HI);
     /* Bottom/Right shadow */
-    FillPixelArray(rp, (UWORD)x, (UWORD)(y + h - 1), (UWORD)w, 1, 0xFF20222AUL);
-    FillPixelArray(rp, (UWORD)(x + w - 1), (UWORD)y, 1, (UWORD)h, 0xFF20222AUL);
+    FillPixelArray(rp, (UWORD)x, (UWORD)(y + h - 1), (UWORD)w, 1, AIM_UI_CTRL_LO);
+    FillPixelArray(rp, (UWORD)(x + w - 1), (UWORD)y, 1, (UWORD)h, AIM_UI_CTRL_LO);
 
     /* Right chevron separator + downward triangle */
     int32_t sep_x = x + w - 18;
-    FillPixelArray(rp, (UWORD)sep_x, (UWORD)(y + 2), 1, (UWORD)(h - 4), 0xFF2B2E38UL);
+    FillPixelArray(rp, (UWORD)sep_x, (UWORD)(y + 2), 1, (UWORD)(h - 4), AIM_UI_CTRL_LO);
     int32_t ax = sep_x + 6;
     int32_t ay = y + (h / 2) - 2;
-    FillPixelArray(rp, (UWORD)ax,       (UWORD)ay,       7, 1, 0xFFE6EAF4UL);
-    FillPixelArray(rp, (UWORD)(ax + 1), (UWORD)(ay + 1), 5, 1, 0xFFE6EAF4UL);
-    FillPixelArray(rp, (UWORD)(ax + 2), (UWORD)(ay + 2), 3, 1, 0xFFE6EAF4UL);
-    FillPixelArray(rp, (UWORD)(ax + 3), (UWORD)(ay + 3), 1, 1, 0xFFE6EAF4UL);
+    ULONG chev = (AIM_UI_TEXT_PEN == 1) ? 0xFF181A20UL : 0xFFE6EAF4UL;
+    FillPixelArray(rp, (UWORD)ax,       (UWORD)ay,       7, 1, chev);
+    FillPixelArray(rp, (UWORD)(ax + 1), (UWORD)(ay + 1), 5, 1, chev);
+    FillPixelArray(rp, (UWORD)(ax + 2), (UWORD)(ay + 2), 3, 1, chev);
+    FillPixelArray(rp, (UWORD)(ax + 3), (UWORD)(ay + 3), 1, 1, chev);
 
     /* Active selection label */
     if (label && label[0]) {
-        SetAPen(rp, 2);
+        SetAPen(rp, AIM_UI_TEXT_PEN);
         SetDrMd(rp, JAM1);
         int32_t max_chars = (w - 26) / 8;
         if (max_chars < 1) max_chars = 1;
@@ -64,15 +65,15 @@ static void draw_popup_items(struct Window *pop, const char **items, int32_t cou
     int32_t h = pop->Height;
 
     /* Outer border */
-    FillPixelArray(rp, 0, 0, (UWORD)w, (UWORD)h, 0xFF1E2028UL);
+    FillPixelArray(rp, 0, 0, (UWORD)w, (UWORD)h, AIM_UI_CTRL_LO);
 
     for (int32_t i = 0; i < count; i++) {
         int32_t ry = 1 + i * row_h;
-        ULONG bg = (i == hovered) ? 0xFF4A76CAUL
-                   : ((i == current) ? 0xFF3E4558UL : 0xFF2E323EUL);
+        ULONG bg = (i == hovered) ? AIM_UI_ACCENT
+                   : ((i == current) ? AIM_UI_CTRL : AIM_UI_ROW_ALT);
         FillPixelArray(rp, 1, (UWORD)ry, (UWORD)(w - 2), (UWORD)row_h, bg);
 
-        SetAPen(rp, 2);
+        SetAPen(rp, (i == hovered) ? AIM_UI_ACCENT_TXT : AIM_UI_TEXT_PEN);
         SetDrMd(rp, JAM1);
         const char *txt = items[i] ? items[i] : "";
         int32_t max_chars = (w - 14) / 8;

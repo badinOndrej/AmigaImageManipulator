@@ -21,17 +21,46 @@
 #define AIM_SCREEN_TAG(app) ((app)->own_screen ? WA_CustomScreen : WA_PubScreen)
 #define AIM_MAX_DOCS 8
 
-/* Unified Dark Studio RTG Theme Palette (0xAARRGGBB for CyberGraphX) */
-#define AIM_UI_BG         0xFF343844UL  /* Panel background */
-#define AIM_UI_WELL       0xFF242731UL  /* Recessed wells, slider tracks, canvas margin */
-#define AIM_UI_CTRL       0xFF444958UL  /* Buttons, dropdowns, checkboxes, badges */
-#define AIM_UI_CTRL_HI    0xFF7E869AUL  /* 3D top/left highlight bevel */
-#define AIM_UI_CTRL_LO    0xFF1D2029UL  /* 3D bottom/right shadow bevel */
-#define AIM_UI_ACCENT     0xFF4A76CAUL  /* Active tool, selected layer, slider fill */
-#define AIM_UI_ACCENT_HI  0xFF7CA4F0UL  /* Accent top highlight */
-#define AIM_UI_ROW_ALT    0xFF2C303CUL  /* Alternating list row */
-#define AIM_UI_ROW_EVEN   0xFF323644UL  /* Even list row */
-#define AIM_UI_GREEN      0xFF56C278UL  /* Visibility eye active badge */
+/* Runtime-switchable RTG UI Theme Palette (Dark Studio / Classic WB 3.x / Midnight) */
+typedef struct AimUiTheme {
+    ULONG bg;
+    ULONG well;
+    ULONG ctrl;
+    ULONG ctrl_hi;
+    ULONG ctrl_lo;
+    ULONG accent;
+    ULONG accent_hi;
+    ULONG row_alt;
+    ULONG row_even;
+    ULONG green;
+    ULONG ruler_bg;
+    ULONG guide_rgb;
+    UBYTE text_pen;        /* 2 (white) on dark themes; 1 (black) on Classic Workbench */
+    UBYTE accent_text_pen; /* Text pen on active accent controls (always crisp white = 2) */
+    UBYTE muted_text_pen;  /* Subtle/future-redo text pen */
+    UBYTE pad;
+} AimUiTheme;
+
+extern AimUiTheme g_ui_theme;
+
+#define AIM_UI_BG         (g_ui_theme.bg)
+#define AIM_UI_WELL       (g_ui_theme.well)
+#define AIM_UI_CTRL       (g_ui_theme.ctrl)
+#define AIM_UI_CTRL_HI    (g_ui_theme.ctrl_hi)
+#define AIM_UI_CTRL_LO    (g_ui_theme.ctrl_lo)
+#define AIM_UI_ACCENT     (g_ui_theme.accent)
+#define AIM_UI_ACCENT_HI  (g_ui_theme.accent_hi)
+#define AIM_UI_ROW_ALT    (g_ui_theme.row_alt)
+#define AIM_UI_ROW_EVEN   (g_ui_theme.row_even)
+#define AIM_UI_GREEN      (g_ui_theme.green)
+#define AIM_UI_RULER_BG   (g_ui_theme.ruler_bg)
+#define AIM_UI_GUIDE      (g_ui_theme.guide_rgb)
+#define AIM_UI_TEXT_PEN   (g_ui_theme.text_pen)
+#define AIM_UI_ACCENT_TXT (g_ui_theme.accent_text_pen)
+#define AIM_UI_MUTED_PEN  (g_ui_theme.muted_text_pen)
+
+#define AIM_RULER_SZ      18
+#define AIM_STATUS_BAR_H  18
 
 /* Context-sensitive tool option groups for the modal Tool Options panel */
 typedef enum AmigaOptGroup {
@@ -225,7 +254,19 @@ enum {
     MID_ZOOM_IN,
     MID_ZOOM_OUT,
     MID_ZOOM_RESET,
+    MID_ZOOM_FIT,
     MID_TOGGLE_CHECKER,
+    MID_TOGGLE_RULERS,
+    MID_TOGGLE_GUIDES,
+    MID_TOGGLE_SNAP,
+    MID_CLEAR_GUIDES,
+    MID_TOGGLE_PIXEL_GRID,
+    MID_TOGGLE_STATUS_BAR,
+    MID_TOGGLE_NAVIGATOR,
+    MID_TOGGLE_HISTORY,
+    MID_THEME_DARK,
+    MID_THEME_WORKBENCH,
+    MID_THEME_MIDNIGHT,
     MID_SYM_NONE,
     MID_SYM_HORIZ,
     MID_SYM_VERT,
@@ -312,6 +353,16 @@ typedef struct AmigaApp {
     struct Window *win_tools;
     struct Window *win_layers;
     struct Window *win_color;
+    struct Window *win_nav;
+    struct Window *win_history;
+
+    /* Navigator, History & Guide Dragging state (Module 7) */
+    BOOL nav_dragging;
+    int32_t history_scroll;
+    BOOL guide_dragging;
+    int32_t guide_drag_idx;
+    BOOL guide_drag_vert;
+    int32_t guide_drag_pos;
 
     BOOL space_held;
     BOOL panning;
@@ -427,6 +478,12 @@ void amiga_canvas_update_overlay(AmigaApp *app);
 void amiga_canvas_step_ants(AmigaApp *app);
 void amiga_canvas_win_to_doc(const AmigaApp *app, WORD mx, WORD my, int32_t *doc_x, int32_t *doc_y);
 void amiga_canvas_doc_to_win(const AmigaApp *app, int32_t doc_x, int32_t doc_y, int32_t *wx, int32_t *wy);
+void amiga_canvas_viewport_rect(const AmigaApp *app, struct Window *win,
+                                int32_t *out_ox, int32_t *out_oy,
+                                int32_t *out_w, int32_t *out_h);
+void amiga_canvas_draw_status_bar(AmigaApp *app);
+void amiga_canvas_draw_rulers(AmigaApp *app);
+void amiga_canvas_zoom_fit(AmigaApp *app);
 void amiga_canvas_xor_pivot(AmigaApp *app, int32_t doc_x, int32_t doc_y);
 void amiga_canvas_xor_quad(AmigaApp *app, const AimPoint corners[4], int32_t active_handle);
 void amiga_canvas_sync_scrollbars(AmigaApp *app);
@@ -476,6 +533,21 @@ AimPixel *amiga_clipboard_read_ilbm(int32_t *out_w, int32_t *out_h);
 void amiga_locale_open(void);
 void amiga_locale_close(void);
 const char *amiga_loc_str(ULONG id, const char *fallback);
+
+/* amiga_studio.c (UI Themes, Navigator Minimap & Visual Undo History) */
+void amiga_theme_apply(AmigaApp *app, AimThemeId theme);
+BOOL amiga_navigator_open(AmigaApp *app);
+void amiga_navigator_close(AmigaApp *app);
+void amiga_navigator_toggle(AmigaApp *app);
+void amiga_navigator_redraw(AmigaApp *app);
+void amiga_navigator_redraw_viewport(AmigaApp *app);
+void amiga_navigator_handle_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD mx, WORD my);
+BOOL amiga_history_open(AmigaApp *app);
+void amiga_history_close(AmigaApp *app);
+void amiga_history_toggle(AmigaApp *app);
+void amiga_history_redraw(AmigaApp *app);
+void amiga_history_handle_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD mx, WORD my);
+void amiga_history_scroll(AmigaApp *app, int32_t delta);
 
 /* amiga_dialogs.c */
 void amiga_dialog_new_doc(AmigaApp *app);

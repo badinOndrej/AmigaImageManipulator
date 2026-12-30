@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-#define AIM_VERSION_STR "1.5.0"
+#define AIM_VERSION_STR "2.0.0"
 #define AIM_MAX_LAYERS  64
 #define AIM_LAYER_NAME_LEN 48
 #define AIM_MAX_UNDO    20

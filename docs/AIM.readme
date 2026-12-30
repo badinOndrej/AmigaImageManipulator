@@ -2,7 +2,7 @@ Short:        Multi-layer 32-bit RTG image editor
 Author:       AIM Contributors
 Uploader:     AIM Contributors
 Type:         gfx/edit
-Version:      1.5.0
+Version:      2.0.0
 Architecture: m68k-amigaos >= 3.0.0
 Requires:     68020+, OS 3.0+, CGFX V41+/P96, 4MB+ Fast RAM (accel/emu rec.)
 
@@ -11,21 +11,7 @@ AIM (Amiga Image Manipulator) is a freeware Photoshop-style multi-layer
 with zero external GUI dependencies (pure Intuition + GadTools + CyberGraphX).
 This is the full, unrestricted release.
 
-Changes in 1.5.0 (since 1.1.0):
-- Performance: split-stack composite cache + 64x64 tile dirty compositor,
-  68020 ASM hot loops, 2x/3x draft live preview in filters, and configurable
-  Undo Fast RAM budget with optional T: disk swap
-- Painting & Typography: Editable Text Layers (.AIM v4, live canvas edit),
-  Dodge, Burn, Sponge, Healing Brush, Bezier Pen/Paths, Symmetry Painting
-  (Horiz/Vert/Quad/Radial 6/8), Brush Dynamics + multi-tip .abr picker, true
-  0% soft airbrush falloff, and Multi-Stop Gradient Editor with 6 presets
-- Color & Tone: Monotone cubic Curves (RGB/R/G/B/A + histogram), Color
-  Balance (Shadows/Midtones/Highlights), Auto Levels/Contrast/White Balance,
-  Threshold, Posterize, Channel Mixer (+Monochrome B&W), and Gradient Map
-- Layers, Masks & Selections: Shift/Alt/Shift+Alt selection modifiers, Grow,
-  Shrink, Border, Smooth, From Layer Alpha, animated marching ants, Quick
-  Mask mode (Q), collapsible Layer Groups, Clipping Masks, drag-and-drop
-  layer reordering, and Non-Destructive Adjustment Layers (.AIM v5)
+Changes in 2.0.0 (since 1.5.0):
 - Transforms & Filters: Interactive 4-corner Free Transform / Perspective
   (Amiga+T), on-canvas clickable filter pivot (+Reset Pvt), Lens Blur,
   Selective Gaussian, Median Denoise, Vignette, Chromatic Aberration,
@@ -36,6 +22,19 @@ Changes in 1.5.0 (since 1.1.0):
   lockable colors & Bayer/Floyd/Atkinson dithering, multi-layer .PSD
   import/export, clipboard.device IFF-ILBM Copy/Paste, Unsaved-Changes
   guard + Open Recent, ARexx script menu + sample scripts, locale.library
+- Studio UI & Ergonomics: Single-key tool shortcuts (V/M/L/W/C/B/E/G/I/S/T/
+  P/J/H/O/U), toggleable Rulers + draggable snap Guides + 400%+ Pixel Grid,
+  live canvas Status Bar (X/Y + RGBA/Hex swatch), Zoom Fit (Amiga+0),
+  bird's-eye Navigator minimap, Visual Undo History jump panel, and custom
+  UI Themes (Dark Studio, Classic Workbench 3.x, Midnight Teal)
+- Expanded 16-node AmigaGuide user manual (AIM.guide)
+
+Previous 1.5.0 highlights: Split-stack tile cache, 68020 ASM hot loops,
+draft filter preview, Undo RAM budget/T: swap, Editable Text Layers (.AIM
+v4), Dodge/Burn/Sponge, Healing Brush, Bezier Pen, Symmetry Painting, .abr
+picker, Multi-Stop Gradient Editor, Curves, Color Balance, Auto Adjust,
+Channel Mixer, Gradient Map, Selection modifiers/ops, Quick Mask (Q), Layer
+Groups, Clipping Masks, DnD layer reorder, and Adjustment Layers (.AIM v5).
 
 Performance Note:
 Although AIM runs on any 68020+ RTG Amiga, full 32-bit RGBA multi-layer
@@ -91,6 +90,6 @@ Contents:
   AIM/AIM.readme                 - This readme
   AIM/AIM.cd                     - CatComp catalog descriptor (locale.library)
   AIM/LICENSE                    - MIT License & sample image credits
-  AIM/Samples/                   - Multi-layer .AIM projects, exports, and
-                                   ARexx scripts (BatchResize, ConvertToHAM8,
-                                   ThumbnailSheet)
+  AIM/Samples/                   - Multi-layer .AIM/.PSD projects, wallpaper,
+                                   exports & ARexx scripts (BatchResize,
+                                   ConvertToHAM8, ThumbnailSheet)

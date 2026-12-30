@@ -108,7 +108,7 @@ void amiga_colorwheel_redraw(AmigaApp *app) {
     int32_t ih = win->Height - win->BorderTop - win->BorderBottom;
     if (iw > 0 && ih > 0) {
         FillPixelArray(rp, (UWORD)win->BorderLeft, (UWORD)win->BorderTop,
-                       (UWORD)iw, (UWORD)ih, 0xFF343844UL);
+                       (UWORD)iw, (UWORD)ih, AIM_UI_BG);
     }
 
     int32_t wx, wy, vx, vy, fgx, fgy, swx, swy;
@@ -117,8 +117,10 @@ void amiga_colorwheel_redraw(AmigaApp *app) {
     /* Always render Hue/Sat wheel at full Value (255) so the spectrum stays
      * visible even when pure Black (#000000) is selected! */
     if (app->wheel_cached_val != 255) {
-        aim_widget_render_color_wheel(app->wheel_buf, CW_SIZE, 255,
-                                      aim_rgba(52, 56, 68, 255));
+        AimPixel bgp = aim_rgba((uint8_t)((AIM_UI_BG >> 16) & 0xFF),
+                                (uint8_t)((AIM_UI_BG >> 8)  & 0xFF),
+                                (uint8_t)(AIM_UI_BG & 0xFF), 255);
+        aim_widget_render_color_wheel(app->wheel_buf, CW_SIZE, 255, bgp);
         app->wheel_cached_val = 255;
     }
     WritePixelArray((APTR)app->wheel_buf, 0, 0, (UWORD)(CW_SIZE * sizeof(AimPixel)),
@@ -176,7 +178,7 @@ void amiga_colorwheel_redraw(AmigaApp *app) {
     char hex[16];
     snprintf(hex, sizeof(hex), "#%02X%02X%02X",
              app->editor.fg_color.r, app->editor.fg_color.g, app->editor.fg_color.b);
-    SetAPen(rp, 2);
+    SetAPen(rp, AIM_UI_TEXT_PEN);
     SetDrMd(rp, JAM1);
     Move(rp, (WORD)(fgx + 92), (WORD)(fgy + 14));
     Text(rp, (STRPTR)hex, (ULONG)strlen(hex));

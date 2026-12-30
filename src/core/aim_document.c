@@ -2523,6 +2523,22 @@ bool aim_doc_redo(AimDocument *doc) {
     return ok;
 }
 
+bool aim_doc_undo_jump(AimDocument *doc, int32_t target_pos) {
+    if (!doc) return false;
+    if (target_pos < 0) target_pos = 0;
+    if (target_pos > doc->undo_count) target_pos = doc->undo_count;
+    bool moved = false;
+    while (doc->undo_pos > target_pos) {
+        if (!aim_doc_undo(doc)) break;
+        moved = true;
+    }
+    while (doc->undo_pos < target_pos) {
+        if (!aim_doc_redo(doc)) break;
+        moved = true;
+    }
+    return moved;
+}
+
 bool aim_doc_can_undo(const AimDocument *doc) {
     return doc && doc->undo_pos > 0;
 }
@@ -2534,6 +2550,67 @@ bool aim_doc_can_redo(const AimDocument *doc) {
 const char *aim_doc_undo_label(const AimDocument *doc) {
     if (!doc || doc->undo_pos <= 0) return "";
     return doc->undo_stack[doc->undo_pos - 1].label;
+}
+
+const char *aim_doc_undo_step_label(const AimDocument *doc, int32_t index) {
+    if (!doc) return "";
+    if (index == 0) return "Initial State";
+    if (index < 1 || index > doc->undo_count) return "";
+    const char *lbl = doc->undo_stack[index - 1].label;
+    return (lbl && lbl[0]) ? lbl : "Edit";
+}
+
+int32_t aim_doc_add_guide(AimDocument *doc, bool vertical, int32_t pos) {
+    if (!doc || doc->guide_count >= AIM_MAX_GUIDES) return -1;
+    int32_t max_c = vertical ? doc->width : doc->height;
+    if (pos < 0) pos = 0;
+    if (pos > max_c) pos = max_c;
+    int32_t idx = doc->guide_count++;
+    doc->guides[idx].vertical = vertical;
+    doc->guides[idx].pos      = pos;
+    return idx;
+}
+
+bool aim_doc_remove_guide(AimDocument *doc, int32_t index) {
+    if (!doc || index < 0 || index >= doc->guide_count) return false;
+    for (int32_t i = index; i + 1 < doc->guide_count; i++) {
+        doc->guides[i] = doc->guides[i + 1];
+    }
+    doc->guide_count--;
+    return true;
+}
+
+void aim_doc_clear_guides(AimDocument *doc) {
+    if (!doc) return;
+    doc->guide_count = 0;
+}
+
+int32_t aim_doc_find_guide(const AimDocument *doc, bool vertical, int32_t pos, int32_t tol) {
+    if (!doc || tol < 0) return -1;
+    int32_t best = -1;
+    int32_t best_d = tol + 1;
+    for (int32_t i = 0; i < doc->guide_count; i++) {
+        if (doc->guides[i].vertical != vertical) continue;
+        int32_t d = doc->guides[i].pos - pos;
+        if (d < 0) d = -d;
+        if (d <= tol && d < best_d) {
+            best_d = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+void aim_doc_snap_point(const AimDocument *doc, int32_t *x, int32_t *y, int32_t tol) {
+    if (!doc || tol <= 0) return;
+    if (x) {
+        int32_t gi = aim_doc_find_guide(doc, true, *x, tol);
+        if (gi >= 0) *x = doc->guides[gi].pos;
+    }
+    if (y) {
+        int32_t gi = aim_doc_find_guide(doc, false, *y, tol);
+        if (gi >= 0) *y = doc->guides[gi].pos;
+    }
 }
 
 size_t aim_doc_undo_memory_bytes(const AimDocument *doc) {

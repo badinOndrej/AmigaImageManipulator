@@ -50,6 +50,12 @@ typedef struct AimDocSnapshot {
 
 #define AIM_TILE_SIZE  64
 #define AIM_TILE_SHIFT 6
+#define AIM_MAX_GUIDES 32
+
+typedef struct AimGuide {
+    bool vertical;   /* true = vertical line at x=pos; false = horizontal at y=pos */
+    int32_t pos;     /* Document coordinate */
+} AimGuide;
 
 typedef struct AimUndoEntry {
     AimUndoKind kind;
@@ -116,6 +122,10 @@ typedef struct AimDocument {
     int32_t undo_pos;
     size_t undo_mem_limit;      /* Max in-RAM compressed undo bytes (0 = unlimited) */
     bool undo_disk_swap;        /* Spill older entries to T: / /tmp when over budget */
+
+    /* Draggable snap guides (Module 7) */
+    AimGuide guides[AIM_MAX_GUIDES];
+    int32_t guide_count;
 
     bool modified;
 } AimDocument;
@@ -198,13 +208,22 @@ bool aim_doc_undo_begin_offset(AimDocument *doc, int32_t layer_index, const char
 bool aim_doc_undo_commit(AimDocument *doc);
 bool aim_doc_undo(AimDocument *doc);
 bool aim_doc_redo(AimDocument *doc);
+bool aim_doc_undo_jump(AimDocument *doc, int32_t target_pos);
 bool aim_doc_can_undo(const AimDocument *doc);
 bool aim_doc_can_redo(const AimDocument *doc);
 const char *aim_doc_undo_label(const AimDocument *doc);
+const char *aim_doc_undo_step_label(const AimDocument *doc, int32_t index);
 size_t aim_doc_undo_memory_bytes(const AimDocument *doc);
 size_t aim_doc_undo_raw_bytes(const AimDocument *doc);
 size_t aim_doc_undo_disk_bytes(const AimDocument *doc);
 void   aim_doc_set_undo_budget(AimDocument *doc, size_t max_ram_bytes, bool disk_swap);
+
+/* Guides & Snapping (Module 7) */
+int32_t aim_doc_add_guide(AimDocument *doc, bool vertical, int32_t pos);
+bool    aim_doc_remove_guide(AimDocument *doc, int32_t index);
+void    aim_doc_clear_guides(AimDocument *doc);
+int32_t aim_doc_find_guide(const AimDocument *doc, bool vertical, int32_t pos, int32_t tol);
+void    aim_doc_snap_point(const AimDocument *doc, int32_t *x, int32_t *y, int32_t tol);
 
 /* Sample composited pixel */
 AimPixel aim_doc_sample_pixel(const AimDocument *doc, int32_t x, int32_t y);

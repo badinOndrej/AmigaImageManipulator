@@ -76,6 +76,48 @@ int32_t amiga_mdi_doc_count(AmigaApp *app) {
     return n;
 }
 
+void amiga_canvas_viewport_rect(const AmigaApp *app, struct Window *win,
+                                int32_t *out_ox, int32_t *out_oy,
+                                int32_t *out_w, int32_t *out_h) {
+    if (!win) {
+        if (out_ox) *out_ox = 0;
+        if (out_oy) *out_oy = 0;
+        if (out_w)  *out_w  = 0;
+        if (out_h)  *out_h  = 0;
+        return;
+    }
+    int32_t ox = win->BorderLeft;
+    int32_t oy = win->BorderTop;
+    int32_t iw = win->Width  - win->BorderLeft - win->BorderRight;
+    int32_t ih = win->Height - win->BorderTop  - win->BorderBottom;
+    if (app && app->prefs.show_rulers && iw > AIM_RULER_SZ + 16 && ih > AIM_RULER_SZ + 16) {
+        ox += AIM_RULER_SZ;
+        oy += AIM_RULER_SZ;
+        iw -= AIM_RULER_SZ;
+        ih -= AIM_RULER_SZ;
+    }
+    if (app && app->prefs.show_status_bar && ih > AIM_STATUS_BAR_H + 16) {
+        ih -= AIM_STATUS_BAR_H;
+    }
+    if (iw < 0) iw = 0;
+    if (ih < 0) ih = 0;
+    if (out_ox) *out_ox = ox;
+    if (out_oy) *out_oy = oy;
+    if (out_w)  *out_w  = iw;
+    if (out_h)  *out_h  = ih;
+}
+
+void amiga_canvas_zoom_fit(AmigaApp *app) {
+    if (!app || !app->win_canvas || !app->editor.doc) return;
+    int32_t ox, oy, vw, vh;
+    amiga_canvas_viewport_rect(app, app->win_canvas, &ox, &oy, &vw, &vh);
+    aim_editor_zoom_fit(&app->editor, vw, vh);
+    amiga_canvas_sync_scrollbars(app);
+    amiga_canvas_update_title(app);
+    amiga_canvas_redraw_all(app);
+    amiga_navigator_redraw(app);
+}
+
 static void sync_slot_scrollbars(AmigaApp *app, int32_t slot_idx) {
     if (!app || slot_idx < 0 || slot_idx >= AIM_MAX_DOCS) return;
     AmigaDocSlot *s = &app->docs[slot_idx];
@@ -87,8 +129,8 @@ static void sync_slot_scrollbars(AmigaApp *app, int32_t slot_idx) {
     int32_t px = (slot_idx == app->active_doc_slot) ? app->editor.pan_x    : s->pan_x;
     int32_t py = (slot_idx == app->active_doc_slot) ? app->editor.pan_y    : s->pan_y;
 
-    int32_t iw = win->Width - win->BorderLeft - win->BorderRight;
-    int32_t ih = win->Height - win->BorderTop - win->BorderBottom;
+    int32_t vox, voy, iw, ih;
+    amiga_canvas_viewport_rect(app, win, &vox, &voy, &iw, &ih);
     int32_t dw = (doc->width * z) / 100;
     int32_t dh = (doc->height * z) / 100;
     if (iw < 1) iw = 1;
@@ -372,8 +414,8 @@ void amiga_canvas_handle_scrollbar(AmigaApp *app, UWORD gid) {
     AimDocument *doc = s->doc;
     if (!win || !doc) return;
 
-    int32_t iw = win->Width - win->BorderLeft - win->BorderRight;
-    int32_t ih = win->Height - win->BorderTop - win->BorderBottom;
+    int32_t vox, voy, iw, ih;
+    amiga_canvas_viewport_rect(app, win, &vox, &voy, &iw, &ih);
     int32_t dw = (doc->width * app->editor.zoom_pct) / 100;
     int32_t dh = (doc->height * app->editor.zoom_pct) / 100;
 
@@ -384,7 +426,10 @@ void amiga_canvas_handle_scrollbar(AmigaApp *app, UWORD gid) {
         int32_t max_hy = dh > ih ? (dh - ih) : 0;
         app->editor.pan_y = -(int32_t)(((ULONG)s->prop_vscroll.VertPot * (ULONG)max_hy) / MAXPOT);
     }
+    BOOL was_nav = app->nav_dragging;
+    app->nav_dragging = TRUE;
     amiga_canvas_redraw_all(app);
+    app->nav_dragging = was_nav;
 }
 
 static void draw_clipped_line(struct RastPort *rp, int32_t x0, int32_t y0,
@@ -403,9 +448,10 @@ static void draw_symmetry_guides(AmigaApp *app) {
     struct Window *win = app->win_canvas;
     if (!doc || !win || app->editor.sym_mode == AIM_SYM_NONE) return;
 
-    int32_t ox = win->BorderLeft, oy = win->BorderTop;
-    int32_t max_x = win->Width - win->BorderRight - 1;
-    int32_t max_y = win->Height - win->BorderBottom - 1;
+    int32_t ox, oy, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &ox, &oy, &vw, &vh);
+    int32_t max_x = ox + vw - 1;
+    int32_t max_y = oy + vh - 1;
     if (max_x <= ox || max_y <= oy) return;
 
     int32_t cx = (app->editor.sym_cx >= 0) ? app->editor.sym_cx : (doc->width / 2);
@@ -449,9 +495,10 @@ static void draw_bezier_path_overlay(AmigaApp *app) {
     struct Window *win = app->win_canvas;
     if (!win || app->editor.path_count < 1) return;
 
-    int32_t ox = win->BorderLeft, oy = win->BorderTop;
-    int32_t max_x = win->Width - win->BorderRight - 1;
-    int32_t max_y = win->Height - win->BorderBottom - 1;
+    int32_t ox, oy, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &ox, &oy, &vw, &vh);
+    int32_t max_x = ox + vw - 1;
+    int32_t max_y = oy + vh - 1;
     if (max_x <= ox || max_y <= oy) return;
 
     struct RastPort *rp = win->RPort;
@@ -517,9 +564,10 @@ static void draw_active_text_box(AmigaApp *app) {
     AimRect r;
     if (!aim_text_layer_bounds(act, &r)) return;
 
-    int32_t ox = win->BorderLeft, oy = win->BorderTop;
-    int32_t max_x = win->Width - win->BorderRight - 1;
-    int32_t max_y = win->Height - win->BorderBottom - 1;
+    int32_t ox, oy, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &ox, &oy, &vw, &vh);
+    int32_t max_x = ox + vw - 1;
+    int32_t max_y = oy + vh - 1;
     int32_t vx0, vy0, vx1, vy1;
     aim_editor_doc_to_view(&app->editor, r.x - 3, r.y - 3, &vx0, &vy0);
     aim_editor_doc_to_view(&app->editor, r.x + r.w + 3, r.y + r.h + 3, &vx1, &vy1);
@@ -540,19 +588,229 @@ static void draw_active_text_box(AmigaApp *app) {
     SetDrMd(rp, JAM1);
 }
 
+static void draw_pixel_grid_and_guides(AmigaApp *app) {
+    AimDocument *doc = app->editor.doc;
+    struct Window *win = app->win_canvas;
+    if (!doc || !win) return;
+
+    int32_t ox, oy, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &ox, &oy, &vw, &vh);
+    if (vw <= 0 || vh <= 0) return;
+    struct RastPort *rp = win->RPort;
+    int32_t z = app->editor.zoom_pct > 0 ? app->editor.zoom_pct : 100;
+
+    /* 1. Subtle pixel grid when zoomed >= 400% */
+    if (app->prefs.show_pixel_grid && z >= 400) {
+        int32_t dx0 = ((-app->editor.pan_x) * 100) / z;
+        int32_t dy0 = ((-app->editor.pan_y) * 100) / z;
+        int32_t dx1 = ((vw - app->editor.pan_x) * 100) / z + 1;
+        int32_t dy1 = ((vh - app->editor.pan_y) * 100) / z + 1;
+        if (dx0 < 0) dx0 = 0;
+        if (dy0 < 0) dy0 = 0;
+        if (dx1 > doc->width) dx1 = doc->width;
+        if (dy1 > doc->height) dy1 = doc->height;
+
+        int32_t vx_min, vy_min, vx_max, vy_max;
+        aim_editor_doc_to_view(&app->editor, dx0, dy0, &vx_min, &vy_min);
+        aim_editor_doc_to_view(&app->editor, dx1, dy1, &vx_max, &vy_max);
+        if (vx_min < 0) vx_min = 0;
+        if (vy_min < 0) vy_min = 0;
+        if (vx_max > vw) vx_max = vw;
+        if (vy_max > vh) vy_max = vh;
+
+        ULONG grid_col = 0xFF5A6070UL;
+        if (vy_max > vy_min) {
+            for (int32_t x = dx0; x <= dx1; x++) {
+                int32_t vx, dummy;
+                aim_editor_doc_to_view(&app->editor, x, 0, &vx, &dummy);
+                if (vx >= 0 && vx < vw) {
+                    FillPixelArray(rp, (UWORD)(ox + vx), (UWORD)(oy + vy_min),
+                                   1, (UWORD)(vy_max - vy_min), grid_col);
+                }
+            }
+        }
+        if (vx_max > vx_min) {
+            for (int32_t y = dy0; y <= dy1; y++) {
+                int32_t dummy, vy;
+                aim_editor_doc_to_view(&app->editor, 0, y, &dummy, &vy);
+                if (vy >= 0 && vy < vh) {
+                    FillPixelArray(rp, (UWORD)(ox + vx_min), (UWORD)(oy + vy),
+                                   (UWORD)(vx_max - vx_min), 1, grid_col);
+                }
+            }
+        }
+    }
+
+    /* 2. Draggable Snap Guides (cyan lines) */
+    if (app->prefs.show_guides) {
+        for (int32_t i = 0; i < doc->guide_count; i++) {
+            int32_t vx, vy;
+            if (doc->guides[i].vertical) {
+                aim_editor_doc_to_view(&app->editor, doc->guides[i].pos, 0, &vx, &vy);
+                if (vx >= 0 && vx < vw) {
+                    ULONG col = (app->guide_dragging && app->guide_drag_idx == i) ? 0xFFFFFFFFUL : AIM_UI_GUIDE;
+                    FillPixelArray(rp, (UWORD)(ox + vx), (UWORD)oy, 1, (UWORD)vh, col);
+                }
+            } else {
+                aim_editor_doc_to_view(&app->editor, 0, doc->guides[i].pos, &vx, &vy);
+                if (vy >= 0 && vy < vh) {
+                    ULONG col = (app->guide_dragging && app->guide_drag_idx == i) ? 0xFFFFFFFFUL : AIM_UI_GUIDE;
+                    FillPixelArray(rp, (UWORD)ox, (UWORD)(oy + vy), (UWORD)vw, 1, col);
+                }
+            }
+        }
+        if (app->guide_dragging && app->guide_drag_idx < 0) {
+            int32_t vx, vy;
+            if (app->guide_drag_vert) {
+                aim_editor_doc_to_view(&app->editor, app->guide_drag_pos, 0, &vx, &vy);
+                if (vx >= 0 && vx < vw) FillPixelArray(rp, (UWORD)(ox + vx), (UWORD)oy, 1, (UWORD)vh, 0xFFFFFFFFUL);
+            } else {
+                aim_editor_doc_to_view(&app->editor, 0, app->guide_drag_pos, &vx, &vy);
+                if (vy >= 0 && vy < vh) FillPixelArray(rp, (UWORD)ox, (UWORD)(oy + vy), (UWORD)vw, 1, 0xFFFFFFFFUL);
+            }
+        }
+    }
+}
+
+void amiga_canvas_draw_rulers(AmigaApp *app) {
+    if (!app || !app->win_canvas || !app->prefs.show_rulers) return;
+    struct Window *win = app->win_canvas;
+    int32_t bl = win->BorderLeft, bt = win->BorderTop;
+    int32_t vox, voy, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &vox, &voy, &vw, &vh);
+    if (vw <= 0 || vh <= 0) return;
+
+    struct RastPort *rp = win->RPort;
+    int32_t z = app->editor.zoom_pct > 0 ? app->editor.zoom_pct : 100;
+
+    /* Corner square + ruler bars */
+    FillPixelArray(rp, (UWORD)bl, (UWORD)bt, AIM_RULER_SZ, AIM_RULER_SZ, AIM_UI_CTRL);
+    FillPixelArray(rp, (UWORD)vox, (UWORD)bt, (UWORD)vw, AIM_RULER_SZ, AIM_UI_RULER_BG);
+    FillPixelArray(rp, (UWORD)bl, (UWORD)voy, AIM_RULER_SZ, (UWORD)vh, AIM_UI_RULER_BG);
+    FillPixelArray(rp, (UWORD)bl, (UWORD)(voy - 1), (UWORD)(vw + AIM_RULER_SZ), 1, AIM_UI_CTRL_LO);
+    FillPixelArray(rp, (UWORD)(vox - 1), (UWORD)bt, 1, (UWORD)(vh + AIM_RULER_SZ), AIM_UI_CTRL_LO);
+
+    /* Choose zoom-adaptive major step in doc pixels so major ticks are ~40..80 screen px apart */
+    int32_t step = 50;
+    if (z >= 400)      step = 10;
+    else if (z >= 200) step = 25;
+    else if (z <= 25)  step = 200;
+    else if (z <= 50)  step = 100;
+    int32_t sub = step / 5;
+    if (sub < 1) sub = 1;
+
+    /* Horizontal ruler ticks & labels */
+    int32_t dx0 = ((-app->editor.pan_x) * 100) / z;
+    int32_t dx1 = ((vw - app->editor.pan_x) * 100) / z;
+    int32_t start_x = (dx0 / sub) * sub;
+    SetAPen(rp, AIM_UI_TEXT_PEN);
+    SetDrMd(rp, JAM1);
+    for (int32_t x = start_x; x <= dx1 + sub; x += sub) {
+        int32_t vx, dummy;
+        aim_editor_doc_to_view(&app->editor, x, 0, &vx, &dummy);
+        if (vx < 0 || vx >= vw) continue;
+        BOOL major = (x % step == 0);
+        int32_t th = major ? 7 : 4;
+        FillPixelArray(rp, (UWORD)(vox + vx), (UWORD)(voy - 1 - th), 1, (UWORD)th, AIM_UI_CTRL_HI);
+        if (major && vx + 26 < vw) {
+            char nb[12];
+            snprintf(nb, sizeof(nb), "%ld", (long)x);
+            Move(rp, (WORD)(vox + vx + 2), (WORD)(bt + 9));
+            Text(rp, (STRPTR)nb, (ULONG)strlen(nb));
+        }
+    }
+
+    /* Vertical ruler ticks */
+    int32_t dy0 = ((-app->editor.pan_y) * 100) / z;
+    int32_t dy1 = ((vh - app->editor.pan_y) * 100) / z;
+    int32_t start_y = (dy0 / sub) * sub;
+    for (int32_t y = start_y; y <= dy1 + sub; y += sub) {
+        int32_t dummy, vy;
+        aim_editor_doc_to_view(&app->editor, 0, y, &dummy, &vy);
+        if (vy < 0 || vy >= vh) continue;
+        BOOL major = (y % step == 0);
+        int32_t tw = major ? 8 : 4;
+        FillPixelArray(rp, (UWORD)(vox - 1 - tw), (UWORD)(voy + vy), (UWORD)tw, 1, AIM_UI_CTRL_HI);
+    }
+
+    /* Live cursor indicator ticks on both rulers */
+    if (app->editor.hover_valid) {
+        int32_t hvx, hvy;
+        aim_editor_doc_to_view(&app->editor, app->editor.hover_doc_x, app->editor.hover_doc_y, &hvx, &hvy);
+        if (hvx >= 0 && hvx < vw) {
+            FillPixelArray(rp, (UWORD)(vox + hvx), (UWORD)bt, 1, AIM_RULER_SZ - 1, AIM_UI_ACCENT_HI);
+        }
+        if (hvy >= 0 && hvy < vh) {
+            FillPixelArray(rp, (UWORD)bl, (UWORD)(voy + hvy), AIM_RULER_SZ - 1, 1, AIM_UI_ACCENT_HI);
+        }
+    }
+}
+
+void amiga_canvas_draw_status_bar(AmigaApp *app) {
+    if (!app || !app->win_canvas || !app->prefs.show_status_bar) return;
+    struct Window *win = app->win_canvas;
+    AimDocument *doc = app->editor.doc;
+    int32_t bl = win->BorderLeft;
+    int32_t iw = win->Width - bl - win->BorderRight;
+    int32_t sy = win->Height - win->BorderBottom - AIM_STATUS_BAR_H;
+    if (iw <= 24 || sy <= win->BorderTop) return;
+
+    struct RastPort *rp = win->RPort;
+    FillPixelArray(rp, (UWORD)bl, (UWORD)sy, (UWORD)iw, 1, AIM_UI_CTRL_LO);
+    FillPixelArray(rp, (UWORD)bl, (UWORD)(sy + 1), (UWORD)iw, AIM_STATUS_BAR_H - 1, AIM_UI_BG);
+
+    int32_t tx = bl + 6;
+    char buf[128];
+    if (doc && app->editor.hover_valid &&
+        app->editor.hover_doc_x >= 0 && app->editor.hover_doc_x < doc->width &&
+        app->editor.hover_doc_y >= 0 && app->editor.hover_doc_y < doc->height) {
+        AimPixel sp = aim_doc_sample_pixel(doc, app->editor.hover_doc_x, app->editor.hover_doc_y);
+        ULONG srgb = ((ULONG)sp.r << 16) | ((ULONG)sp.g << 8) | (ULONG)sp.b;
+        FillPixelArray(rp, (UWORD)tx, (UWORD)(sy + 3), 12, 12, srgb);
+        FillPixelArray(rp, (UWORD)tx, (UWORD)(sy + 3), 12, 1, AIM_UI_CTRL_HI);
+        FillPixelArray(rp, (UWORD)tx, (UWORD)(sy + 14), 12, 1, AIM_UI_CTRL_LO);
+        tx += 16;
+        snprintf(buf, sizeof(buf), "X:%ld Y:%ld  #%02X%02X%02X A:%ld  %ld%%  %ldx%ld%s",
+                 (long)app->editor.hover_doc_x, (long)app->editor.hover_doc_y,
+                 (unsigned)sp.r, (unsigned)sp.g, (unsigned)sp.b, (long)sp.a,
+                 (long)app->editor.zoom_pct, (long)doc->width, (long)doc->height,
+                 (app->prefs.show_guides && doc->guide_count > 0)
+                     ? (app->prefs.snap_guides ? " [SNAP]" : " [G]") : "");
+    } else if (doc) {
+        snprintf(buf, sizeof(buf), "X:-- Y:--  %ld%%  %ldx%ld  %s%s",
+                 (long)app->editor.zoom_pct, (long)doc->width, (long)doc->height,
+                 aim_tool_name(app->editor.active_tool),
+                 (app->prefs.show_guides && doc->guide_count > 0)
+                     ? (app->prefs.snap_guides ? " [SNAP]" : " [G]") : "");
+    } else {
+        snprintf(buf, sizeof(buf), "AIM %s", AIM_VERSION_STR);
+    }
+
+    int32_t max_ch = (bl + iw - tx - 4) / 8;
+    size_t len = strlen(buf);
+    if (max_ch > 0 && (int32_t)len > max_ch) len = (size_t)max_ch;
+    if (len > 0) {
+        SetAPen(rp, AIM_UI_TEXT_PEN);
+        SetDrMd(rp, JAM1);
+        Move(rp, (WORD)tx, (WORD)(sy + 12));
+        Text(rp, (STRPTR)buf, (ULONG)len);
+    }
+}
+
 static void draw_selection_overlay(AmigaApp *app) {
     AimDocument *doc = app->editor.doc;
     struct Window *win = app->win_canvas;
     if (!doc || !win) return;
 
+    draw_pixel_grid_and_guides(app);
     draw_symmetry_guides(app);
     draw_bezier_path_overlay(app);
     draw_active_text_box(app);
 
-    int32_t ox = win->BorderLeft;
-    int32_t oy = win->BorderTop;
-    int32_t max_x = win->Width - win->BorderRight - 1;
-    int32_t max_y = win->Height - win->BorderBottom - 1;
+    int32_t ox, oy, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &ox, &oy, &vw, &vh);
+    int32_t max_x = ox + vw - 1;
+    int32_t max_y = oy + vh - 1;
     struct RastPort *rp = win->RPort;
 
     if (app->editor.dragging && app->editor.active_tool == AIM_TOOL_LASSO &&
@@ -678,9 +936,10 @@ void amiga_canvas_step_ants(AmigaApp *app) {
     if (!doc->has_selection || !doc->sel_mask || doc->quick_mask || aim_rect_empty(doc->selection)) return;
     struct Window *win = app->win_canvas;
     struct RastPort *rp = win->RPort;
-    int32_t ox = win->BorderLeft, oy = win->BorderTop;
-    int32_t max_x = win->Width - win->BorderRight - 1;
-    int32_t max_y = win->Height - win->BorderBottom - 1;
+    int32_t ox, oy, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &ox, &oy, &vw, &vh);
+    int32_t max_x = ox + vw - 1;
+    int32_t max_y = oy + vh - 1;
     int32_t old_p = app->ants_phase & 3;
     int32_t new_p = (old_p + 1) & 3;
     app->ants_phase = new_p;
@@ -718,8 +977,8 @@ static void blit_doc_rect_to(AmigaApp *app, struct Window *win, AimDocument *doc
                              int32_t zoom, int32_t pan_x, int32_t pan_y, AimRect r) {
     if (!win || !doc || aim_rect_empty(r)) return;
 
-    int32_t inner_w = win->Width - win->BorderLeft - win->BorderRight;
-    int32_t inner_h = win->Height - win->BorderTop - win->BorderBottom;
+    int32_t vox, voy, inner_w, inner_h;
+    amiga_canvas_viewport_rect(app, win, &vox, &voy, &inner_w, &inner_h);
     if (inner_w <= 0 || inner_h <= 0) return;
 
     if (zoom == 100) {
@@ -740,8 +999,8 @@ static void blit_doc_rect_to(AmigaApp *app, struct Window *win, AimDocument *doc
                         (UWORD)src_x, (UWORD)src_y,
                         (UWORD)(doc->width * sizeof(AimPixel)),
                         win->RPort,
-                        (UWORD)(win->BorderLeft + dst_x),
-                        (UWORD)(win->BorderTop + dst_y),
+                        (UWORD)(vox + dst_x),
+                        (UWORD)(voy + dst_y),
                         (UWORD)bw, (UWORD)bh,
                         RECTFMT_RGBA);
         return;
@@ -820,8 +1079,8 @@ static void blit_doc_rect_to(AmigaApp *app, struct Window *win, AimDocument *doc
             WritePixelArray((APTR)app->scanline_buf,
                             0, 0, (UWORD)(bw * sizeof(AimPixel)),
                             win->RPort,
-                            (UWORD)(win->BorderLeft + vx0),
-                            (UWORD)(win->BorderTop + strip_start),
+                            (UWORD)(vox + vx0),
+                            (UWORD)(voy + strip_start),
                             (UWORD)bw, (UWORD)strip_rows,
                             RECTFMT_RGBA);
         }
@@ -913,10 +1172,10 @@ static void xor_live_overlay(AmigaApp *app) {
     struct Window *win = app->win_canvas;
     if (!win) return;
     struct RastPort *rp = win->RPort;
-    int32_t min_x = win->BorderLeft;
-    int32_t min_y = win->BorderTop;
-    int32_t max_x = win->Width - win->BorderRight - 1;
-    int32_t max_y = win->Height - win->BorderBottom - 1;
+    int32_t min_x, min_y, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &min_x, &min_y, &vw, &vh);
+    int32_t max_x = min_x + vw - 1;
+    int32_t max_y = min_y + vh - 1;
     if (max_x <= min_x || max_y <= min_y) return;
 
     SetDrMd(rp, COMPLEMENT);
@@ -965,10 +1224,10 @@ static void restore_win_patch(AmigaApp *app, int32_t wx0, int32_t wy0, int32_t w
     AimDocument *doc = app->editor.doc;
     if (!win || !doc) return;
 
-    int32_t min_x = win->BorderLeft;
-    int32_t min_y = win->BorderTop;
-    int32_t max_x = win->Width - win->BorderRight - 1;
-    int32_t max_y = win->Height - win->BorderBottom - 1;
+    int32_t min_x, min_y, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &min_x, &min_y, &vw, &vh);
+    int32_t max_x = min_x + vw - 1;
+    int32_t max_y = min_y + vh - 1;
     if (wx0 < min_x) wx0 = min_x;
     if (wy0 < min_y) wy0 = min_y;
     if (wx1 > max_x) wx1 = max_x;
@@ -998,6 +1257,55 @@ static void restore_win_patch(AmigaApp *app, int32_t wx0, int32_t wy0, int32_t w
     if (dy1 > doc->height) dy1 = doc->height;
     if (dx1 > dx0 && dy1 > dy0) {
         blit_doc_rect(app, aim_rect_make(dx0, dy0, dx1 - dx0, dy1 - dy0));
+    }
+
+    /* Restore any 400%+ pixel grid lines and guides that intersect this patch */
+    struct RastPort *rp = win->RPort;
+    int32_t z = app->editor.zoom_pct > 0 ? app->editor.zoom_pct : 100;
+    if (app->prefs.show_pixel_grid && z >= 400) {
+        ULONG grid_col = 0xFF5A6070UL;
+        int32_t gy0 = wy0 < min_y + dvy0 ? min_y + dvy0 : wy0;
+        int32_t gy1 = wy1 > min_y + dvy1 - 1 ? min_y + dvy1 - 1 : wy1;
+        int32_t gx0 = wx0 < min_x + dvx0 ? min_x + dvx0 : wx0;
+        int32_t gx1 = wx1 > min_x + dvx1 - 1 ? min_x + dvx1 - 1 : wx1;
+        if (gy1 >= gy0) {
+            for (int32_t x = dx0; x <= dx1; x++) {
+                int32_t vx, dummy;
+                aim_editor_doc_to_view(&app->editor, x, 0, &vx, &dummy);
+                int32_t sx = min_x + vx;
+                if (sx >= wx0 && sx <= wx1) {
+                    FillPixelArray(rp, (UWORD)sx, (UWORD)gy0, 1, (UWORD)(gy1 - gy0 + 1), grid_col);
+                }
+            }
+        }
+        if (gx1 >= gx0) {
+            for (int32_t y = dy0; y <= dy1; y++) {
+                int32_t dummy, vy;
+                aim_editor_doc_to_view(&app->editor, 0, y, &dummy, &vy);
+                int32_t sy = min_y + vy;
+                if (sy >= wy0 && sy <= wy1) {
+                    FillPixelArray(rp, (UWORD)gx0, (UWORD)sy, (UWORD)(gx1 - gx0 + 1), 1, grid_col);
+                }
+            }
+        }
+    }
+    if (app->prefs.show_guides && doc->guide_count > 0) {
+        for (int32_t i = 0; i < doc->guide_count; i++) {
+            int32_t vx, vy;
+            if (doc->guides[i].vertical) {
+                aim_editor_doc_to_view(&app->editor, doc->guides[i].pos, 0, &vx, &vy);
+                int32_t sx = min_x + vx;
+                if (sx >= wx0 && sx <= wx1) {
+                    FillPixelArray(rp, (UWORD)sx, (UWORD)wy0, 1, (UWORD)(wy1 - wy0 + 1), AIM_UI_GUIDE);
+                }
+            } else {
+                aim_editor_doc_to_view(&app->editor, 0, doc->guides[i].pos, &vx, &vy);
+                int32_t sy = min_y + vy;
+                if (sy >= wy0 && sy <= wy1) {
+                    FillPixelArray(rp, (UWORD)wx0, (UWORD)sy, (UWORD)(wx1 - wx0 + 1), 1, AIM_UI_GUIDE);
+                }
+            }
+        }
     }
 }
 
@@ -1038,9 +1346,10 @@ static void draw_text_cursor_preview(AmigaApp *app) {
     AimDocument *doc = app->editor.doc;
     if (!win || !doc || !ensure_text_preview_cache(app)) return;
 
-    int32_t min_x = win->BorderLeft, min_y = win->BorderTop;
-    int32_t max_x = win->Width - win->BorderRight - 1;
-    int32_t max_y = win->Height - win->BorderBottom - 1;
+    int32_t min_x, min_y, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &min_x, &min_y, &vw, &vh);
+    int32_t max_x = min_x + vw - 1;
+    int32_t max_y = min_y + vh - 1;
     int32_t zoom  = app->editor.zoom_pct > 0 ? app->editor.zoom_pct : 100;
 
     int32_t align_dx = app->editor.hover_doc_x;
@@ -1118,8 +1427,11 @@ static void erase_overlay(AmigaApp *app) {
         app->ov_has_text = FALSE;
     }
     if (!app->overlay_drawn) return;
+    BOOL has_guides = (app->prefs.show_guides && app->editor.doc && app->editor.doc->guide_count > 0);
+    BOOL has_grid   = (app->prefs.show_pixel_grid && app->editor.zoom_pct >= 400);
     if (!app->ov_has_rb && app->editor.doc && !app->editor.doc->has_selection &&
-        app->editor.sym_mode == AIM_SYM_NONE && app->editor.path_count == 0) {
+        app->editor.sym_mode == AIM_SYM_NONE && app->editor.path_count == 0 &&
+        !has_guides && !has_grid) {
         if (app->ov_rad > 0) {
             int32_t pad = app->ov_rad + 1;
             restore_win_patch(app, app->ov_cx - pad, app->ov_cy - pad,
@@ -1140,8 +1452,9 @@ void amiga_canvas_update_overlay(AmigaApp *app) {
     if (!win) return;
     erase_overlay(app);
 
-    int32_t ox = win->BorderLeft;
-    int32_t oy = win->BorderTop;
+    int32_t ox, oy, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &ox, &oy, &vw, &vh);
+    (void)vw; (void)vh;
     app->ov_rad = 0;
     app->ov_has_rb = FALSE;
     app->ov_has_clone = FALSE;
@@ -1212,11 +1525,12 @@ void amiga_canvas_update_overlay(AmigaApp *app) {
     }
 }
 
-static AimRect calc_visible_doc_rect(struct Window *win, const AimDocument *doc,
+static AimRect calc_visible_doc_rect(const AmigaApp *app, struct Window *win, const AimDocument *doc,
                                      int32_t zoom, int32_t pan_x, int32_t pan_y) {
     if (!win || !doc) return aim_rect_make(0, 0, 0, 0);
-    int32_t inner_w = win->Width - win->BorderLeft - win->BorderRight;
-    int32_t inner_h = win->Height - win->BorderTop - win->BorderBottom;
+    int32_t vox, voy, inner_w, inner_h;
+    amiga_canvas_viewport_rect(app, win, &vox, &voy, &inner_w, &inner_h);
+    (void)vox; (void)voy;
     if (inner_w <= 0 || inner_h <= 0) return aim_rect_make(0, 0, 0, 0);
     if (zoom <= 0) zoom = 100;
 
@@ -1246,8 +1560,8 @@ void amiga_canvas_redraw_slot(AmigaApp *app, int32_t slot_idx) {
         app->ov_has_text = FALSE;
     }
 
-    int32_t inner_w = win->Width - win->BorderLeft - win->BorderRight;
-    int32_t inner_h = win->Height - win->BorderTop - win->BorderBottom;
+    int32_t vox, voy, inner_w, inner_h;
+    amiga_canvas_viewport_rect(app, win, &vox, &voy, &inner_w, &inner_h);
     int32_t z  = is_active ? app->editor.zoom_pct : s->zoom_pct;
     int32_t px = is_active ? app->editor.pan_x    : s->pan_x;
     int32_t py = is_active ? app->editor.pan_y    : s->pan_y;
@@ -1265,29 +1579,29 @@ void amiga_canvas_redraw_slot(AmigaApp *app, int32_t slot_idx) {
         int32_t cy1 = by1 < 0 ? 0 : (by1 > inner_h ? inner_h : by1);
 
         if (cx1 <= cx0 || cy1 <= cy0) {
-            FillPixelArray(win->RPort, (UWORD)win->BorderLeft, (UWORD)win->BorderTop,
+            FillPixelArray(win->RPort, (UWORD)vox, (UWORD)voy,
                            (UWORD)inner_w, (UWORD)inner_h, AIM_UI_WELL);
         } else {
             if (cy0 > 0) {
-                FillPixelArray(win->RPort, (UWORD)win->BorderLeft, (UWORD)win->BorderTop,
+                FillPixelArray(win->RPort, (UWORD)vox, (UWORD)voy,
                                (UWORD)inner_w, (UWORD)cy0, AIM_UI_WELL);
             }
             if (cy1 < inner_h) {
-                FillPixelArray(win->RPort, (UWORD)win->BorderLeft, (UWORD)(win->BorderTop + cy1),
+                FillPixelArray(win->RPort, (UWORD)vox, (UWORD)(voy + cy1),
                                (UWORD)inner_w, (UWORD)(inner_h - cy1), AIM_UI_WELL);
             }
             if (cx0 > 0) {
-                FillPixelArray(win->RPort, (UWORD)win->BorderLeft, (UWORD)(win->BorderTop + cy0),
+                FillPixelArray(win->RPort, (UWORD)vox, (UWORD)(voy + cy0),
                                (UWORD)cx0, (UWORD)(cy1 - cy0), AIM_UI_WELL);
             }
             if (cx1 < inner_w) {
-                FillPixelArray(win->RPort, (UWORD)(win->BorderLeft + cx1), (UWORD)(win->BorderTop + cy0),
+                FillPixelArray(win->RPort, (UWORD)(vox + cx1), (UWORD)(voy + cy0),
                                (UWORD)(inner_w - cx1), (UWORD)(cy1 - cy0), AIM_UI_WELL);
             }
         }
     }
 
-    AimRect vis = calc_visible_doc_rect(win, doc, z, px, py);
+    AimRect vis = calc_visible_doc_rect(app, win, doc, z, px, py);
     if (!aim_rect_empty(doc->dirty)) {
         aim_doc_composite_viewport(doc, vis, false);
     }
@@ -1297,7 +1611,14 @@ void amiga_canvas_redraw_slot(AmigaApp *app, int32_t slot_idx) {
 
     if (is_active) {
         draw_selection_overlay(app);
+        amiga_canvas_draw_rulers(app);
+        amiga_canvas_draw_status_bar(app);
         amiga_canvas_update_overlay(app);
+        if (app->win_nav) {
+            if (app->nav_dragging || app->panning) amiga_navigator_redraw_viewport(app);
+            else                                   amiga_navigator_redraw(app);
+        }
+        if (app->win_history) amiga_history_redraw(app);
     }
 }
 
@@ -1312,7 +1633,7 @@ void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_half_y) {
     if (!app || !doc || !win) return;
     if (aim_rect_empty(doc->dirty)) return;
 
-    AimRect vis = calc_visible_doc_rect(win, doc, app->editor.zoom_pct,
+    AimRect vis = calc_visible_doc_rect(app, win, doc, app->editor.zoom_pct,
                                         app->editor.pan_x, app->editor.pan_y);
     if (aim_rect_empty(vis)) return;
 
@@ -1342,22 +1663,31 @@ void amiga_canvas_flush_dirty(AmigaApp *app) {
         blit_doc_rect(app, dirty);
         draw_selection_overlay(app);
         amiga_canvas_update_overlay(app);
+        if (app->win_nav) {
+            if (app->nav_dragging || app->panning) amiga_navigator_redraw_viewport(app);
+            else                                   amiga_navigator_redraw(app);
+        }
+        if (app->win_history) amiga_history_redraw(app);
     }
 }
 
 void amiga_canvas_win_to_doc(const AmigaApp *app, WORD mx, WORD my, int32_t *doc_x, int32_t *doc_y) {
     if (!app || !app->win_canvas) { *doc_x = 0; *doc_y = 0; return; }
-    int32_t vx = (int32_t)mx - app->win_canvas->BorderLeft;
-    int32_t vy = (int32_t)my - app->win_canvas->BorderTop;
+    int32_t vox, voy, vw, vh;
+    amiga_canvas_viewport_rect(app, app->win_canvas, &vox, &voy, &vw, &vh);
+    int32_t vx = (int32_t)mx - vox;
+    int32_t vy = (int32_t)my - voy;
     aim_editor_view_to_doc(&app->editor, vx, vy, doc_x, doc_y);
 }
 
 void amiga_canvas_doc_to_win(const AmigaApp *app, int32_t doc_x, int32_t doc_y, int32_t *wx, int32_t *wy) {
     if (!app || !app->win_canvas) { *wx = 0; *wy = 0; return; }
+    int32_t vox, voy, vw, vh;
+    amiga_canvas_viewport_rect(app, app->win_canvas, &vox, &voy, &vw, &vh);
     int32_t vx = 0, vy = 0;
     aim_editor_doc_to_view(&app->editor, doc_x, doc_y, &vx, &vy);
-    *wx = app->win_canvas->BorderLeft + vx;
-    *wy = app->win_canvas->BorderTop  + vy;
+    *wx = vox + vx;
+    *wy = voy + vy;
 }
 
 static void xor_line_clipped(struct RastPort *rp, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
@@ -1382,10 +1712,10 @@ void amiga_canvas_xor_pivot(AmigaApp *app, int32_t doc_x, int32_t doc_y) {
     if (!app || !app->win_canvas) return;
     struct Window *win = app->win_canvas;
     struct RastPort *rp = win->RPort;
-    int32_t min_x = win->BorderLeft;
-    int32_t min_y = win->BorderTop;
-    int32_t max_x = win->Width  - win->BorderRight  - 1;
-    int32_t max_y = win->Height - win->BorderBottom - 1;
+    int32_t min_x, min_y, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &min_x, &min_y, &vw, &vh);
+    int32_t max_x = min_x + vw - 1;
+    int32_t max_y = min_y + vh - 1;
     if (max_x < min_x || max_y < min_y) return;
 
     int32_t cx, cy;
@@ -1409,10 +1739,10 @@ void amiga_canvas_xor_quad(AmigaApp *app, const AimPoint corners[4], int32_t act
     if (!app || !app->win_canvas || !corners) return;
     struct Window *win = app->win_canvas;
     struct RastPort *rp = win->RPort;
-    int32_t min_x = win->BorderLeft;
-    int32_t min_y = win->BorderTop;
-    int32_t max_x = win->Width  - win->BorderRight  - 1;
-    int32_t max_y = win->Height - win->BorderBottom - 1;
+    int32_t min_x, min_y, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &min_x, &min_y, &vw, &vh);
+    int32_t max_x = min_x + vw - 1;
+    int32_t max_y = min_y + vh - 1;
     if (max_x < min_x || max_y < min_y) return;
 
     int32_t wx[4], wy[4];

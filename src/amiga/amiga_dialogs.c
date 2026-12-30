@@ -40,7 +40,7 @@ static void dlg_fill_bg(struct Window *dlg) {
 
 static void dlg_label(struct RastPort *rp, int32_t x, int32_t y, const char *txt) {
     if (!txt || !txt[0]) return;
-    SetAPen(rp, 2);
+    SetAPen(rp, AIM_UI_TEXT_PEN);
     SetDrMd(rp, JAM1);
     Move(rp, (WORD)x, (WORD)y);
     Text(rp, (STRPTR)txt, (ULONG)strlen(txt));
@@ -61,7 +61,7 @@ static void dlg_button(struct RastPort *rp, int32_t x, int32_t y, int32_t w, int
         int32_t tw = (int32_t)len * 8;
         int32_t tx = x + (w - tw) / 2;
         if (tx < x + 4) tx = x + 4;
-        SetAPen(rp, 2);
+        SetAPen(rp, active ? AIM_UI_ACCENT_TXT : AIM_UI_TEXT_PEN);
         SetDrMd(rp, JAM1);
         Move(rp, (WORD)tx, (WORD)(y + (h / 2) + 3));
         Text(rp, (STRPTR)label, (ULONG)len);

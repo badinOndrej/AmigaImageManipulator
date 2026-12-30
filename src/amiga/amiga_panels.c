@@ -46,7 +46,7 @@ static AimPixel g_grad_prev_buf[GRAD_PREV_W * GRAD_PREV_H];
 
 static void ui_draw_label(struct RastPort *rp, int32_t x, int32_t y, const char *txt) {
     if (!txt || !txt[0]) return;
-    SetAPen(rp, 2);
+    SetAPen(rp, AIM_UI_TEXT_PEN);
     SetDrMd(rp, JAM1);
     Move(rp, (WORD)x, (WORD)y);
     Text(rp, (STRPTR)txt, (ULONG)strlen(txt));
@@ -75,7 +75,7 @@ static void ui_draw_button(struct RastPort *rp, int32_t x, int32_t y, int32_t w,
         int32_t tw = (int32_t)len * 8;
         int32_t tx = x + (w - tw) / 2;
         if (tx < x + 4) tx = x + 4;
-        SetAPen(rp, 2);
+        SetAPen(rp, active ? AIM_UI_ACCENT_TXT : AIM_UI_TEXT_PEN);
         SetDrMd(rp, JAM1);
         Move(rp, (WORD)tx, (WORD)(y + (h / 2) + 3));
         Text(rp, (STRPTR)label, (ULONG)len);
@@ -498,13 +498,37 @@ void amiga_panels_draw_tools(AmigaApp *app) {
                        (UWORD)iw, (UWORD)(oy - win->BorderTop), AIM_UI_BG);
     }
 
-    /* Draw 4x4 grid of custom RTG pixel-art tool icons */
+    /* Draw 4x6 grid of custom RTG pixel-art tool icons using the active UI theme */
+    AimPixel th_ctrl   = aim_rgba((uint8_t)((AIM_UI_CTRL >> 16) & 0xFF),
+                                  (uint8_t)((AIM_UI_CTRL >> 8) & 0xFF),
+                                  (uint8_t)(AIM_UI_CTRL & 0xFF), 255);
+    AimPixel th_acc    = aim_rgba((uint8_t)((AIM_UI_ACCENT >> 16) & 0xFF),
+                                  (uint8_t)((AIM_UI_ACCENT >> 8) & 0xFF),
+                                  (uint8_t)(AIM_UI_ACCENT & 0xFF), 255);
+    AimPixel th_hi     = aim_rgba((uint8_t)((AIM_UI_CTRL_HI >> 16) & 0xFF),
+                                  (uint8_t)((AIM_UI_CTRL_HI >> 8) & 0xFF),
+                                  (uint8_t)(AIM_UI_CTRL_HI & 0xFF), 255);
+    AimPixel th_lo     = aim_rgba((uint8_t)((AIM_UI_CTRL_LO >> 16) & 0xFF),
+                                  (uint8_t)((AIM_UI_CTRL_LO >> 8) & 0xFF),
+                                  (uint8_t)(AIM_UI_CTRL_LO & 0xFF), 255);
+    AimPixel th_acc_hi = aim_rgba((uint8_t)((AIM_UI_ACCENT_HI >> 16) & 0xFF),
+                                  (uint8_t)((AIM_UI_ACCENT_HI >> 8) & 0xFF),
+                                  (uint8_t)(AIM_UI_ACCENT_HI & 0xFF), 255);
+    BOOL light_theme = (AIM_UI_TEXT_PEN == 1);
+    AimPixel th_fg_unsel = light_theme ? aim_rgba(24, 26, 32, 255) : aim_rgba(232, 236, 246, 255);
+    AimPixel th_sh_unsel = light_theme ? aim_rgba(235, 235, 235, 255) : aim_rgba(24, 28, 38, 255);
+
     for (int i = 0; i < AIM_TOOL_COUNT; i++) {
         int32_t ix = gx + (i % ICON_COLS) * (ICON_SZ + ICON_GAP);
         int32_t iy = gy + (i / ICON_COLS) * (ICON_SZ + ICON_GAP);
-        aim_widget_render_tool_icon((AimToolType)i, g_icon_buf, ICON_SZ,
-                                    app->editor.active_tool == (AimToolType)i,
-                                    app->hovered_tool == i);
+        bool sel = (app->editor.active_tool == (AimToolType)i);
+        bool hov = (app->hovered_tool == i);
+        aim_widget_render_tool_icon_themed((AimToolType)i, g_icon_buf, ICON_SZ, sel, hov,
+                                           sel ? th_acc : th_ctrl,
+                                           sel ? th_acc_hi : th_hi,
+                                           th_lo,
+                                           sel ? aim_rgba(255, 255, 255, 255) : th_fg_unsel,
+                                           sel ? aim_rgba(24, 28, 38, 255) : th_sh_unsel);
         WritePixelArray((APTR)g_icon_buf, 0, 0, (UWORD)(ICON_SZ * sizeof(AimPixel)),
                         rp, (UWORD)ix, (UWORD)iy, ICON_SZ, ICON_SZ, RECTFMT_RGBA);
     }

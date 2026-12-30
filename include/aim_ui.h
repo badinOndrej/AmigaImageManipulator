@@ -122,6 +122,7 @@ void aim_editor_reset_colors(AimEditorState *ed);
 void aim_editor_zoom_in(AimEditorState *ed);
 void aim_editor_zoom_out(AimEditorState *ed);
 void aim_editor_zoom_reset(AimEditorState *ed);
+void aim_editor_zoom_fit(AimEditorState *ed, int32_t view_w, int32_t view_h);
 
 /* Coordinate conversion between viewport pixels and document pixels */
 void aim_editor_view_to_doc(const AimEditorState *ed, int32_t vx, int32_t vy,
