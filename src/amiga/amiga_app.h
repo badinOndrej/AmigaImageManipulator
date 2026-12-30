@@ -277,6 +277,7 @@ enum {
     MID_ENG_AUTO,
     MID_ENG_INT,
     MID_ENG_FPU,
+    MID_ENG_NATIVE_RTG,
     MID_ENG_TABLET,
     MID_ENG_UNDO_BUDGET,
     MID_ENG_UNDO_SWAP,
@@ -328,6 +329,12 @@ typedef struct AmigaDocSlot {
     char title[128];
 } AmigaDocSlot;
 
+typedef enum AmigaRtgBlitMode {
+    RTG_BLIT_FALLBACK = 0,     /* Standard WritePixelArray(..., RECTFMT_RGBA) */
+    RTG_BLIT_WPA_NATIVE,       /* Zero-conversion WritePixelArray (RGBA/ARGB/RGB) */
+    RTG_BLIT_LOCKBM_NATIVE     /* Pre-packed native buffer -> VRAM strip + BltBitMapRastPort */
+} AmigaRtgBlitMode;
+
 typedef struct AmigaApp {
     struct Screen *screen;
     BOOL own_screen;
@@ -337,6 +344,21 @@ typedef struct AmigaApp {
     struct TextAttr font_attr;
     struct MsgPort *shared_port;   /* GadTools panels (Tools, Layers, Color) */
     struct MsgPort *canvas_port;   /* Raw Intuition MDI canvas windows (safe for ExtIntuiMessage) */
+
+    /* Detected RTG screen format & reusable VRAM transfer strip (Module 8.1) */
+    ULONG rtg_pixfmt;
+    ULONG rtg_bppix;
+    ULONG rtg_depth;
+    BOOL rtg_is_cgx;
+    BOOL rtg_linear;
+    AimNativePixFmt rtg_native_fmt;
+    AmigaRtgBlitMode rtg_blit_mode;
+    struct BitMap *rtg_strip_bm;
+    int32_t rtg_strip_w;
+    int32_t rtg_strip_h;
+    BOOL rtg_strip_failed;
+    uint8_t *native_scanline_buf;
+    int32_t native_scanline_cap;
 
     /* Workbench AppWindow drag-and-drop & ARexx port (AIM.1) */
     struct MsgPort *app_port;
@@ -415,8 +437,11 @@ typedef struct AmigaApp {
     int32_t *zoom_x_lut;
     int32_t zoom_x_cap;
 
-    /* Dynamic canvas window title */
+    /* Dynamic canvas window title & AmigaOS busy-pointer wait indicator */
     char canvas_title[128];
+    int32_t busy_depth;
+    char busy_msg[64];
+    char busy_title[128];
     BOOL running;
 
     /* XOR / true-color live overlay state (brush circle, rubber-band, text cursor preview) */
@@ -445,6 +470,10 @@ typedef struct AmigaApp {
 BOOL amiga_open_screen(AmigaApp *app, BOOL force_custom_screen);
 void amiga_close_screen(AmigaApp *app);
 void amiga_safe_close_window(struct Window *win);
+const char *amiga_rtg_blit_mode_name(const AmigaApp *app);
+void amiga_busy_begin(AmigaApp *app, struct Window *extra_win, const char *msg);
+void amiga_busy_set_msg(AmigaApp *app, const char *msg);
+void amiga_busy_end(AmigaApp *app, struct Window *extra_win);
 
 /* amiga_dropdown.c */
 void amiga_dropdown_draw(struct Window *win, int32_t x, int32_t y, int32_t w, int32_t h,
@@ -488,6 +517,7 @@ void amiga_canvas_xor_pivot(AmigaApp *app, int32_t doc_x, int32_t doc_y);
 void amiga_canvas_xor_quad(AmigaApp *app, const AimPoint corners[4], int32_t active_handle);
 void amiga_canvas_sync_scrollbars(AmigaApp *app);
 void amiga_canvas_handle_scrollbar(AmigaApp *app, UWORD gid);
+void amiga_canvas_set_pan(AmigaApp *app, int32_t new_pan_x, int32_t new_pan_y);
 
 /* amiga_arexx.c */
 BOOL amiga_arexx_open(AmigaApp *app);

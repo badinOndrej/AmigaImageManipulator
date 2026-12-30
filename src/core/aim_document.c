@@ -497,6 +497,8 @@ static bool doc_realloc_buffers(AimDocument *doc, int32_t new_w, int32_t new_h) 
     doc_free_caches(doc);
     free(doc->composite);
     free(doc->display);
+    free(doc->native_display);
+    doc->native_display = NULL;
     free(doc->sel_mask);
     free(doc->tile_dirty);
     doc->composite  = comp;
@@ -507,6 +509,14 @@ static bool doc_realloc_buffers(AimDocument *doc, int32_t new_w, int32_t new_h) 
     doc->tile_rows  = trows;
     doc->width  = new_w;
     doc->height = new_h;
+    if (doc->native_fmt != AIM_PIXFMT_NONE && doc->native_fmt != AIM_PIXFMT_RGBA32) {
+        int32_t bpp = aim_native_pixfmt_bpp(doc->native_fmt);
+        if (bpp > 0) {
+            doc->native_bpp     = bpp;
+            doc->native_stride  = new_w * bpp;
+            doc->native_display = (uint8_t *)calloc(count, (size_t)bpp);
+        }
+    }
     doc->has_selection = false;
     doc->selection = aim_rect_make(0, 0, 0, 0);
     return true;
@@ -744,6 +754,7 @@ void aim_doc_destroy(AimDocument *doc) {
     }
     free(doc->composite);
     free(doc->display);
+    free(doc->native_display);
     free(doc->sel_mask);
     free(doc->tile_dirty);
     free(doc);
@@ -1746,13 +1757,24 @@ AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool hal
             if (tile_w > AIM_TILE_SIZE) tile_w = AIM_TILE_SIZE;
 
             AimRect tr_full = aim_rect_make(tile_x, tile_y, tile_w, tile_h);
-            AimRect tr = aim_rect_intersect(tr_full, r);
+            AimRect tr_vis  = aim_rect_intersect(tr_full, r);
+            if (aim_rect_empty(tr_vis)) continue;
+
+            /* When full-res (!half_y), always composite the ENTIRE dirty part of this tile
+             * (tr_full ∩ full_dirty) before clearing tile_dirty[ti], so panning/viewport
+             * strips that clip mid-tile NEVER leave stale uncomposited slivers!
+             * In draft half_y mode, only clear tile_dirty for fully-covered interior tiles. */
+            AimRect tr_tile_dirty = aim_rect_intersect(tr_full, full_dirty);
+            AimRect tr = half_y ? tr_vis : tr_tile_dirty;
             if (aim_rect_empty(tr)) continue;
 
-            /* Clear tile_dirty for tiles we just rendered so consecutive drag frames
-             * never snowball an ever-growing dirty bounding box! */
             if (doc->tile_dirty) {
-                doc->tile_dirty[ti] = 0;
+                if (!half_y ||
+                    (tr.x <= tr_tile_dirty.x && tr.y <= tr_tile_dirty.y &&
+                     tr.x + tr.w >= tr_tile_dirty.x + tr_tile_dirty.w &&
+                     tr.y + tr.h >= tr_tile_dirty.y + tr_tile_dirty.h)) {
+                    doc->tile_dirty[ti] = 0;
+                }
             }
 
             if (use_split) {
@@ -1829,9 +1851,21 @@ AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool hal
                         }
                     }
                 }
+                if (doc->native_display) {
+                    uint8_t *nrow = doc->native_display + (size_t)y * (size_t)doc->native_stride
+                                  + (size_t)tr.x * (size_t)doc->native_bpp;
+                    aim_pack_rgba_row(nrow, disp_row, tr.w, doc->native_fmt);
+                }
                 if (y_step == 2 && y + 1 < tr.y + tr.h) {
                     AimPixel *next_disp = doc->display + (size_t)(y + 1) * (size_t)doc->width + (size_t)tr.x;
                     memcpy(next_disp, disp_row, (size_t)tr.w * sizeof(AimPixel));
+                    if (doc->native_display) {
+                        uint8_t *nrow = doc->native_display + (size_t)y * (size_t)doc->native_stride
+                                      + (size_t)tr.x * (size_t)doc->native_bpp;
+                        uint8_t *next_nrow = doc->native_display + (size_t)(y + 1) * (size_t)doc->native_stride
+                                           + (size_t)tr.x * (size_t)doc->native_bpp;
+                        memcpy(next_nrow, nrow, (size_t)tr.w * (size_t)doc->native_bpp);
+                    }
                 }
             }
         }
@@ -1842,12 +1876,244 @@ AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool hal
          r.x + r.w >= full_dirty.x + full_dirty.w &&
          r.y + r.h >= full_dirty.y + full_dirty.h)) {
         doc->dirty = aim_rect_make(0, 0, 0, 0);
+    } else if (doc->tile_dirty && tcnt > 0) {
+        bool any_dirty = false;
+        for (size_t i = 0; i < tcnt; i++) {
+            if (doc->tile_dirty[i]) { any_dirty = true; break; }
+        }
+        if (!any_dirty) {
+            doc->dirty = aim_rect_make(0, 0, 0, 0);
+        }
     }
     return r;
 }
 
 AimRect aim_doc_composite(AimDocument *doc) {
     return aim_doc_composite_viewport(doc, aim_rect_make(0, 0, 0, 0), false);
+}
+
+/* ---------- Screen-Native RTG Pixel Format Packing (Module 8.1) ---------- */
+#if defined(__mc68000__) || defined(__m68k__)
+extern void aim_m68k_pack_argb32_row(uint8_t *dst, const AimPixel *src, int32_t count);
+extern void aim_m68k_pack_bgra32_row(uint8_t *dst, const AimPixel *src, int32_t count);
+extern void aim_m68k_pack_rgb16_row(uint8_t *dst, const AimPixel *src, int32_t count);
+extern void aim_m68k_pack_rgb16pc_row(uint8_t *dst, const AimPixel *src, int32_t count);
+#endif
+
+int32_t aim_native_pixfmt_bpp(AimNativePixFmt fmt) {
+    switch (fmt) {
+        case AIM_PIXFMT_RGBA32:
+        case AIM_PIXFMT_ARGB32:
+        case AIM_PIXFMT_BGRA32:
+            return 4;
+        case AIM_PIXFMT_RGB24:
+        case AIM_PIXFMT_BGR24:
+            return 3;
+        case AIM_PIXFMT_RGB16:
+        case AIM_PIXFMT_RGB16PC:
+        case AIM_PIXFMT_BGR16:
+        case AIM_PIXFMT_BGR16PC:
+        case AIM_PIXFMT_RGB15:
+        case AIM_PIXFMT_RGB15PC:
+        case AIM_PIXFMT_BGR15:
+        case AIM_PIXFMT_BGR15PC:
+            return 2;
+        default:
+            return 0;
+    }
+}
+
+const char *aim_native_pixfmt_name(AimNativePixFmt fmt) {
+    switch (fmt) {
+        case AIM_PIXFMT_RGBA32:  return "RGBA32";
+        case AIM_PIXFMT_ARGB32:  return "ARGB32";
+        case AIM_PIXFMT_BGRA32:  return "BGRA32";
+        case AIM_PIXFMT_RGB24:   return "RGB24";
+        case AIM_PIXFMT_BGR24:   return "BGR24";
+        case AIM_PIXFMT_RGB16:   return "RGB16";
+        case AIM_PIXFMT_RGB16PC: return "RGB16PC";
+        case AIM_PIXFMT_BGR16:   return "BGR16";
+        case AIM_PIXFMT_BGR16PC: return "BGR16PC";
+        case AIM_PIXFMT_RGB15:   return "RGB15";
+        case AIM_PIXFMT_RGB15PC: return "RGB15PC";
+        case AIM_PIXFMT_BGR15:   return "BGR15";
+        case AIM_PIXFMT_BGR15PC: return "BGR15PC";
+        default:                 return "None (Fallback)";
+    }
+}
+
+void aim_pack_rgba_row(uint8_t *dst, const AimPixel *src, int32_t count, AimNativePixFmt fmt) {
+    if (!dst || !src || count <= 0) return;
+
+#if defined(__mc68000__) || defined(__m68k__)
+    if (fmt == AIM_PIXFMT_ARGB32)  { aim_m68k_pack_argb32_row(dst, src, count);  return; }
+    if (fmt == AIM_PIXFMT_BGRA32)  { aim_m68k_pack_bgra32_row(dst, src, count);  return; }
+    if (fmt == AIM_PIXFMT_RGB16)   { aim_m68k_pack_rgb16_row(dst, src, count);   return; }
+    if (fmt == AIM_PIXFMT_RGB16PC) { aim_m68k_pack_rgb16pc_row(dst, src, count); return; }
+#endif
+
+    switch (fmt) {
+        case AIM_PIXFMT_RGBA32:
+            memcpy(dst, src, (size_t)count * 4U);
+            break;
+        case AIM_PIXFMT_ARGB32:
+            for (int32_t i = 0; i < count; i++) {
+                dst[0] = src[i].a;
+                dst[1] = src[i].r;
+                dst[2] = src[i].g;
+                dst[3] = src[i].b;
+                dst += 4;
+            }
+            break;
+        case AIM_PIXFMT_BGRA32:
+            for (int32_t i = 0; i < count; i++) {
+                dst[0] = src[i].b;
+                dst[1] = src[i].g;
+                dst[2] = src[i].r;
+                dst[3] = src[i].a;
+                dst += 4;
+            }
+            break;
+        case AIM_PIXFMT_RGB24:
+            for (int32_t i = 0; i < count; i++) {
+                dst[0] = src[i].r;
+                dst[1] = src[i].g;
+                dst[2] = src[i].b;
+                dst += 3;
+            }
+            break;
+        case AIM_PIXFMT_BGR24:
+            for (int32_t i = 0; i < count; i++) {
+                dst[0] = src[i].b;
+                dst[1] = src[i].g;
+                dst[2] = src[i].r;
+                dst += 3;
+            }
+            break;
+        case AIM_PIXFMT_RGB16:
+            for (int32_t i = 0; i < count; i++) {
+                uint16_t v = (uint16_t)((((uint16_t)src[i].r & 0xF8U) << 8) |
+                                        (((uint16_t)src[i].g & 0xFCU) << 3) |
+                                        ((uint16_t)src[i].b >> 3));
+                dst[0] = (uint8_t)(v >> 8);
+                dst[1] = (uint8_t)(v & 0xFFU);
+                dst += 2;
+            }
+            break;
+        case AIM_PIXFMT_RGB16PC:
+            for (int32_t i = 0; i < count; i++) {
+                uint16_t v = (uint16_t)((((uint16_t)src[i].r & 0xF8U) << 8) |
+                                        (((uint16_t)src[i].g & 0xFCU) << 3) |
+                                        ((uint16_t)src[i].b >> 3));
+                dst[0] = (uint8_t)(v & 0xFFU);
+                dst[1] = (uint8_t)(v >> 8);
+                dst += 2;
+            }
+            break;
+        case AIM_PIXFMT_BGR16:
+            for (int32_t i = 0; i < count; i++) {
+                uint16_t v = (uint16_t)((((uint16_t)src[i].b & 0xF8U) << 8) |
+                                        (((uint16_t)src[i].g & 0xFCU) << 3) |
+                                        ((uint16_t)src[i].r >> 3));
+                dst[0] = (uint8_t)(v >> 8);
+                dst[1] = (uint8_t)(v & 0xFFU);
+                dst += 2;
+            }
+            break;
+        case AIM_PIXFMT_BGR16PC:
+            for (int32_t i = 0; i < count; i++) {
+                uint16_t v = (uint16_t)((((uint16_t)src[i].b & 0xF8U) << 8) |
+                                        (((uint16_t)src[i].g & 0xFCU) << 3) |
+                                        ((uint16_t)src[i].r >> 3));
+                dst[0] = (uint8_t)(v & 0xFFU);
+                dst[1] = (uint8_t)(v >> 8);
+                dst += 2;
+            }
+            break;
+        case AIM_PIXFMT_RGB15:
+            for (int32_t i = 0; i < count; i++) {
+                uint16_t v = (uint16_t)((((uint16_t)src[i].r & 0xF8U) << 7) |
+                                        (((uint16_t)src[i].g & 0xF8U) << 2) |
+                                        ((uint16_t)src[i].b >> 3));
+                dst[0] = (uint8_t)(v >> 8);
+                dst[1] = (uint8_t)(v & 0xFFU);
+                dst += 2;
+            }
+            break;
+        case AIM_PIXFMT_RGB15PC:
+            for (int32_t i = 0; i < count; i++) {
+                uint16_t v = (uint16_t)((((uint16_t)src[i].r & 0xF8U) << 7) |
+                                        (((uint16_t)src[i].g & 0xF8U) << 2) |
+                                        ((uint16_t)src[i].b >> 3));
+                dst[0] = (uint8_t)(v & 0xFFU);
+                dst[1] = (uint8_t)(v >> 8);
+                dst += 2;
+            }
+            break;
+        case AIM_PIXFMT_BGR15:
+            for (int32_t i = 0; i < count; i++) {
+                uint16_t v = (uint16_t)((((uint16_t)src[i].b & 0xF8U) << 7) |
+                                        (((uint16_t)src[i].g & 0xF8U) << 2) |
+                                        ((uint16_t)src[i].r >> 3));
+                dst[0] = (uint8_t)(v >> 8);
+                dst[1] = (uint8_t)(v & 0xFFU);
+                dst += 2;
+            }
+            break;
+        case AIM_PIXFMT_BGR15PC:
+            for (int32_t i = 0; i < count; i++) {
+                uint16_t v = (uint16_t)((((uint16_t)src[i].b & 0xF8U) << 7) |
+                                        (((uint16_t)src[i].g & 0xF8U) << 2) |
+                                        ((uint16_t)src[i].r >> 3));
+                dst[0] = (uint8_t)(v & 0xFFU);
+                dst[1] = (uint8_t)(v >> 8);
+                dst += 2;
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+bool aim_doc_set_native_format(AimDocument *doc, AimNativePixFmt fmt) {
+    if (!doc) return false;
+    if (fmt == AIM_PIXFMT_NONE || fmt == AIM_PIXFMT_RGBA32) {
+        free(doc->native_display);
+        doc->native_display = NULL;
+        doc->native_fmt     = fmt;
+        doc->native_bpp     = aim_native_pixfmt_bpp(fmt);
+        doc->native_stride  = doc->width * doc->native_bpp;
+        return true;
+    }
+    int32_t bpp = aim_native_pixfmt_bpp(fmt);
+    if (bpp <= 0) return false;
+    if (doc->native_fmt == fmt && doc->native_display &&
+        doc->native_bpp == bpp && doc->native_stride == doc->width * bpp) {
+        return true;
+    }
+    size_t sz = (size_t)doc->width * (size_t)doc->height * (size_t)bpp;
+    uint8_t *buf = (uint8_t *)malloc(sz > 0 ? sz : 1U);
+    if (!buf) {
+        free(doc->native_display);
+        doc->native_display = NULL;
+        doc->native_fmt     = fmt; /* Remember requested fmt so caller doesn't retry malloc every frame */
+        doc->native_bpp     = 0;
+        doc->native_stride  = 0;
+        return false;
+    }
+    free(doc->native_display);
+    doc->native_display = buf;
+    doc->native_fmt     = fmt;
+    doc->native_bpp     = bpp;
+    doc->native_stride  = doc->width * bpp;
+    if (doc->display && doc->width > 0 && doc->height > 0) {
+        for (int32_t y = 0; y < doc->height; y++) {
+            aim_pack_rgba_row(doc->native_display + (size_t)y * (size_t)doc->native_stride,
+                              doc->display + (size_t)y * (size_t)doc->width,
+                              doc->width, fmt);
+        }
+    }
+    return true;
 }
 
 /* ---------- Selection Mask Operations ---------- */

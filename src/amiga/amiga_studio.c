@@ -361,10 +361,10 @@ static void nav_pan_to_mouse(AmigaApp *app, WORD mx, WORD my) {
     int32_t vox, voy, vw, vh;
     amiga_canvas_viewport_rect(app, app->win_canvas, &vox, &voy, &vw, &vh);
     int32_t z = app->editor.zoom_pct > 0 ? app->editor.zoom_pct : 100;
-    app->editor.pan_x = (vw / 2) - (cx_doc * z) / 100;
-    app->editor.pan_y = (vh / 2) - (cy_doc * z) / 100;
+    int32_t nx = (vw / 2) - (cx_doc * z) / 100;
+    int32_t ny = (vh / 2) - (cy_doc * z) / 100;
+    amiga_canvas_set_pan(app, nx, ny);
     amiga_canvas_sync_scrollbars(app);
-    amiga_canvas_redraw_all(app);
 }
 
 void amiga_navigator_handle_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD mx, WORD my) {

@@ -34,6 +34,7 @@ typedef struct AimPrefs {
     bool snap_guides;
     bool show_pixel_grid;
     bool show_status_bar;
+    bool native_rtg_blit;     /* Use screen-native RTG pixel format + hardware ClipBlit panning */
     char recent_files[AIM_MAX_RECENT][256];
     int32_t recent_count;
     bool valid;

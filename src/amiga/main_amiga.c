@@ -139,16 +139,24 @@ static void handle_app_messages(AmigaApp *app) {
                 if (arg->wa_Name && arg->wa_Name[0]) {
                     AddPart((STRPTR)path, arg->wa_Name, sizeof(path));
                 }
+                amiga_busy_begin(app, NULL, "Loading dropped file...");
                 AimDocument *loaded = aim_io_load(path, NULL);
                 if (loaded) {
+                    amiga_busy_set_msg(app, "Rendering canvas...");
                     if (amiga_mdi_open_doc(app, loaded) < 0) {
                         aim_editor_set_doc(&app->editor, loaded);
                         if (app->active_doc_slot >= 0) app->docs[app->active_doc_slot].doc = loaded;
+                        if (app->prefs.native_rtg_blit && app->rtg_native_fmt != AIM_PIXFMT_NONE) {
+                            aim_doc_set_native_format(loaded, app->rtg_native_fmt);
+                        }
                         amiga_panels_sync_layers(app);
                         amiga_canvas_sync_scrollbars(app);
                         amiga_canvas_redraw_all(app);
                     }
+                    amiga_busy_end(app, NULL);
                     amiga_record_recent_file(app, path);
+                } else {
+                    amiga_busy_end(app, NULL);
                 }
             }
         }
@@ -270,9 +278,9 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
             app->pan_orig_y = app->editor.pan_y;
             return;
         } else if (cl == IDCMP_MOUSEMOVE && app->panning) {
-            app->editor.pan_x = app->pan_orig_x + (mx - app->pan_start_mx);
-            app->editor.pan_y = app->pan_orig_y + (my - app->pan_start_my);
-            amiga_canvas_redraw_all(app);
+            amiga_canvas_set_pan(app,
+                                 app->pan_orig_x + (mx - app->pan_start_mx),
+                                 app->pan_orig_y + (my - app->pan_start_my));
             return;
         } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTUP && app->panning) {
             app->panning = FALSE;

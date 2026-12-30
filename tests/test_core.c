@@ -2212,6 +2212,138 @@ static void test_module7_studio_ui_ergonomics(void) {
     printf("  [PASS] Module 7: Guides/Snap, Multi-Step Undo Jump, Zoom Fit (12..800%%) & UI Theme Prefs\n");
 }
 
+static void test_module8_1_native_rtg_packing(void) {
+    /* 1. Verify exact bit/byte layout of all 13 AimNativePixFmt row packers */
+    AimPixel px[3] = {
+        aim_rgba(0xF8, 0xFC, 0xF8, 0xFF), /* All 5/6/5 bits set -> 0xFFFF in 16-bit, 0x7FFF in 15-bit */
+        aim_rgba(0x12, 0x34, 0x56, 0x78), /* Distinct bytes to catch any channel/endian swap */
+        aim_rgba(0xFF, 0x00, 0x00, 0xFF)  /* Pure red -> RGB16=0xF800, RGB16PC=0x00,0xF8 */
+    };
+    uint8_t out[16];
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_RGBA32);
+    EXPECT(out[4] == 0x12 && out[5] == 0x34 && out[6] == 0x56 && out[7] == 0x78, "RGBA32 pack exact");
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_ARGB32);
+    EXPECT(out[4] == 0x78 && out[5] == 0x12 && out[6] == 0x34 && out[7] == 0x56, "ARGB32 pack exact");
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_BGRA32);
+    EXPECT(out[4] == 0x56 && out[5] == 0x34 && out[6] == 0x12 && out[7] == 0x78, "BGRA32 pack exact");
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_RGB24);
+    EXPECT(out[3] == 0x12 && out[4] == 0x34 && out[5] == 0x56, "RGB24 pack exact");
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_BGR24);
+    EXPECT(out[3] == 0x56 && out[4] == 0x34 && out[5] == 0x12, "BGR24 pack exact");
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_RGB16);
+    EXPECT(out[0] == 0xFF && out[1] == 0xFF && out[4] == 0xF8 && out[5] == 0x00, "RGB16 BE pack exact");
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_RGB16PC);
+    EXPECT(out[0] == 0xFF && out[1] == 0xFF && out[4] == 0x00 && out[5] == 0xF8, "RGB16PC LE pack exact");
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_BGR16);
+    EXPECT(out[4] == 0x00 && out[5] == 0x1F, "BGR16 BE pure red -> low 5 bits");
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_BGR16PC);
+    EXPECT(out[4] == 0x1F && out[5] == 0x00, "BGR16PC LE pure red exact");
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_RGB15);
+    EXPECT(out[0] == 0x7F && out[1] == 0xFF && out[4] == 0x7C && out[5] == 0x00, "RGB15 BE pack exact");
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_RGB15PC);
+    EXPECT(out[0] == 0xFF && out[1] == 0x7F && out[4] == 0x00 && out[5] == 0x7C, "RGB15PC LE pack exact");
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_BGR15);
+    EXPECT(out[4] == 0x00 && out[5] == 0x1F, "BGR15 BE pack exact");
+
+    aim_pack_rgba_row(out, px, 3, AIM_PIXFMT_BGR15PC);
+    EXPECT(out[4] == 0x1F && out[5] == 0x00, "BGR15PC LE pack exact");
+
+    /* 2. Document live native_display sync across dirty-tile compositing, format switch & resize */
+    AimDocument *doc = aim_doc_create(80, 64, true);
+    EXPECT(aim_doc_set_native_format(doc, AIM_PIXFMT_RGB16PC), "Attach RGB16PC native buffer");
+    EXPECT(doc->native_display != NULL && doc->native_bpp == 2 && doc->native_stride == 160,
+           "Native RGB16PC stride & bpp match");
+    /* White background -> 0xFF, 0xFF */
+    EXPECT(doc->native_display[0] == 0xFF && doc->native_display[1] == 0xFF,
+           "Initial white background packed into native_display");
+
+    /* Paint pure red pixel at (10, 12), composite dirty tile, confirm native_display updated live */
+    aim_layer_set_pixel(doc->layers[0], 10, 12, aim_rgba(255, 0, 0, 255));
+    aim_doc_mark_dirty(doc, aim_rect_make(10, 12, 1, 1));
+    aim_doc_composite(doc);
+    const uint8_t *rp = doc->native_display + (size_t)12 * (size_t)doc->native_stride + (size_t)10 * 2U;
+    EXPECT(rp[0] == 0x00 && rp[1] == 0xF8, "Dirty-tile composite updated RGB16PC native pixel in-cache");
+
+    /* Switch to BGRA32 & resize canvas -> verify reallocation & repack */
+    EXPECT(aim_doc_set_native_format(doc, AIM_PIXFMT_BGRA32), "Switch native buffer to BGRA32");
+    const uint8_t *bp = doc->native_display + (size_t)12 * (size_t)doc->native_stride + (size_t)10 * 4U;
+    EXPECT(bp[0] == 0x00 && bp[1] == 0x00 && bp[2] == 0xFF && bp[3] == 0xFF, "BGRA32 repacked cleanly");
+    EXPECT(aim_doc_resize_surfaces(doc, 96, 48), "Resize document surfaces with active native_display");
+    EXPECT(doc->native_display != NULL && doc->native_stride == 96 * 4, "Native display resized cleanly");
+    aim_doc_destroy(doc);
+
+    /* 3. Regression test: partial-tile viewport strips after Move + Undo must NEVER leave stale tile slivers */
+    {
+        AimDocument *pdoc = aim_doc_create(256, 192, false);
+        aim_doc_set_native_format(pdoc, AIM_PIXFMT_RGB16PC);
+        for (int32_t y = 0; y < 192; y++) {
+            for (int32_t x = 0; x < 256; x++) {
+                aim_layer_set_pixel(pdoc->layers[0], x, y,
+                                    aim_rgba((uint8_t)x, (uint8_t)y, (uint8_t)((x + y) & 255), 255));
+            }
+        }
+        aim_doc_mark_all_dirty(pdoc);
+        aim_doc_composite(pdoc);
+
+        /* Snapshot expected reference display & native_display */
+        size_t dbytes = (size_t)256 * 192 * sizeof(AimPixel);
+        size_t nbytes = (size_t)256 * 192 * 2U;
+        AimPixel *ref_disp = (AimPixel *)malloc(dbytes);
+        uint8_t  *ref_nat  = (uint8_t *)malloc(nbytes);
+        memcpy(ref_disp, pdoc->display, dbytes);
+        memcpy(ref_nat,  pdoc->native_display, nbytes);
+
+        /* Move layer 0, draft-composite a mid-tile viewport, then Undo */
+        aim_doc_undo_begin_offset(pdoc, 0, "Move");
+        aim_doc_set_layer_offset(pdoc, 0, 24, 16);
+        aim_doc_composite_viewport(pdoc, aim_rect_make(0, 0, 140, 100), true);
+        aim_doc_undo_commit(pdoc);
+        EXPECT(aim_doc_undo(pdoc), "Undo layer move");
+
+        /* Composite initial viewport cutting mid-tile, then pan across entire doc in thin 8px strips */
+        aim_doc_composite_viewport(pdoc, aim_rect_make(0, 0, 140, 100), false);
+        for (int32_t sx = 140; sx < 256; sx += 8) {
+            aim_doc_composite_viewport(pdoc, aim_rect_make(sx, 0, 8, 100), false);
+        }
+        for (int32_t sy = 100; sy < 192; sy += 8) {
+            aim_doc_composite_viewport(pdoc, aim_rect_make(0, sy, 256, 8), false);
+        }
+
+        EXPECT(memcmp(pdoc->display, ref_disp, dbytes) == 0,
+               "Partial-tile pan strips after Move+Undo match full composite bit-for-bit (display)");
+        EXPECT(memcmp(pdoc->native_display, ref_nat, nbytes) == 0,
+               "Partial-tile pan strips after Move+Undo match full composite bit-for-bit (native_display)");
+        EXPECT(aim_rect_empty(pdoc->dirty), "doc->dirty cleared once all dirty tiles are composited");
+        free(ref_disp);
+        free(ref_nat);
+        aim_doc_destroy(pdoc);
+    }
+
+    /* 4. Prefs persistence for native_rtg_blit */
+    AimPrefs p1, p2;
+    aim_prefs_defaults(&p1);
+    EXPECT(p1.native_rtg_blit == true, "native_rtg_blit defaults to enabled");
+    p1.native_rtg_blit = false;
+    EXPECT(aim_prefs_save(&p1, "/tmp/aim_m81_prefs.cfg"), "Save native_rtg_blit pref");
+    EXPECT(aim_prefs_load(&p2, "/tmp/aim_m81_prefs.cfg"), "Load native_rtg_blit pref");
+    remove("/tmp/aim_m81_prefs.cfg");
+    EXPECT(p2.native_rtg_blit == false, "native_rtg_blit persisted across prefs roundtrip");
+
+    printf("  [PASS] Module 8.1: Screen-Native RTG Pixel Packers (13 formats), Live Tile Sync & Prefs\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -2233,6 +2365,7 @@ int main(void) {
     test_module5_transforms_filters_generators();
     test_module6_formats_clipboard_palette_psd();
     test_module7_studio_ui_ergonomics();
+    test_module8_1_native_rtg_packing();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

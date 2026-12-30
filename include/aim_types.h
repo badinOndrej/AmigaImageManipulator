@@ -213,6 +213,24 @@ static inline AimRect aim_rect_intersect(AimRect a, AimRect b) {
     return aim_rect_make(x0, y0, x1 - x0, y1 - y0);
 }
 
+/* Portable screen-native RTG pixel formats (maps 1:1 to CyberGraphX/Picasso96 PIXFMT_*) */
+typedef enum AimNativePixFmt {
+    AIM_PIXFMT_NONE = 0,
+    AIM_PIXFMT_RGBA32,
+    AIM_PIXFMT_ARGB32,
+    AIM_PIXFMT_BGRA32,
+    AIM_PIXFMT_RGB24,
+    AIM_PIXFMT_BGR24,
+    AIM_PIXFMT_RGB16,
+    AIM_PIXFMT_RGB16PC,
+    AIM_PIXFMT_BGR16,
+    AIM_PIXFMT_BGR16PC,
+    AIM_PIXFMT_RGB15,
+    AIM_PIXFMT_RGB15PC,
+    AIM_PIXFMT_BGR15,
+    AIM_PIXFMT_BGR15PC
+} AimNativePixFmt;
+
 const char *aim_blend_mode_name(AimBlendMode mode);
 const char *aim_tool_name(AimToolType tool);
 

@@ -87,6 +87,12 @@ typedef struct AimDocument {
     AimPixel *composite;
     AimPixel *display;
 
+    /* Optional screen-native RTG display buffer (packed in-cache per composited tile) */
+    AimNativePixFmt native_fmt;
+    uint8_t *native_display;
+    int32_t native_bpp;
+    int32_t native_stride;
+
     /* 64x64 Tiled Dirty-Region Tracker & Split-Stack Composite Cache */
     AimRect dirty;
     int32_t tile_cols;
@@ -179,6 +185,12 @@ void aim_doc_get_cache_stats(const AimDocument *doc, uint32_t *hits, uint32_t *m
 bool aim_doc_resize_surfaces(AimDocument *doc, int32_t new_w, int32_t new_h);
 AimRect aim_doc_composite(AimDocument *doc);
 AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool half_y);
+
+/* Screen-native RTG pixel format packing & per-document native display cache */
+int32_t     aim_native_pixfmt_bpp(AimNativePixFmt fmt);
+const char *aim_native_pixfmt_name(AimNativePixFmt fmt);
+void        aim_pack_rgba_row(uint8_t *dst, const AimPixel *src, int32_t count, AimNativePixFmt fmt);
+bool        aim_doc_set_native_format(AimDocument *doc, AimNativePixFmt fmt);
 
 /* Selection API (modifiers, grow/shrink/border/smooth, layer alpha & Quick Mask) */
 void aim_doc_set_selection(AimDocument *doc, AimRect rect);

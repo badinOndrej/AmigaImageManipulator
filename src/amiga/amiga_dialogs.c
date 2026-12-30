@@ -854,6 +854,7 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
 
     while (!done) {
         if (apply_preview) {
+            amiga_busy_begin(app, dlg, title);
             if (pivot_drawn) {
                 amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
                 pivot_drawn = FALSE;
@@ -871,6 +872,7 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                 amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
                 pivot_drawn = TRUE;
             }
+            amiga_busy_end(app, dlg);
             apply_preview = FALSE;
             apply_draft = FALSE;
         } else if (apply_draft && dp.active) {
@@ -1090,10 +1092,14 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
     free(backup);
 
     if (ok) {
+        amiga_busy_begin(app, NULL, title);
         apply_filter_kind(app, doc, kind, vals, mode_flag, pivot_x, pivot_y);
         amiga_panels_sync_layers(app);
+        amiga_canvas_flush_dirty(app);
+        amiga_busy_end(app, NULL);
+    } else {
+        amiga_canvas_flush_dirty(app);
     }
-    amiga_canvas_flush_dirty(app);
 }
 
 void amiga_dialog_gaussian_blur(AmigaApp *app)       { run_slider_filter_dialog(app, FDLG_BLUR); }
@@ -1652,10 +1658,14 @@ void amiga_dialog_rotate_layer(AmigaApp *app) {
     layer_geom_free(&bak);
 
     if (ok && angle_deg != 0) {
+        amiga_busy_begin(app, NULL, "Rotating layer...");
         aim_transform_rotate_layer_free(doc, doc->active_layer, angle_deg * 10);
         amiga_panels_sync_layers(app);
+        amiga_canvas_flush_dirty(app);
+        amiga_busy_end(app, NULL);
+    } else {
+        amiga_canvas_flush_dirty(app);
     }
-    amiga_canvas_flush_dirty(app);
 }
 
 /* ---------- 2. Scale Layer Dialog (Incremental + Arbitrary W/H + Live Preview) ---------- */
@@ -1903,10 +1913,14 @@ void amiga_dialog_scale_layer(AmigaApp *app) {
     layer_geom_free(&bak);
 
     if (ok && (cur_w != orig_w || cur_h != orig_h)) {
+        amiga_busy_begin(app, NULL, "Scaling layer...");
         aim_transform_scale_layer(doc, doc->active_layer, cur_w, cur_h, bicubic != FALSE);
         amiga_panels_sync_layers(app);
+        amiga_canvas_flush_dirty(app);
+        amiga_busy_end(app, NULL);
+    } else {
+        amiga_canvas_flush_dirty(app);
     }
-    amiga_canvas_flush_dirty(app);
 }
 
 /* ---------- 3. Arbitrary Resize Image Dialog ---------- */
@@ -2093,6 +2107,7 @@ void amiga_dialog_resize_image(AmigaApp *app) {
     FreeGadgets(glist);
 
     if (ok && (cur_w != orig_w || cur_h != orig_h)) {
+        amiga_busy_begin(app, NULL, "Resizing image...");
         bool res = bicubic ? aim_transform_resize_image_bicubic(doc, cur_w, cur_h)
                            : aim_transform_resize_image(doc, cur_w, cur_h);
         if (res) {
@@ -2101,6 +2116,7 @@ void amiga_dialog_resize_image(AmigaApp *app) {
             amiga_canvas_update_title(app);
             amiga_canvas_redraw_all(app);
         }
+        amiga_busy_end(app, NULL);
     }
 }
 
@@ -2349,6 +2365,7 @@ void amiga_dialog_drop_shadow(AmigaApp *app) {
     BOOL apply_preview = TRUE, ok = FALSE, done = FALSE;
     while (!done) {
         if (apply_preview) {
+            amiga_busy_begin(app, dlg, "Drop Shadow...");
             restore_active_layer(doc, backup, nb);
             int32_t sp = doc->undo_pos, sc = doc->undo_count;
             AimPixel sh_col = use_fg ? app->editor.fg_color : aim_rgba(0, 0, 0, 255);
@@ -2357,6 +2374,7 @@ void amiga_dialog_drop_shadow(AmigaApp *app) {
             aim_filter_drop_shadow(doc, vals[0], vals[1], vals[2] * 128, op, sh_col, false);
             if (doc->undo_pos > sp) { doc->undo_pos = sp; doc->undo_count = sc; }
             amiga_canvas_flush_dirty(app);
+            amiga_busy_end(app, dlg);
             apply_preview = FALSE;
         }
 
@@ -2423,12 +2441,16 @@ void amiga_dialog_drop_shadow(AmigaApp *app) {
     free(backup);
 
     if (ok) {
+        amiga_busy_begin(app, NULL, "Applying Drop Shadow...");
         AimPixel sh_col = use_fg ? app->editor.fg_color : aim_rgba(0, 0, 0, 255);
         uint8_t op = (uint8_t)((vals[3] * 255) / 100);
         aim_filter_drop_shadow(doc, vals[0], vals[1], vals[2] * 128, op, sh_col, new_layer != FALSE);
         amiga_panels_sync_layers(app);
+        amiga_canvas_flush_dirty(app);
+        amiga_busy_end(app, NULL);
+    } else {
+        amiga_canvas_flush_dirty(app);
     }
-    amiga_canvas_flush_dirty(app);
 }
 
 /* ==================== Brush Dynamics Dialog (Module 2) ==================== */
@@ -4279,8 +4301,12 @@ void amiga_dialog_free_transform(AmigaApp *app) {
     free(orig_msk);
 
     if (ok) {
+        amiga_busy_begin(app, NULL, "Applying Free Transform...");
         aim_transform_quad_warp(doc, doc->active_layer, corners, true);
         amiga_panels_sync_layers(app);
+        amiga_canvas_flush_dirty(app);
+        amiga_busy_end(app, NULL);
+        return;
     } else {
         aim_doc_invalidate_caches(doc);
         aim_doc_mark_all_dirty(doc);
@@ -4826,7 +4852,10 @@ void amiga_dialog_export_options(AmigaApp *app, AimFileFormat fmt) {
 
     char path[256];
     if (amiga_asl_request_file(app, asl_title, TRUE, def_file, path, sizeof(path))) {
-        if (aim_io_save_ex(doc, path, fmt, o) != AIM_OK) {
+        amiga_busy_begin(app, NULL, "Exporting image...");
+        AimError err = aim_io_save_ex(doc, path, fmt, o);
+        amiga_busy_end(app, NULL);
+        if (err != AIM_OK) {
             amiga_show_message(app, "Export Failed", "Could not write exported image file.");
         }
     }

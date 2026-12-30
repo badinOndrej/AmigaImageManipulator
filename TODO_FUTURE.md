@@ -85,9 +85,9 @@ Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM
 ## 8. Deep 68040 / 68060 & RTG Performance Optimization (Planned)
 Target: substantially lower Fast RAM and Zorro/RTG bus pressure to improve interactive responsiveness on real 25 MHz 68040 and 50 MHz 68060 RTG systems.
 
-### 8.1 RTG Blitter & Native Pixel Format
-- [ ] **Screen-Native RTG Display Buffer**: Query `GetCyberMapAttr(..., CYBRMATTR_PIXFMT)` once per screen and pack the final composited + checkerboard output directly into the screen's native format (`RGB16` / `RGB16PC` 565, `ARGB32`, `BGRA32`, etc.) instead of always calling `WritePixelArray(..., RECTFMT_RGBA)` — eliminating per-pixel CPU format conversion in CyberGraphX/Picasso96 and halving Zorro VRAM bus bandwidth on 16-bit RTG screens.
-- [ ] **Hardware-Accelerated Panning (`ScrollRasterBF` / VRAM Backing Bitmap)**: Shift existing on-screen pixels inside RTG VRAM during canvas panning and only composite/upload the newly exposed edge strip instead of re-blitting the full viewport.
+### 8.1 RTG Blitter & Native Pixel Format (Completed)
+- [x] **Screen-Native RTG Display Buffer**: Query `GetCyberMapAttr(..., CYBRMATTR_PIXFMT)` once per screen and pack the final composited + checkerboard output directly into the screen's native format (`RGB16` / `RGB16PC` 565, `ARGB32`, `BGRA32`, etc.) instead of always calling `WritePixelArray(..., RECTFMT_RGBA)` — eliminating per-pixel CPU format conversion in CyberGraphX/Picasso96 and halving Zorro VRAM bus bandwidth on 16-bit RTG screens.
+- [x] **Hardware-Accelerated Panning (`ScrollRasterBF` / VRAM Backing Bitmap)**: Shift existing on-screen pixels inside RTG VRAM during canvas panning (`ClipBlit`) and only composite/upload the newly exposed edge strip instead of re-blitting the full viewport.
 
 ### 8.2 L1 Cache & Compositor Bandwidth
 - [ ] **L1-Cache-Sized Micro-Tile Compositing**: Shrink compositor working tiles from 64×64 (16 KB, overflows 68040 4 KB / 68060 8 KB D-cache) to 32×16 (2 KB) or 32×32 (4 KB) in a single L1-resident scratch buffer, running all layers + checkerboard + native RTG format packing before writing out once.
@@ -105,6 +105,7 @@ Target: substantially lower Fast RAM and Zorro/RTG bus pressure to improve inter
 - [ ] **O(1) 3-Pass Sliding-Window Box Blur**: Replace `O(W × H × R)` direct Gaussian blur with a 3-pass sliding-window box blur (`O(W × H)` constant time independent of radius, ~5×–15× faster at medium/large radii).
 
 ### 8.4 Interactive Responsiveness & Perceived Speed
+- [x] **Native AmigaOS Wait Indicators (Busy Pointer + Status Bar/Title Feedback)**: Display the native AmigaOS 3.0+ `WA_BusyPointer` stopwatch cursor across all AIM windows plus a live `"Working: ..."` status bar/title-bar banner during file Open/Save/Export, heavy filters, transforms, flatten/merge, and Undo/Redo.
 - [ ] **`IDCMP_MOUSEMOVE` Event Coalescing**: Drain queued mouse-move events before compositing/blitting during layer drags, panning, and filter slider scrubs (still recording intermediate stroke segments for brushes) so slow CPUs never accumulate input lag.
 - [ ] **Half-Resolution Working Proxy When Zoomed Out (≤ 50%)**: Composite at half resolution (stride 2) during interactive drags/strokes when viewing large canvases at ≤ 50% zoom, then refine full-res on mouse-up (~4× speedup on large images).
 - [ ] **Viewport-Clipped Lazy Compositing**: Strictly clip interactive dirty compositing to tiles intersecting the visible window viewport, deferring off-screen dirty tiles until scrolled into view or saved/exported.

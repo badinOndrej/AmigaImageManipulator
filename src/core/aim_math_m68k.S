@@ -17,6 +17,10 @@
         .globl  _aim_m68k_blend_normal_255_row
         .globl  _aim_m68k_checker_row
         .globl  _aim_m68k_blend_multiply_row
+        .globl  _aim_m68k_pack_argb32_row
+        .globl  _aim_m68k_pack_bgra32_row
+        .globl  _aim_m68k_pack_rgb16_row
+        .globl  _aim_m68k_pack_rgb16pc_row
 
 /* ============================================================================
  * void aim_m68k_blend_normal_255_row(AimPixel *dst, const AimPixel *src, int32_t count)
@@ -504,4 +508,116 @@ _aim_m68k_blend_multiply_row:
         bpl.w   .bm_loop
         movem.l (%sp)+, %d2-%d7/%a2-%a3
 .bm_ret:
+        rts
+
+
+/* ============================================================================
+ * Screen-Native RTG Row Packers (Module 8.1)
+ *   void aim_m68k_pack_argb32_row(uint8_t *dst, const AimPixel *src, int32_t count)
+ *   void aim_m68k_pack_bgra32_row(uint8_t *dst, const AimPixel *src, int32_t count)
+ *   void aim_m68k_pack_rgb16_row(uint8_t *dst, const AimPixel *src, int32_t count)
+ *   void aim_m68k_pack_rgb16pc_row(uint8_t *dst, const AimPixel *src, int32_t count)
+ *
+ * Pure 68020+ integer registers, zero FPU opcodes, 0-LSB bit-exact with C.
+ * ============================================================================ */
+
+_aim_m68k_pack_argb32_row:
+        move.l  12(%sp), %d1
+        ble.s   .pa_ret
+        move.l  4(%sp), %a0             /* dst */
+        move.l  8(%sp), %a1             /* src */
+        subq.l  #1, %d1
+.pa_loop:
+        move.l  (%a1)+, %d0             /* 0xRRGGBBAA */
+        ror.l   #8, %d0                 /* 0xAARRGGBB */
+        move.l  %d0, (%a0)+
+        dbf     %d1, .pa_loop
+        sub.l   #0x10000, %d1
+        bpl.s   .pa_loop
+.pa_ret:
+        rts
+
+_aim_m68k_pack_bgra32_row:
+        move.l  12(%sp), %d0
+        ble.s   .pb_ret
+        move.l  %d2, -(%sp)
+        move.l  4+4(%sp), %a0           /* dst */
+        move.l  4+8(%sp), %a1           /* src */
+        move.l  %d0, %d2
+        subq.l  #1, %d2
+.pb_loop:
+        move.l  (%a1)+, %d0             /* 0xRRGGBBAA */
+        move.b  %d0, %d1                /* d1.b = AA */
+        lsr.l   #8, %d0                 /* 0x00RRGGBB */
+        rol.w   #8, %d0                 /* 0x00RRBBGG */
+        swap    %d0                     /* 0xBBGG00RR */
+        lsl.w   #8, %d0                 /* 0xBBGGRR00 */
+        move.b  %d1, %d0                /* 0xBBGGRRAA */
+        move.l  %d0, (%a0)+
+        dbf     %d2, .pb_loop
+        sub.l   #0x10000, %d2
+        bpl.s   .pb_loop
+        move.l  (%sp)+, %d2
+.pb_ret:
+        rts
+
+_aim_m68k_pack_rgb16_row:
+        move.l  12(%sp), %d0
+        ble.s   .p16_ret
+        movem.l %d2-%d3, -(%sp)         /* 8 bytes pushed */
+        move.l  8+4(%sp), %a0           /* dst */
+        move.l  8+8(%sp), %a1           /* src */
+        move.l  8+12(%sp), %d3          /* count */
+        subq.l  #1, %d3
+.p16_loop:
+        move.l  (%a1)+, %d0             /* 0xRRGGBBAA */
+        lsr.l   #8, %d0                 /* 0x00RRGGBB */
+        move.w  %d0, %d1                /* 0xGGBB */
+        lsr.w   #3, %d1
+        and.w   #0x001F, %d1            /* B5 */
+        move.w  %d0, %d2                /* 0xGGBB */
+        lsr.w   #5, %d2
+        and.w   #0x07E0, %d2            /* G6 << 5 */
+        or.w    %d2, %d1
+        swap    %d0                     /* 0x00RR */
+        lsl.w   #8, %d0
+        and.w   #0xF800, %d0            /* R5 << 11 */
+        or.w    %d0, %d1                /* RRRRRGGGGGGBBBBB (BE) */
+        move.w  %d1, (%a0)+
+        dbf     %d3, .p16_loop
+        sub.l   #0x10000, %d3
+        bpl.s   .p16_loop
+        movem.l (%sp)+, %d2-%d3
+.p16_ret:
+        rts
+
+_aim_m68k_pack_rgb16pc_row:
+        move.l  12(%sp), %d0
+        ble.s   .p16p_ret
+        movem.l %d2-%d3, -(%sp)         /* 8 bytes pushed */
+        move.l  8+4(%sp), %a0           /* dst */
+        move.l  8+8(%sp), %a1           /* src */
+        move.l  8+12(%sp), %d3          /* count */
+        subq.l  #1, %d3
+.p16p_loop:
+        move.l  (%a1)+, %d0             /* 0xRRGGBBAA */
+        lsr.l   #8, %d0                 /* 0x00RRGGBB */
+        move.w  %d0, %d1                /* 0xGGBB */
+        lsr.w   #3, %d1
+        and.w   #0x001F, %d1            /* B5 */
+        move.w  %d0, %d2                /* 0xGGBB */
+        lsr.w   #5, %d2
+        and.w   #0x07E0, %d2            /* G6 << 5 */
+        or.w    %d2, %d1
+        swap    %d0                     /* 0x00RR */
+        lsl.w   #8, %d0
+        and.w   #0xF800, %d0            /* R5 << 11 */
+        or.w    %d0, %d1
+        rol.w   #8, %d1                 /* Byte-swap for PC little-endian RGB16PC */
+        move.w  %d1, (%a0)+
+        dbf     %d3, .p16p_loop
+        sub.l   #0x10000, %d3
+        bpl.s   .p16p_loop
+        movem.l (%sp)+, %d2-%d3
+.p16p_ret:
         rts

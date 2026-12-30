@@ -208,6 +208,58 @@ static bool verify_m68k_asm_bit_exact(void) {
         }
     }
 
+    /* 4. Native RTG Row Packers (ARGB32, BGRA32, RGB16, RGB16PC) vs exact C reference */
+    {
+        uint8_t *p_asm = (uint8_t *)malloc((size_t)N * 4U);
+        uint8_t *p_ref = (uint8_t *)malloc((size_t)N * 4U);
+        if (!p_asm || !p_ref) { free(p_asm); free(p_ref); free(src); free(d_asm); free(d_ref); return false; }
+
+        aim_pack_rgba_row(p_asm, src, N, AIM_PIXFMT_ARGB32);
+        for (int i = 0; i < N; i++) {
+            p_ref[i*4+0] = src[i].a; p_ref[i*4+1] = src[i].r; p_ref[i*4+2] = src[i].g; p_ref[i*4+3] = src[i].b;
+        }
+        if (memcmp(p_asm, p_ref, (size_t)N * 4U) != 0) {
+            printf("ERROR: aim_m68k_pack_argb32_row mismatch!\n");
+            free(p_asm); free(p_ref); free(src); free(d_asm); free(d_ref); return false;
+        }
+
+        aim_pack_rgba_row(p_asm, src, N, AIM_PIXFMT_BGRA32);
+        for (int i = 0; i < N; i++) {
+            p_ref[i*4+0] = src[i].b; p_ref[i*4+1] = src[i].g; p_ref[i*4+2] = src[i].r; p_ref[i*4+3] = src[i].a;
+        }
+        if (memcmp(p_asm, p_ref, (size_t)N * 4U) != 0) {
+            printf("ERROR: aim_m68k_pack_bgra32_row mismatch!\n");
+            free(p_asm); free(p_ref); free(src); free(d_asm); free(d_ref); return false;
+        }
+
+        aim_pack_rgba_row(p_asm, src, N, AIM_PIXFMT_RGB16);
+        for (int i = 0; i < N; i++) {
+            uint16_t v = (uint16_t)((((uint16_t)src[i].r & 0xF8U) << 8) |
+                                    (((uint16_t)src[i].g & 0xFCU) << 3) |
+                                    ((uint16_t)src[i].b >> 3));
+            p_ref[i*2+0] = (uint8_t)(v >> 8); p_ref[i*2+1] = (uint8_t)(v & 0xFFU);
+        }
+        if (memcmp(p_asm, p_ref, (size_t)N * 2U) != 0) {
+            printf("ERROR: aim_m68k_pack_rgb16_row mismatch!\n");
+            free(p_asm); free(p_ref); free(src); free(d_asm); free(d_ref); return false;
+        }
+
+        aim_pack_rgba_row(p_asm, src, N, AIM_PIXFMT_RGB16PC);
+        for (int i = 0; i < N; i++) {
+            uint16_t v = (uint16_t)((((uint16_t)src[i].r & 0xF8U) << 8) |
+                                    (((uint16_t)src[i].g & 0xFCU) << 3) |
+                                    ((uint16_t)src[i].b >> 3));
+            p_ref[i*2+0] = (uint8_t)(v & 0xFFU); p_ref[i*2+1] = (uint8_t)(v >> 8);
+        }
+        if (memcmp(p_asm, p_ref, (size_t)N * 2U) != 0) {
+            printf("ERROR: aim_m68k_pack_rgb16pc_row mismatch!\n");
+            free(p_asm); free(p_ref); free(src); free(d_asm); free(d_ref); return false;
+        }
+
+        free(p_asm);
+        free(p_ref);
+    }
+
     free(src); free(d_asm); free(d_ref);
     return true;
 }

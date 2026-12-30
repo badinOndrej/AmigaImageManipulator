@@ -242,6 +242,7 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Force Integer (68020)", NULL, 0, 0, (APTR)MID_ENG_INT },
     { NM_ITEM,  (STRPTR)"Force Hardware FPU",    NULL, 0, 0, (APTR)MID_ENG_FPU },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Toggle Native RTG Blit",NULL, 0, 0, (APTR)MID_ENG_NATIVE_RTG },
     { NM_ITEM,  (STRPTR)"Toggle Tablet Pressure",NULL, 0, 0, (APTR)MID_ENG_TABLET },
     { NM_ITEM,  (STRPTR)"Undo RAM Budget (Cycle)",NULL,0, 0, (APTR)MID_ENG_UNDO_BUDGET },
     { NM_ITEM,  (STRPTR)"Toggle Undo Disk Swap (T:)",NULL,0,0,(APTR)MID_ENG_UNDO_SWAP },
@@ -410,7 +411,10 @@ BOOL amiga_confirm_close_doc(AmigaApp *app, int32_t slot_idx) {
         if (!amiga_asl_request_file(app, "Save .AIM Layered Project", TRUE, def, save_path, sizeof(save_path))) {
             return FALSE;
         }
-        if (aim_io_save(s->doc, save_path, AIM_FMT_AIM) != AIM_OK) {
+        amiga_busy_begin(app, NULL, "Saving .AIM project...");
+        AimError serr = aim_io_save(s->doc, save_path, AIM_FMT_AIM);
+        amiga_busy_end(app, NULL);
+        if (serr != AIM_OK) {
             amiga_show_message(app, "Save Failed", "Could not save .AIM project file.");
             return FALSE;
         }
@@ -675,33 +679,44 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             if (!amiga_confirm_close_doc(app, app->active_doc_slot)) break;
             if (amiga_asl_request_file(app, "Open Image / .AIM / .PSD Project", FALSE, "", path, sizeof(path))) {
                 AimError err = AIM_OK;
+                amiga_busy_begin(app, NULL, "Opening file...");
                 AimDocument *loaded = aim_io_load(path, &err);
                 if (loaded) {
+                    amiga_busy_set_msg(app, "Rendering canvas...");
                     aim_editor_set_doc(&app->editor, loaded);
                     if (app->active_doc_slot >= 0) app->docs[app->active_doc_slot].doc = loaded;
+                    if (app->prefs.native_rtg_blit && app->rtg_native_fmt != AIM_PIXFMT_NONE) {
+                        aim_doc_set_native_format(loaded, app->rtg_native_fmt);
+                    }
                     amiga_panels_sync_layers(app);
                     amiga_canvas_sync_scrollbars(app);
-                    amiga_canvas_update_title(app);
                     amiga_canvas_redraw_all(app);
+                    amiga_busy_end(app, NULL);
                     amiga_record_recent_file(app, path);
                     return; /* Menu strip was rebuilt; stop iterating stale item pointers */
                 } else {
+                    amiga_busy_end(app, NULL);
                     amiga_show_message(app, "Open Failed", "Could not load the selected file.");
                 }
             }
             break;
         case MID_OPEN_WIN:
             if (amiga_asl_request_file(app, "Open in New MDI Window", FALSE, "", path, sizeof(path))) {
+                amiga_busy_begin(app, NULL, "Opening file...");
                 AimDocument *loaded = aim_io_load(path, NULL);
                 if (loaded) {
+                    amiga_busy_set_msg(app, "Rendering canvas...");
                     if (amiga_mdi_open_doc(app, loaded) < 0) {
                         aim_doc_destroy(loaded);
+                        amiga_busy_end(app, NULL);
                         amiga_show_message(app, "MDI Limit", "Maximum 8 open documents reached.");
                     } else {
+                        amiga_busy_end(app, NULL);
                         amiga_record_recent_file(app, path);
                         return;
                     }
                 } else {
+                    amiga_busy_end(app, NULL);
                     amiga_show_message(app, "Open Failed", "Could not load the selected file.");
                 }
             }
@@ -717,17 +732,23 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                 char rpath[256];
                 snprintf(rpath, sizeof(rpath), "%s", app->prefs.recent_files[ridx]);
                 if (!amiga_confirm_close_doc(app, app->active_doc_slot)) break;
+                amiga_busy_begin(app, NULL, "Opening recent file...");
                 AimDocument *loaded = aim_io_load(rpath, NULL);
                 if (loaded) {
+                    amiga_busy_set_msg(app, "Rendering canvas...");
                     aim_editor_set_doc(&app->editor, loaded);
                     if (app->active_doc_slot >= 0) app->docs[app->active_doc_slot].doc = loaded;
+                    if (app->prefs.native_rtg_blit && app->rtg_native_fmt != AIM_PIXFMT_NONE) {
+                        aim_doc_set_native_format(loaded, app->rtg_native_fmt);
+                    }
                     amiga_panels_sync_layers(app);
                     amiga_canvas_sync_scrollbars(app);
-                    amiga_canvas_update_title(app);
                     amiga_canvas_redraw_all(app);
+                    amiga_busy_end(app, NULL);
                     amiga_record_recent_file(app, rpath);
                     return;
                 } else {
+                    amiga_busy_end(app, NULL);
                     amiga_show_message(app, "Open Recent Failed", "Could not open recent file.\nIt may have been moved or deleted.");
                 }
             }
@@ -742,17 +763,25 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
         case MID_IMPORT_LAYER:
             if (doc && amiga_asl_request_file(app, "Import Image as Layer", FALSE, "", path, sizeof(path))) {
-                if (aim_io_import_layer(doc, path) == AIM_OK) {
+                amiga_busy_begin(app, NULL, "Importing layer...");
+                AimError ierr = aim_io_import_layer(doc, path);
+                if (ierr == AIM_OK) {
+                    amiga_busy_set_msg(app, "Rendering canvas...");
                     amiga_panels_sync_layers(app);
                     amiga_canvas_redraw_all(app);
+                    amiga_busy_end(app, NULL);
                 } else {
+                    amiga_busy_end(app, NULL);
                     amiga_show_message(app, "Import Failed", "Could not import image layer.");
                 }
             }
             break;
         case MID_SAVE_AIM:
             if (doc && amiga_asl_request_file(app, "Save .AIM Layered Project", TRUE, "artwork.aim", path, sizeof(path))) {
-                if (aim_io_save(doc, path, AIM_FMT_AIM) != AIM_OK) {
+                amiga_busy_begin(app, NULL, "Saving .AIM project...");
+                AimError serr = aim_io_save(doc, path, AIM_FMT_AIM);
+                amiga_busy_end(app, NULL);
+                if (serr != AIM_OK) {
                     amiga_show_message(app, "Save Failed", "Could not write .AIM project file.");
                 } else {
                     amiga_canvas_update_title(app);
@@ -778,7 +807,10 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
         case MID_EXPORT_PSD:
             if (doc && amiga_asl_request_file(app, "Export Adobe Photoshop .PSD", TRUE, "artwork.psd", path, sizeof(path))) {
-                if (aim_io_save(doc, path, AIM_FMT_PSD) != AIM_OK) {
+                amiga_busy_begin(app, NULL, "Exporting .PSD...");
+                AimError err = aim_io_save(doc, path, AIM_FMT_PSD);
+                amiga_busy_end(app, NULL);
+                if (err != AIM_OK) {
                     amiga_show_message(app, "Export Failed", "Could not write multi-layer .PSD file.");
                 }
             }
@@ -788,36 +820,51 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
         case MID_EXPORT_TGA:
             if (doc && amiga_asl_request_file(app, "Export 32-bit TGA", TRUE, "export.tga", path, sizeof(path))) {
+                amiga_busy_begin(app, NULL, "Exporting TGA...");
                 aim_io_save(doc, path, AIM_FMT_TGA);
+                amiga_busy_end(app, NULL);
             }
             break;
         case MID_EXPORT_BMP:
             if (doc && amiga_asl_request_file(app, "Export 24-bit BMP", TRUE, "export.bmp", path, sizeof(path))) {
+                amiga_busy_begin(app, NULL, "Exporting BMP...");
                 aim_io_save(doc, path, AIM_FMT_BMP);
+                amiga_busy_end(app, NULL);
             }
             break;
         case MID_EXPORT_ILBM:
             if (doc && amiga_asl_request_file(app, "Export IFF-ILBM 24-bit", TRUE, "export.iff", path, sizeof(path))) {
+                amiga_busy_begin(app, NULL, "Exporting IFF-ILBM24...");
                 aim_io_save(doc, path, AIM_FMT_ILBM24);
+                amiga_busy_end(app, NULL);
             }
             break;
         case MID_EXPORT_HAM8:
             if (doc && amiga_asl_request_file(app, "Export AGA HAM8 IFF-ILBM", TRUE, "export_ham8.iff", path, sizeof(path))) {
-                if (aim_io_save(doc, path, AIM_FMT_HAM8) != AIM_OK) {
+                amiga_busy_begin(app, NULL, "Encoding AGA HAM8...");
+                AimError err = aim_io_save(doc, path, AIM_FMT_HAM8);
+                amiga_busy_end(app, NULL);
+                if (err != AIM_OK) {
                     amiga_show_message(app, "Export Failed", "Could not write HAM8 IFF-ILBM file.");
                 }
             }
             break;
         case MID_EXPORT_HAM6:
             if (doc && amiga_asl_request_file(app, "Export OCS/ECS HAM6 IFF-ILBM", TRUE, "export_ham6.iff", path, sizeof(path))) {
-                if (aim_io_save(doc, path, AIM_FMT_HAM6) != AIM_OK) {
+                amiga_busy_begin(app, NULL, "Encoding HAM6...");
+                AimError err = aim_io_save(doc, path, AIM_FMT_HAM6);
+                amiga_busy_end(app, NULL);
+                if (err != AIM_OK) {
                     amiga_show_message(app, "Export Failed", "Could not write HAM6 IFF-ILBM file.");
                 }
             }
             break;
         case MID_EXPORT_EHB:
             if (doc && amiga_asl_request_file(app, "Export EHB 64-Color IFF-ILBM", TRUE, "export_ehb.iff", path, sizeof(path))) {
-                if (aim_io_save(doc, path, AIM_FMT_EHB) != AIM_OK) {
+                amiga_busy_begin(app, NULL, "Encoding EHB 64c...");
+                AimError err = aim_io_save(doc, path, AIM_FMT_EHB);
+                amiga_busy_end(app, NULL);
+                if (err != AIM_OK) {
                     amiga_show_message(app, "Export Failed", "Could not write EHB IFF-ILBM file.");
                 }
             }
@@ -844,15 +891,25 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
 
         case MID_UNDO:
-            if (doc && aim_doc_undo(doc)) {
-                amiga_panels_sync_layers(app);
-                amiga_canvas_redraw_all(app);
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Undoing...");
+                bool ok = aim_doc_undo(doc);
+                if (ok) {
+                    amiga_panels_sync_layers(app);
+                    amiga_canvas_redraw_all(app);
+                }
+                amiga_busy_end(app, NULL);
             }
             break;
         case MID_REDO:
-            if (doc && aim_doc_redo(doc)) {
-                amiga_panels_sync_layers(app);
-                amiga_canvas_redraw_all(app);
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Redoing...");
+                bool ok = aim_doc_redo(doc);
+                if (ok) {
+                    amiga_panels_sync_layers(app);
+                    amiga_canvas_redraw_all(app);
+                }
+                amiga_busy_end(app, NULL);
             }
             break;
         case MID_CUT:
@@ -1047,10 +1104,18 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             if (doc && aim_doc_move_layer(doc, doc->active_layer, doc->active_layer - 1)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
             break;
         case MID_LAYER_MERGE:
-            if (doc && aim_doc_merge_down(doc, doc->active_layer)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Merging layer down...");
+                if (aim_doc_merge_down(doc, doc->active_layer)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+                amiga_busy_end(app, NULL);
+            }
             break;
         case MID_LAYER_FLATTEN:
-            if (doc && aim_doc_flatten(doc)) { amiga_panels_sync_layers(app); amiga_canvas_redraw_all(app); }
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Flattening image...");
+                if (aim_doc_flatten(doc)) { amiga_panels_sync_layers(app); amiga_canvas_redraw_all(app); }
+                amiga_busy_end(app, NULL);
+            }
             break;
         case MID_MASK_REVEAL:
             if (doc && aim_doc_layer_add_mask(doc, doc->active_layer, false, 255)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
@@ -1126,21 +1191,33 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             amiga_dialog_rotate_layer(app);
             break;
         case MID_XFM_ROT_90_CW:
-            if (doc && aim_transform_rotate_90(doc, true)) {
-                amiga_canvas_sync_scrollbars(app);
-                amiga_canvas_update_title(app);
-                amiga_canvas_redraw_all(app);
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Rotating 90 CW...");
+                if (aim_transform_rotate_90(doc, true)) {
+                    amiga_canvas_sync_scrollbars(app);
+                    amiga_canvas_update_title(app);
+                    amiga_canvas_redraw_all(app);
+                }
+                amiga_busy_end(app, NULL);
             }
             break;
         case MID_XFM_ROT_90_CCW:
-            if (doc && aim_transform_rotate_90(doc, false)) {
-                amiga_canvas_sync_scrollbars(app);
-                amiga_canvas_update_title(app);
-                amiga_canvas_redraw_all(app);
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Rotating 90 CCW...");
+                if (aim_transform_rotate_90(doc, false)) {
+                    amiga_canvas_sync_scrollbars(app);
+                    amiga_canvas_update_title(app);
+                    amiga_canvas_redraw_all(app);
+                }
+                amiga_busy_end(app, NULL);
             }
             break;
         case MID_XFM_ROT_180:
-            if (doc && aim_transform_rotate_180(doc)) amiga_canvas_redraw_all(app);
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Rotating 180...");
+                if (aim_transform_rotate_180(doc)) amiga_canvas_redraw_all(app);
+                amiga_busy_end(app, NULL);
+            }
             break;
         case MID_XFM_SCALE_LAYER_DLG:
             amiga_dialog_scale_layer(app);
@@ -1281,16 +1358,32 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             amiga_dialog_bevel_chamfer(app);
             break;
         case MID_FLT_EDGE:
-            if (doc && aim_filter_edge_detect(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Edge Detect...");
+                if (aim_filter_edge_detect(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                amiga_busy_end(app, NULL);
+            }
             break;
         case MID_FLT_EMBOSS:
-            if (doc && aim_filter_emboss(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Emboss...");
+                if (aim_filter_emboss(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                amiga_busy_end(app, NULL);
+            }
             break;
         case MID_FLT_GRAYSCALE:
-            if (doc && aim_filter_grayscale(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Grayscale...");
+                if (aim_filter_grayscale(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                amiga_busy_end(app, NULL);
+            }
             break;
         case MID_FLT_INVERT:
-            if (doc && aim_filter_invert(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Invert...");
+                if (aim_filter_invert(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                amiga_busy_end(app, NULL);
+            }
             break;
         case MID_FLT_CURVES_DLG:
             amiga_dialog_curves(app);
@@ -1311,13 +1404,25 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             amiga_dialog_posterize(app);
             break;
         case MID_FLT_AUTO_LEVELS:
-            if (doc && aim_filter_auto_levels(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Auto Levels...");
+                if (aim_filter_auto_levels(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                amiga_busy_end(app, NULL);
+            }
             break;
         case MID_FLT_AUTO_CONTRAST:
-            if (doc && aim_filter_auto_contrast(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Auto Contrast...");
+                if (aim_filter_auto_contrast(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                amiga_busy_end(app, NULL);
+            }
             break;
         case MID_FLT_AUTO_WB:
-            if (doc && aim_filter_auto_white_balance(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Auto White Balance...");
+                if (aim_filter_auto_white_balance(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                amiga_busy_end(app, NULL);
+            }
             break;
 
         case MID_ZOOM_IN:
@@ -1441,6 +1546,25 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             }
             amiga_canvas_update_title(app);
             break;
+        case MID_ENG_NATIVE_RTG: {
+            app->prefs.native_rtg_blit = !app->prefs.native_rtg_blit;
+            AimNativePixFmt want = app->prefs.native_rtg_blit ? app->rtg_native_fmt : AIM_PIXFMT_NONE;
+            for (int32_t i = 0; i < AIM_MAX_DOCS; i++) {
+                if (app->docs[i].used && app->docs[i].doc) {
+                    aim_doc_set_native_format(app->docs[i].doc, want);
+                }
+            }
+            amiga_canvas_redraw_all(app);
+            char rmsg[192];
+            snprintf(rmsg, sizeof(rmsg),
+                     "Screen Format: %s (%lu-bit)\nBlit Path: %s\nHardware Panning: %s",
+                     aim_native_pixfmt_name(app->rtg_native_fmt),
+                     (unsigned long)app->rtg_depth,
+                     amiga_rtg_blit_mode_name(app),
+                     app->prefs.native_rtg_blit ? "Enabled (ClipBlit)" : "Disabled");
+            amiga_show_message(app, "RTG Display Engine", rmsg);
+            break;
+        }
         case MID_ENG_TABLET:
             app->editor.tablet_pressure_enabled = !app->editor.tablet_pressure_enabled;
             amiga_show_message(app, "Tablet Pressure",
@@ -1488,7 +1612,7 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             run_amiga_benchmark_dialog(app);
             break;
         case MID_ENG_INFO: {
-            char msg[384];
+            char msg[512];
             unsigned long u_comp = (unsigned long)(aim_doc_undo_memory_bytes(doc) / 1024U);
             unsigned long u_raw  = (unsigned long)(aim_doc_undo_raw_bytes(doc) / 1024U);
             unsigned long u_disk = (unsigned long)(aim_doc_undo_disk_bytes(doc) / 1024U);
@@ -1499,6 +1623,7 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             else snprintf(bud_str, sizeof(bud_str), "Unlimited");
             snprintf(msg, sizeof(msg),
                      "Hardware: %s\nFPU Available: %s\nActive Backend: %s\n"
+                     "RTG Screen: %s (%lu-bit) | %s\n"
                      "ARexx Port: %s | Open Docs: %ld\n"
                      "Tablet Pressure: %s\n"
                      "Tile Cache: %lu hits / %lu misses\n"
@@ -1507,6 +1632,9 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                      aim_math_cpu_summary(),
                      aim_math_has_fpu() ? "Yes" : "No",
                      aim_math_get()->name,
+                     aim_native_pixfmt_name(app->rtg_native_fmt),
+                     (unsigned long)app->rtg_depth,
+                     amiga_rtg_blit_mode_name(app),
                      app->rexx_port_name[0] ? app->rexx_port_name : "Unavailable",
                      (long)amiga_mdi_doc_count(app),
                      app->editor.tablet_pressure_enabled ? "Enabled" : "Disabled",
