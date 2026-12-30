@@ -1900,6 +1900,237 @@ static void test_module5_transforms_filters_generators(void) {
     printf("  [PASS] Module 5: Movable Pivot Filters, 4-Corner Perspective Warp, Lens/Selective Blur, Median, Vignette, Chromatic, Halftone, Offset, Clouds & Oil Paint\n");
 }
 
+static void test_module6_formats_clipboard_palette_psd(void) {
+    printf("Testing Module 6 (Export Options JPEG/PNG/TIFF/GIF, Indexed Palette/ILBM, Clipboard ILBM, Multi-Layer PSD, Recent Prefs)...\n");
+
+    const int32_t W = 48, H = 32;
+    AimDocument *doc = aim_doc_create(W, H, false);
+    EXPECT(doc != NULL, "Create Module 6 test doc");
+
+    /* Paint a rich color+alpha test pattern:
+     * Left third: opaque red->blue gradient, Middle: opaque green block, Right third: transparent (alpha=0) */
+    for (int32_t y = 0; y < H; y++) {
+        for (int32_t x = 0; x < W; x++) {
+            AimPixel p;
+            if (x < 16)      p = aim_rgba((uint8_t)(255 - x * 14), (uint8_t)(y * 7), (uint8_t)(x * 15), 255);
+            else if (x < 32) p = aim_rgba(30, 210, 60, 255);
+            else             p = aim_rgba(0, 0, 0, 0);
+            doc->layers[0]->pixels[(size_t)y * W + x] = p;
+        }
+    }
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+
+    AimExportOptions opt;
+    aim_export_options_defaults(&opt);
+
+    /* 1. JPEG Options: 4:2:0 + Red Matte, and Grayscale */
+    opt.jpg_quality   = 85;
+    opt.jpg_sub420    = true;
+    opt.jpg_grayscale = false;
+    opt.jpg_matte     = aim_rgba(240, 20, 20, 255);
+    EXPECT(aim_io_save_ex(doc, "/tmp/aim_m6_420.jpg", AIM_FMT_JPEG, &opt) == AIM_OK,
+           "Save JPEG 4:2:0 with red alpha matte");
+    int32_t lw = 0, lh = 0;
+    AimPixel *jp = aim_load_jpeg_pixels("/tmp/aim_m6_420.jpg", &lw, &lh);
+    remove("/tmp/aim_m6_420.jpg");
+    EXPECT(jp != NULL && lw == W && lh == H, "Reload JPEG 4:2:0");
+    if (jp) {
+        AimPixel matte_p = jp[(size_t)(H / 2) * W + (W - 4)];
+        AimPixel green_p = jp[(size_t)(H / 2) * W + 24];
+        EXPECT(matte_p.r > 200 && matte_p.g < 50 && matte_p.b < 50,
+               "JPEG alpha matte composited transparent pixels over red");
+        EXPECT(green_p.g > 170 && green_p.r < 70, "JPEG 4:2:0 preserved green region");
+        free(jp);
+    }
+
+    opt.jpg_grayscale = true;
+    opt.jpg_sub420    = false;
+    EXPECT(aim_io_save_ex(doc, "/tmp/aim_m6_gray.jpg", AIM_FMT_JPEG, &opt) == AIM_OK,
+           "Save Grayscale JPEG");
+    jp = aim_load_jpeg_pixels("/tmp/aim_m6_gray.jpg", &lw, &lh);
+    remove("/tmp/aim_m6_gray.jpg");
+    EXPECT(jp != NULL && lw == W && lh == H, "Reload Grayscale JPEG");
+    if (jp) {
+        AimPixel gp = jp[(size_t)(H / 2) * W + 24];
+        EXPECT(gp.r == gp.g && gp.g == gp.b, "Grayscale JPEG decoded as neutral luminance");
+        free(jp);
+    }
+
+    /* 2. PNG Options: Fast RGBA32, RGB24 Adaptive, Grayscale, Indexed PNG8 + tRNS */
+    aim_export_options_defaults(&opt);
+    opt.png_level = 0; opt.png_color_mode = 0; opt.png_filter = 0;
+    EXPECT(aim_io_save_ex(doc, "/tmp/aim_m6_fast.png", AIM_FMT_PNG, &opt) == AIM_OK, "Save Fast RGBA32 PNG");
+    AimPixel *pp = aim_load_png_pixels("/tmp/aim_m6_fast.png", &lw, &lh);
+    remove("/tmp/aim_m6_fast.png");
+    EXPECT(pp != NULL && lw == W && lh == H && pp[16 * W + 24].g == 210 && pp[16 * W + 44].a == 0,
+           "Fast RGBA32 PNG exact roundtrip");
+    free(pp);
+
+    opt.png_level = 1; opt.png_color_mode = 1; opt.png_filter = 4;
+    EXPECT(aim_io_save_ex(doc, "/tmp/aim_m6_rgb24.png", AIM_FMT_PNG, &opt) == AIM_OK, "Save RGB24 Adaptive PNG");
+    pp = aim_load_png_pixels("/tmp/aim_m6_rgb24.png", &lw, &lh);
+    remove("/tmp/aim_m6_rgb24.png");
+    EXPECT(pp != NULL && lw == W && lh == H && pp[16 * W + 24].g == 210 && pp[16 * W + 44].a == 255,
+           "RGB24 Adaptive PNG roundtrip");
+    free(pp);
+
+    opt.png_color_mode = 2; opt.png_filter = 3;
+    EXPECT(aim_io_save_ex(doc, "/tmp/aim_m6_gray.png", AIM_FMT_PNG, &opt) == AIM_OK, "Save Grayscale PNG");
+    pp = aim_load_png_pixels("/tmp/aim_m6_gray.png", &lw, &lh);
+    remove("/tmp/aim_m6_gray.png");
+    EXPECT(pp != NULL && lw == W && lh == H && pp[16 * W + 24].r == pp[16 * W + 24].g,
+           "Grayscale PNG roundtrip");
+    free(pp);
+
+    opt.png_color_mode = 3; opt.idx_colors = 32; opt.gif_transparent = true; opt.dither_mode = AIM_DITHER_FLOYD;
+    EXPECT(aim_io_save_ex(doc, "/tmp/aim_m6_idx.png", AIM_FMT_PNG, &opt) == AIM_OK, "Save Indexed PNG8 + tRNS");
+    pp = aim_load_png_pixels("/tmp/aim_m6_idx.png", &lw, &lh);
+    remove("/tmp/aim_m6_idx.png");
+    EXPECT(pp != NULL && lw == W && lh == H && pp[16 * W + 44].a == 0 && pp[16 * W + 24].g > 180,
+           "Indexed PNG8 preserved palette colors & tRNS transparency");
+    free(pp);
+
+    /* 3. TIFF: Uncompressed MM RGB24, PackBits II RGBA32, Deflate MM RGBA32 */
+    for (int tc = 0; tc < 3; tc++) {
+        aim_export_options_defaults(&opt);
+        opt.tiff_comp       = tc;
+        opt.tiff_rgba       = (tc != 0);
+        opt.tiff_big_endian = (tc != 1);
+        EXPECT(aim_io_save_ex(doc, "/tmp/aim_m6_test.tif", AIM_FMT_TIFF, &opt) == AIM_OK,
+               "Save TIFF (Uncompressed/PackBits/Deflate)");
+        AimPixel *tp = aim_load_tiff_pixels("/tmp/aim_m6_test.tif", &lw, &lh);
+        remove("/tmp/aim_m6_test.tif");
+        EXPECT(tp != NULL && lw == W && lh == H, "Reload TIFF");
+        if (tp) {
+            EXPECT(tp[16 * W + 24].r == 30 && tp[16 * W + 24].g == 210 && tp[16 * W + 24].b == 60,
+                   "TIFF exact RGB pixel fidelity");
+            if (opt.tiff_rgba) {
+                EXPECT(tp[16 * W + 44].a == 0 && tp[16 * W + 24].a == 255,
+                       "TIFF RGBA32 preserved alpha channel");
+            }
+            free(tp);
+        }
+    }
+
+    /* 4. GIF89a: 16-color, Transparent, 4-Pass Interlaced, Atkinson Dithering */
+    aim_export_options_defaults(&opt);
+    opt.idx_colors      = 16;
+    opt.gif_transparent = true;
+    opt.gif_interlaced  = true;
+    opt.dither_mode     = AIM_DITHER_ATKINSON;
+    EXPECT(aim_io_save_ex(doc, "/tmp/aim_m6_test.gif", AIM_FMT_GIF, &opt) == AIM_OK,
+           "Save Interlaced Transparent GIF89a");
+    AimPixel *gpix = aim_load_gif_pixels("/tmp/aim_m6_test.gif", &lw, &lh);
+    remove("/tmp/aim_m6_test.gif");
+    EXPECT(gpix != NULL && lw == W && lh == H, "Reload GIF89a");
+    if (gpix) {
+        EXPECT(gpix[16 * W + 44].a == 0, "GIF89a preserved transparent index");
+        EXPECT(gpix[16 * W + 24].a == 255 && gpix[16 * W + 24].g > 170,
+               "GIF89a interlaced decode preserved opaque green region");
+        free(gpix);
+    }
+
+    /* 5. Palette Quantization with Locked Color + Indexed 16c & 256c IFF-ILBM */
+    AimPalette pal;
+    aim_palette_init(&pal, 16);
+    pal.colors[0] = aim_rgba(255, 0, 255, 255);
+    pal.locked[0] = 1;
+    aim_palette_quantize(doc->display, W, H, 16, false, &pal);
+    EXPECT(pal.count == 16 && pal.locked[0] == 1 &&
+           pal.colors[0].r == 255 && pal.colors[0].g == 0 && pal.colors[0].b == 255,
+           "Median-cut quantizer preserved user-locked palette slot");
+    EXPECT(aim_save_ilbm_indexed("/tmp/aim_m6_16c.iff", doc->display, W, H, &pal, AIM_DITHER_BAYER) == AIM_OK,
+           "Save 16-color (4bp) Bayer-dithered IFF-ILBM");
+    AimDocument *ilbm_doc = aim_io_load("/tmp/aim_m6_16c.iff", NULL);
+    remove("/tmp/aim_m6_16c.iff");
+    EXPECT(ilbm_doc != NULL && ilbm_doc->width == W && ilbm_doc->height == H,
+           "Reload 16-color Indexed IFF-ILBM");
+    if (ilbm_doc) {
+        AimPixel ip = ilbm_doc->layers[0]->pixels[16 * W + 24];
+        EXPECT(ip.g > 150 && ip.r < 90, "16-color Indexed ILBM preserved dominant green");
+        aim_doc_destroy(ilbm_doc);
+    }
+
+    /* 6. In-Memory IFF-ILBM24 Encode/Decode (Amiga clipboard.device backend) */
+    size_t clip_len = 0;
+    uint8_t *clip_buf = aim_ilbm24_encode_mem(doc->display, W, H, &clip_len);
+    EXPECT(clip_buf != NULL && clip_len > 64 && memcmp(clip_buf, "FORM", 4) == 0 &&
+           memcmp(clip_buf + 8, "ILBM", 4) == 0,
+           "In-memory IFF-ILBM24 clipboard encode produced valid FORM ILBM");
+    if (clip_buf) {
+        AimPixel *dec = aim_ilbm_decode_mem(clip_buf, clip_len, &lw, &lh);
+        free(clip_buf);
+        EXPECT(dec != NULL && lw == W && lh == H, "In-memory IFF-ILBM24 clipboard decode");
+        if (dec) {
+            EXPECT(dec[16 * W + 24].r == doc->display[16 * W + 24].r &&
+                   dec[16 * W + 24].g == doc->display[16 * W + 24].g &&
+                   dec[16 * W + 24].b == doc->display[16 * W + 24].b,
+                   "Clipboard IFF-ILBM24 exact RGB roundtrip");
+            free(dec);
+        }
+    }
+
+    /* 7. Multi-Layer Adobe Photoshop .PSD Roundtrip */
+    AimDocument *psd_src = aim_doc_create(64, 48, true);
+    AimLayer *l1 = aim_layer_create("RedBox", 24, 20, aim_rgba(220, 40, 30, 255));
+    l1->offset_x = 10; l1->offset_y = 8;
+    l1->opacity = 180;
+    l1->blend_mode = AIM_BLEND_MULTIPLY;
+    aim_doc_insert_layer(psd_src, 1, l1);
+
+    AimLayer *l2 = aim_layer_create("BlueGlow", 18, 16, aim_rgba(40, 120, 240, 200));
+    l2->offset_x = 20; l2->offset_y = 14;
+    l2->opacity = 140;
+    l2->blend_mode = AIM_BLEND_SCREEN;
+    l2->clipped = true;
+    aim_doc_insert_layer(psd_src, 2, l2);
+
+    EXPECT(aim_io_save(psd_src, "/tmp/aim_m6_layers.psd", AIM_FMT_PSD) == AIM_OK,
+           "Save 3-layer Adobe .PSD");
+    AimError perr = AIM_OK;
+    AimDocument *psd_re = aim_io_load("/tmp/aim_m6_layers.psd", &perr);
+    remove("/tmp/aim_m6_layers.psd");
+    EXPECT(psd_re != NULL && perr == AIM_OK && psd_re->width == 64 && psd_re->height == 48 &&
+           psd_re->layer_count == 3,
+           "Reload 3-layer .PSD via aim_io_load");
+    if (psd_re && psd_re->layer_count == 3) {
+        AimLayer *rl1 = psd_re->layers[1];
+        AimLayer *rl2 = psd_re->layers[2];
+        EXPECT(strcmp(rl1->name, "RedBox") == 0 && rl1->offset_x == 10 && rl1->offset_y == 8 &&
+               rl1->width == 24 && rl1->height == 20 && rl1->opacity == 180 &&
+               rl1->blend_mode == AIM_BLEND_MULTIPLY,
+               "PSD layer 1 preserved name, offset, size, opacity, Multiply blend");
+        EXPECT(strcmp(rl2->name, "BlueGlow") == 0 && rl2->offset_x == 20 && rl2->offset_y == 14 &&
+               rl2->opacity == 140 && rl2->blend_mode == AIM_BLEND_SCREEN && rl2->clipped,
+               "PSD layer 2 preserved name, offset, opacity, Screen blend, clipping");
+        AimPixel sp = rl2->pixels[0];
+        EXPECT(sp.r == 40 && sp.g == 120 && sp.b == 240 && sp.a == 200,
+               "PSD PackBits RLE channels preserved exact RGBA pixel values");
+        aim_doc_destroy(psd_re);
+    }
+    aim_doc_destroy(psd_src);
+
+    /* 8. Recent Files Persistence in AimPrefs */
+    AimPrefs p1, p2;
+    aim_prefs_defaults(&p1);
+    aim_prefs_add_recent(&p1, "Work:Art/first.aim");
+    aim_prefs_add_recent(&p1, "Work:Art/second.png");
+    aim_prefs_add_recent(&p1, "Work:Art/first.aim"); /* Move to front, no dup */
+    EXPECT(p1.recent_count == 2 && strcmp(p1.recent_files[0], "Work:Art/first.aim") == 0 &&
+           strcmp(p1.recent_files[1], "Work:Art/second.png") == 0,
+           "AimPrefs MRU recent list deduplicates & promotes");
+    EXPECT(aim_prefs_save(&p1, "/tmp/aim_m6_prefs.cfg"), "Save AimPrefs with recent files");
+    EXPECT(aim_prefs_load(&p2, "/tmp/aim_m6_prefs.cfg"), "Reload AimPrefs");
+    remove("/tmp/aim_m6_prefs.cfg");
+    EXPECT(p2.recent_count == 2 && strcmp(p2.recent_files[0], "Work:Art/first.aim") == 0 &&
+           strcmp(p2.recent_files[1], "Work:Art/second.png") == 0,
+           "AimPrefs preserved recent files across save/load");
+
+    aim_doc_destroy(doc);
+    printf("  [PASS] Module 6: Export Options (JPEG/PNG/TIFF/GIF), Indexed Palette/ILBM, Clipboard ILBM, Multi-Layer PSD & Recent Prefs\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -1919,6 +2150,7 @@ int main(void) {
     test_module3_color_and_tone();
     test_module4_layers_masks_selections();
     test_module5_transforms_filters_generators();
+    test_module6_formats_clipboard_palette_psd();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

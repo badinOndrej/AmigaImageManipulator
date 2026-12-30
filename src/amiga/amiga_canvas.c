@@ -45,8 +45,9 @@ static void update_slot_title(AmigaApp *app, int32_t slot_idx) {
                  (long)app->editor.crop_rect.w, (long)app->editor.crop_rect.h);
     } else {
         snprintf(s->title, sizeof(s->title),
-                 "AIM: %.34s (%ldx%ld) %ld%% | %s | %s%s",
-                 doc->filename, (long)doc->width, (long)doc->height,
+                 "AIM: %.33s%s (%ldx%ld) %ld%% | %s | %s%s",
+                 doc->filename, doc->modified ? "*" : "",
+                 (long)doc->width, (long)doc->height,
                  (long)z, ops->is_fpu ? "FPU" : "INT",
                  aim_tool_name(app->editor.active_tool), target);
     }

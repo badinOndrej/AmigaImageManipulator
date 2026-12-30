@@ -788,11 +788,27 @@ static void jpg_write_dht(FILE *fp, uint8_t id, const uint8_t bits[16], const ui
     fwrite(vals, 1, (size_t)nvals, fp);
 }
 
-AimError aim_save_jpeg_pixels(const char *path, const AimPixel *pixels,
-                              int32_t w, int32_t h, int32_t quality) {
+static inline AimPixel jpg_matte_pixel(AimPixel p, AimPixel matte) {
+    if (p.a == 255) return p;
+    if (p.a == 0)   return matte;
+    uint32_t a = p.a, inv = 255U - a;
+    return aim_rgba((uint8_t)((p.r * a + matte.r * inv + 128U) / 255U),
+                    (uint8_t)((p.g * a + matte.g * inv + 128U) / 255U),
+                    (uint8_t)((p.b * a + matte.b * inv + 128U) / 255U), 255);
+}
+
+AimError aim_save_jpeg_ex(const char *path, const AimPixel *pixels,
+                          int32_t w, int32_t h, const AimExportOptions *opt) {
     if (!path || !pixels || w <= 0 || h <= 0) return AIM_ERR_INVALID;
+    AimExportOptions def;
+    if (!opt) { aim_export_options_defaults(&def); opt = &def; }
+
+    int32_t quality = opt->jpg_quality;
     if (quality < 1) quality = 1;
     if (quality > 100) quality = 100;
+    bool gray   = opt->jpg_grayscale;
+    bool sub420 = !gray && opt->jpg_sub420;
+    AimPixel matte = opt->jpg_matte;
 
     FILE *fp = fopen(path, "wb");
     if (!fp) return AIM_ERR_IO;
@@ -811,75 +827,162 @@ AimError aim_save_jpeg_pixels(const char *path, const AimPixel *pixels,
 
     jpg_build_enc_huff(&e->dc_luma, DHT_DC_LUMA_BITS, DHT_DC_LUMA_VALS);
     jpg_build_enc_huff(&e->ac_luma, DHT_AC_LUMA_BITS, DHT_AC_LUMA_VALS);
-    jpg_build_enc_huff(&e->dc_chrm, DHT_DC_CHRM_BITS, DHT_DC_CHRM_VALS);
-    jpg_build_enc_huff(&e->ac_chrm, DHT_AC_CHRM_BITS, DHT_AC_CHRM_VALS);
+    if (!gray) {
+        jpg_build_enc_huff(&e->dc_chrm, DHT_DC_CHRM_BITS, DHT_DC_CHRM_VALS);
+        jpg_build_enc_huff(&e->ac_chrm, DHT_AC_CHRM_BITS, DHT_AC_CHRM_VALS);
+    }
 
-    /* SOI + APP0 JFIF */
     static const uint8_t APP0[20] = {
         0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J','F','I','F', 0x00,
         0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00
     };
     fwrite(APP0, 1, sizeof(APP0), fp);
 
-    /* DQT Luma (0) + Chroma (1) in zigzag order */
+    /* DQT Luma (0) + optional Chroma (1) */
     uint8_t dqt_hdr[5] = { 0xFF, 0xDB, 0x00, 0x43, 0x00 };
     fwrite(dqt_hdr, 1, 5, fp);
     for (int i = 0; i < 64; i++) e->qzz[i] = e->q_luma[JPG_ZIGZAG[i]];
     fwrite(e->qzz, 1, 64, fp);
 
-    dqt_hdr[4] = 0x01;
-    fwrite(dqt_hdr, 1, 5, fp);
-    for (int i = 0; i < 64; i++) e->qzz[i] = e->q_chroma[JPG_ZIGZAG[i]];
-    fwrite(e->qzz, 1, 64, fp);
+    if (!gray) {
+        dqt_hdr[4] = 0x01;
+        fwrite(dqt_hdr, 1, 5, fp);
+        for (int i = 0; i < 64; i++) e->qzz[i] = e->q_chroma[JPG_ZIGZAG[i]];
+        fwrite(e->qzz, 1, 64, fp);
+    }
 
-    /* SOF0: 8-bit 4:4:4 YCbCr */
-    uint8_t sof0[19] = {
-        0xFF, 0xC0, 0x00, 0x11, 0x08,
-        (uint8_t)(h >> 8), (uint8_t)(h & 0xFF),
-        (uint8_t)(w >> 8), (uint8_t)(w & 0xFF),
-        0x03,
-        0x01, 0x11, 0x00,
-        0x02, 0x11, 0x01,
-        0x03, 0x11, 0x01
-    };
-    fwrite(sof0, 1, sizeof(sof0), fp);
+    if (gray) {
+        uint8_t sof0[13] = {
+            0xFF, 0xC0, 0x00, 0x0B, 0x08,
+            (uint8_t)(h >> 8), (uint8_t)(h & 0xFF),
+            (uint8_t)(w >> 8), (uint8_t)(w & 0xFF),
+            0x01, 0x01, 0x11, 0x00
+        };
+        fwrite(sof0, 1, sizeof(sof0), fp);
+        jpg_write_dht(fp, 0x00, DHT_DC_LUMA_BITS, DHT_DC_LUMA_VALS, 12);
+        jpg_write_dht(fp, 0x10, DHT_AC_LUMA_BITS, DHT_AC_LUMA_VALS, 162);
+        static const uint8_t SOS1[10] = {
+            0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00
+        };
+        fwrite(SOS1, 1, sizeof(SOS1), fp);
 
-    /* Standard DHT tables */
-    jpg_write_dht(fp, 0x00, DHT_DC_LUMA_BITS, DHT_DC_LUMA_VALS, 12);
-    jpg_write_dht(fp, 0x10, DHT_AC_LUMA_BITS, DHT_AC_LUMA_VALS, 162);
-    jpg_write_dht(fp, 0x01, DHT_DC_CHRM_BITS, DHT_DC_CHRM_VALS, 12);
-    jpg_write_dht(fp, 0x11, DHT_AC_CHRM_BITS, DHT_AC_CHRM_VALS, 162);
-
-    /* SOS */
-    static const uint8_t SOS[14] = {
-        0xFF, 0xDA, 0x00, 0x0C, 0x03,
-        0x01, 0x00, 0x02, 0x11, 0x03, 0x11,
-        0x00, 0x3F, 0x00
-    };
-    fwrite(SOS, 1, sizeof(SOS), fp);
-
-    int32_t dc_y = 0, dc_cb = 0, dc_cr = 0;
-
-    for (int32_t y0 = 0; y0 < h; y0 += 8) {
-        for (int32_t x0 = 0; x0 < w; x0 += 8) {
-            for (int dy = 0; dy < 8; dy++) {
-                int32_t sy = (y0 + dy < h) ? (y0 + dy) : (h - 1);
-                const AimPixel *srow = pixels + (size_t)sy * (size_t)w;
-                for (int dx = 0; dx < 8; dx++) {
-                    int32_t sx = (x0 + dx < w) ? (x0 + dx) : (w - 1);
-                    AimPixel p = srow[sx];
-                    int32_t r = p.r, g = p.g, b = p.b;
-                    int32_t yv = (( 19595 * r + 38470 * g +  7471 * b + 32768) >> 16) - 128;
-                    int32_t cb = ((-11056 * r - 21712 * g + 32768 * b + 32768) >> 16);
-                    int32_t cr = (( 32768 * r - 27440 * g -  5328 * b + 32768) >> 16);
-                    e->by_blk[dy * 8 + dx]  = yv;
-                    e->bcb_blk[dy * 8 + dx] = cb;
-                    e->bcr_blk[dy * 8 + dx] = cr;
+        int32_t dc_y = 0;
+        for (int32_t y0 = 0; y0 < h; y0 += 8) {
+            for (int32_t x0 = 0; x0 < w; x0 += 8) {
+                for (int dy = 0; dy < 8; dy++) {
+                    int32_t sy = (y0 + dy < h) ? (y0 + dy) : (h - 1);
+                    const AimPixel *srow = pixels + (size_t)sy * (size_t)w;
+                    for (int dx = 0; dx < 8; dx++) {
+                        int32_t sx = (x0 + dx < w) ? (x0 + dx) : (w - 1);
+                        AimPixel p = jpg_matte_pixel(srow[sx], matte);
+                        e->by_blk[dy * 8 + dx] = ((19595 * p.r + 38470 * p.g + 7471 * p.b + 32768) >> 16) - 128;
+                    }
                 }
+                jpg_encode_block(e, e->by_blk, e->q_luma, &e->dc_luma, &e->ac_luma, &dc_y);
             }
-            jpg_encode_block(e, e->by_blk,  e->q_luma,   &e->dc_luma, &e->ac_luma, &dc_y);
-            jpg_encode_block(e, e->bcb_blk, e->q_chroma, &e->dc_chrm, &e->ac_chrm, &dc_cb);
-            jpg_encode_block(e, e->bcr_blk, e->q_chroma, &e->dc_chrm, &e->ac_chrm, &dc_cr);
+        }
+    } else if (sub420) {
+        /* SOF0: 8-bit 4:2:0 YCbCr (16x16 MCU: Y=2x2, Cb=1x1, Cr=1x1) */
+        uint8_t sof0[19] = {
+            0xFF, 0xC0, 0x00, 0x11, 0x08,
+            (uint8_t)(h >> 8), (uint8_t)(h & 0xFF),
+            (uint8_t)(w >> 8), (uint8_t)(w & 0xFF),
+            0x03,
+            0x01, 0x22, 0x00,
+            0x02, 0x11, 0x01,
+            0x03, 0x11, 0x01
+        };
+        fwrite(sof0, 1, sizeof(sof0), fp);
+        jpg_write_dht(fp, 0x00, DHT_DC_LUMA_BITS, DHT_DC_LUMA_VALS, 12);
+        jpg_write_dht(fp, 0x10, DHT_AC_LUMA_BITS, DHT_AC_LUMA_VALS, 162);
+        jpg_write_dht(fp, 0x01, DHT_DC_CHRM_BITS, DHT_DC_CHRM_VALS, 12);
+        jpg_write_dht(fp, 0x11, DHT_AC_CHRM_BITS, DHT_AC_CHRM_VALS, 162);
+        static const uint8_t SOS3[14] = {
+            0xFF, 0xDA, 0x00, 0x0C, 0x03,
+            0x01, 0x00, 0x02, 0x11, 0x03, 0x11,
+            0x00, 0x3F, 0x00
+        };
+        fwrite(SOS3, 1, sizeof(SOS3), fp);
+
+        int32_t dc_y = 0, dc_cb = 0, dc_cr = 0;
+        for (int32_t y0 = 0; y0 < h; y0 += 16) {
+            for (int32_t x0 = 0; x0 < w; x0 += 16) {
+                memset(e->bcb_blk, 0, sizeof(e->bcb_blk));
+                memset(e->bcr_blk, 0, sizeof(e->bcr_blk));
+                for (int by = 0; by < 2; by++) {
+                    for (int bx = 0; bx < 2; bx++) {
+                        for (int dy = 0; dy < 8; dy++) {
+                            int32_t sy = y0 + by * 8 + dy; if (sy >= h) sy = h - 1;
+                            const AimPixel *srow = pixels + (size_t)sy * (size_t)w;
+                            for (int dx = 0; dx < 8; dx++) {
+                                int32_t sx = x0 + bx * 8 + dx; if (sx >= w) sx = w - 1;
+                                AimPixel p = jpg_matte_pixel(srow[sx], matte);
+                                int32_t r = p.r, g = p.g, b = p.b;
+                                int32_t yv = (( 19595 * r + 38470 * g +  7471 * b + 32768) >> 16) - 128;
+                                int32_t cb = ((-11056 * r - 21712 * g + 32768 * b + 32768) >> 16);
+                                int32_t cr = (( 32768 * r - 27440 * g -  5328 * b + 32768) >> 16);
+                                e->by_blk[dy * 8 + dx] = yv;
+                                int ci = (by * 4 + (dy >> 1)) * 8 + (bx * 4 + (dx >> 1));
+                                e->bcb_blk[ci] += cb;
+                                e->bcr_blk[ci] += cr;
+                            }
+                        }
+                        jpg_encode_block(e, e->by_blk, e->q_luma, &e->dc_luma, &e->ac_luma, &dc_y);
+                    }
+                }
+                for (int i = 0; i < 64; i++) {
+                    e->bcb_blk[i] /= 4;
+                    e->bcr_blk[i] /= 4;
+                }
+                jpg_encode_block(e, e->bcb_blk, e->q_chroma, &e->dc_chrm, &e->ac_chrm, &dc_cb);
+                jpg_encode_block(e, e->bcr_blk, e->q_chroma, &e->dc_chrm, &e->ac_chrm, &dc_cr);
+            }
+        }
+    } else {
+        /* SOF0: 8-bit 4:4:4 YCbCr */
+        uint8_t sof0[19] = {
+            0xFF, 0xC0, 0x00, 0x11, 0x08,
+            (uint8_t)(h >> 8), (uint8_t)(h & 0xFF),
+            (uint8_t)(w >> 8), (uint8_t)(w & 0xFF),
+            0x03,
+            0x01, 0x11, 0x00,
+            0x02, 0x11, 0x01,
+            0x03, 0x11, 0x01
+        };
+        fwrite(sof0, 1, sizeof(sof0), fp);
+        jpg_write_dht(fp, 0x00, DHT_DC_LUMA_BITS, DHT_DC_LUMA_VALS, 12);
+        jpg_write_dht(fp, 0x10, DHT_AC_LUMA_BITS, DHT_AC_LUMA_VALS, 162);
+        jpg_write_dht(fp, 0x01, DHT_DC_CHRM_BITS, DHT_DC_CHRM_VALS, 12);
+        jpg_write_dht(fp, 0x11, DHT_AC_CHRM_BITS, DHT_AC_CHRM_VALS, 162);
+        static const uint8_t SOS[14] = {
+            0xFF, 0xDA, 0x00, 0x0C, 0x03,
+            0x01, 0x00, 0x02, 0x11, 0x03, 0x11,
+            0x00, 0x3F, 0x00
+        };
+        fwrite(SOS, 1, sizeof(SOS), fp);
+
+        int32_t dc_y = 0, dc_cb = 0, dc_cr = 0;
+        for (int32_t y0 = 0; y0 < h; y0 += 8) {
+            for (int32_t x0 = 0; x0 < w; x0 += 8) {
+                for (int dy = 0; dy < 8; dy++) {
+                    int32_t sy = (y0 + dy < h) ? (y0 + dy) : (h - 1);
+                    const AimPixel *srow = pixels + (size_t)sy * (size_t)w;
+                    for (int dx = 0; dx < 8; dx++) {
+                        int32_t sx = (x0 + dx < w) ? (x0 + dx) : (w - 1);
+                        AimPixel p = jpg_matte_pixel(srow[sx], matte);
+                        int32_t r = p.r, g = p.g, b = p.b;
+                        int32_t yv = (( 19595 * r + 38470 * g +  7471 * b + 32768) >> 16) - 128;
+                        int32_t cb = ((-11056 * r - 21712 * g + 32768 * b + 32768) >> 16);
+                        int32_t cr = (( 32768 * r - 27440 * g -  5328 * b + 32768) >> 16);
+                        e->by_blk[dy * 8 + dx]  = yv;
+                        e->bcb_blk[dy * 8 + dx] = cb;
+                        e->bcr_blk[dy * 8 + dx] = cr;
+                    }
+                }
+                jpg_encode_block(e, e->by_blk,  e->q_luma,   &e->dc_luma, &e->ac_luma, &dc_y);
+                jpg_encode_block(e, e->bcb_blk, e->q_chroma, &e->dc_chrm, &e->ac_chrm, &dc_cb);
+                jpg_encode_block(e, e->bcr_blk, e->q_chroma, &e->dc_chrm, &e->ac_chrm, &dc_cr);
+            }
         }
     }
 
@@ -891,4 +994,12 @@ AimError aim_save_jpeg_pixels(const char *path, const AimPixel *pixels,
     fclose(fp);
     free(e);
     return ok ? AIM_OK : AIM_ERR_IO;
+}
+
+AimError aim_save_jpeg_pixels(const char *path, const AimPixel *pixels,
+                              int32_t w, int32_t h, int32_t quality) {
+    AimExportOptions opt;
+    aim_export_options_defaults(&opt);
+    opt.jpg_quality = quality;
+    return aim_save_jpeg_ex(path, pixels, w, h, &opt);
 }

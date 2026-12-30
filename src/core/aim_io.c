@@ -63,9 +63,10 @@ AimFileFormat aim_io_detect_format(const char *path) {
     if (has_ext_ci(path, ".jpg") || has_ext_ci(path, ".jpeg") || has_ext_ci(path, ".jfif")) {
         return AIM_FMT_JPEG;
     }
-    if (has_ext_ci(path, ".png")) {
-        return AIM_FMT_PNG;
-    }
+    if (has_ext_ci(path, ".png"))  return AIM_FMT_PNG;
+    if (has_ext_ci(path, ".tif") || has_ext_ci(path, ".tiff")) return AIM_FMT_TIFF;
+    if (has_ext_ci(path, ".gif"))  return AIM_FMT_GIF;
+    if (has_ext_ci(path, ".psd"))  return AIM_FMT_PSD;
     return AIM_FMT_AIM;
 }
 
@@ -972,11 +973,217 @@ static AimPixel *load_ilbm24_pixels(const char *path, int32_t *out_w, int32_t *o
     return pix;
 }
 
+/* In-memory IFF-ILBM24 encode & general IFF-ILBM decode (for AmigaOS clipboard.device) */
+uint8_t *aim_ilbm24_encode_mem(const AimPixel *pixels, int32_t w, int32_t h, size_t *out_len) {
+    if (!pixels || !out_len || w <= 0 || h <= 0) return NULL;
+    uint32_t row_bytes = (uint32_t)(((w + 15) / 16) * 2);
+    size_t body_cap = (size_t)h * 24U * ((size_t)row_bytes * 2U + 8U) + 64U;
+    uint8_t *out = (uint8_t *)malloc(12U + 28U + 8U + body_cap);
+    uint8_t *plane = (uint8_t *)malloc(row_bytes);
+    uint8_t *packed = (uint8_t *)malloc((size_t)row_bytes * 2U + 8U);
+    if (!out || !plane || !packed) { free(out); free(plane); free(packed); return NULL; }
+
+    size_t wp = 0;
+    memcpy(out + wp, "FORM\0\0\0\0ILBM", 12); wp += 12;
+
+    uint8_t bmhd[28];
+    memset(bmhd, 0, sizeof(bmhd));
+    memcpy(bmhd, "BMHD", 4);
+    put_be32(bmhd + 4, 20);
+    put_be16(bmhd + 8,  (uint16_t)w);
+    put_be16(bmhd + 10, (uint16_t)h);
+    bmhd[16] = 24;
+    bmhd[17] = 0;
+    bmhd[18] = 1; /* ByteRun1 */
+    bmhd[22] = 1; bmhd[23] = 1;
+    put_be16(bmhd + 24, (uint16_t)w);
+    put_be16(bmhd + 26, (uint16_t)h);
+    memcpy(out + wp, bmhd, 28); wp += 28;
+
+    size_t body_hdr = wp;
+    memcpy(out + wp, "BODY\0\0\0\0", 8); wp += 8;
+
+    uint32_t body_size = 0;
+    for (int32_t y = 0; y < h; y++) {
+        const AimPixel *row = pixels + (size_t)y * (size_t)w;
+        for (int32_t p = 0; p < 24; p++) {
+            memset(plane, 0, row_bytes);
+            int32_t ch = p / 8;
+            uint8_t mask = (uint8_t)(1U << (p & 7));
+            for (int32_t x = 0; x < w; x++) {
+                uint8_t v = (ch == 0) ? row[x].r : (ch == 1 ? row[x].g : row[x].b);
+                if (v & mask) plane[x >> 3] |= (uint8_t)(0x80U >> (x & 7));
+            }
+            size_t plen = byterun1_pack_row(plane, row_bytes, packed);
+            memcpy(out + wp, packed, plen);
+            wp += plen;
+            body_size += (uint32_t)plen;
+        }
+    }
+    if (body_size & 1U) out[wp++] = 0;
+
+    put_be32(out + 4, (uint32_t)(wp - 8U));
+    put_be32(out + body_hdr + 4, body_size);
+    free(plane);
+    free(packed);
+    *out_len = wp;
+    return out;
+}
+
+AimPixel *aim_ilbm_decode_mem(const uint8_t *data, size_t len, int32_t *out_w, int32_t *out_h) {
+    if (!data || len < 32 || !out_w || !out_h) return NULL;
+    if (memcmp(data, "FORM", 4) != 0 || memcmp(data + 8, "ILBM", 4) != 0) return NULL;
+
+    int32_t w = 0, h = 0;
+    uint8_t nplanes = 0, masking = 0, comp = 0;
+    uint16_t trans_col = 0;
+    uint32_t camg = 0;
+    uint8_t cmap[768];
+    int32_t cmap_colors = 0;
+    const uint8_t *body = NULL;
+    uint32_t body_len = 0;
+
+    size_t p = 12;
+    while (p + 8U <= len) {
+        uint32_t clen = get_be32(data + p + 4);
+        const uint8_t *cd = data + p + 8U;
+        if (clen > len - p - 8U) break;
+        if (memcmp(data + p, "BMHD", 4) == 0 && clen >= 20) {
+            w = (int32_t)get_be16(cd + 0);
+            h = (int32_t)get_be16(cd + 2);
+            nplanes   = cd[8];
+            masking   = cd[9];
+            comp      = cd[10];
+            trans_col = get_be16(cd + 12);
+        } else if (memcmp(data + p, "CMAP", 4) == 0 && clen >= 3 && clen <= 768) {
+            memset(cmap, 0, sizeof(cmap));
+            memcpy(cmap, cd, clen);
+            cmap_colors = (int32_t)(clen / 3U);
+        } else if (memcmp(data + p, "CAMG", 4) == 0 && clen >= 4) {
+            camg = get_be32(cd);
+        } else if (memcmp(data + p, "BODY", 4) == 0) {
+            body = cd;
+            body_len = clen;
+        }
+        size_t step = 8U + (size_t)clen + ((size_t)clen & 1U);
+        if (step > len - p) break;
+        p += step;
+    }
+
+    if (!body || w <= 0 || h <= 0 || w > 4096 || h > 4096 ||
+        (nplanes != 24 && nplanes != 32 && (nplanes < 1 || nplanes > 8))) {
+        return NULL;
+    }
+
+    /* Handle OCS/ECS 4-bit CMAP scaling (when all lower nibbles are 0) */
+    if (nplanes <= 8 && cmap_colors > 0) {
+        bool low_zero = true;
+        for (int i = 0; i < cmap_colors * 3; i++) {
+            if (cmap[i] & 0x0F) { low_zero = false; break; }
+        }
+        if (low_zero) {
+            for (int i = 0; i < cmap_colors * 3; i++) cmap[i] |= (uint8_t)(cmap[i] >> 4);
+        }
+    }
+
+    bool is_ehb = (nplanes == 6) && ((camg & 0x0080U) != 0U) && ((camg & 0x0800U) == 0U);
+    if (is_ehb && cmap_colors >= 32) {
+        for (int i = 0; i < 32; i++) {
+            cmap[(32 + i) * 3 + 0] = (uint8_t)(cmap[i * 3 + 0] >> 1);
+            cmap[(32 + i) * 3 + 1] = (uint8_t)(cmap[i * 3 + 1] >> 1);
+            cmap[(32 + i) * 3 + 2] = (uint8_t)(cmap[i * 3 + 2] >> 1);
+        }
+        cmap_colors = 64;
+    }
+
+    uint32_t row_bytes = (uint32_t)(((w + 15) / 16) * 2);
+    AimPixel *pix = (AimPixel *)calloc((size_t)w * (size_t)h, sizeof(AimPixel));
+    uint8_t *plane = (uint8_t *)malloc(row_bytes);
+    uint8_t *idx_row = (nplanes <= 8) ? (uint8_t *)malloc((size_t)w) : NULL;
+    if (!pix || !plane || (nplanes <= 8 && !idx_row)) {
+        free(pix); free(plane); free(idx_row); return NULL;
+    }
+
+    size_t pos = 0;
+    for (int32_t y = 0; y < h; y++) {
+        AimPixel *dst = pix + (size_t)y * (size_t)w;
+        if (nplanes == 24 || nplanes == 32) {
+            for (int32_t x = 0; x < w; x++) dst[x] = aim_rgba(0, 0, 0, (nplanes == 32) ? 0 : 255);
+            for (int32_t pl = 0; pl < (int32_t)nplanes; pl++) {
+                if (!ilbm_read_plane(body, body_len, &pos, plane, row_bytes, comp)) {
+                    free(idx_row); free(plane); free(pix); return NULL;
+                }
+                int32_t ch = pl / 8;
+                uint8_t bitmask = (uint8_t)(1U << (pl & 7));
+                for (int32_t x = 0; x < w; x++) {
+                    if (plane[x >> 3] & (0x80U >> (x & 7))) {
+                        if (ch == 0) dst[x].r |= bitmask;
+                        else if (ch == 1) dst[x].g |= bitmask;
+                        else if (ch == 2) dst[x].b |= bitmask;
+                        else dst[x].a |= bitmask;
+                    }
+                }
+            }
+        } else {
+            memset(idx_row, 0, (size_t)w);
+            for (int32_t pl = 0; pl < nplanes; pl++) {
+                if (!ilbm_read_plane(body, body_len, &pos, plane, row_bytes, comp)) {
+                    free(idx_row); free(plane); free(pix); return NULL;
+                }
+                uint8_t bitmask = (uint8_t)(1U << pl);
+                for (int32_t x = 0; x < w; x++) {
+                    if (plane[x >> 3] & (0x80U >> (x & 7))) idx_row[x] |= bitmask;
+                }
+            }
+            bool is_ham = ((camg & 0x0800U) != 0U) && (nplanes == 6 || nplanes == 8);
+            if (is_ham && cmap_colors > 0) {
+                uint8_t hr = cmap[0], hg = cmap[1], hb = cmap[2];
+                for (int32_t x = 0; x < w; x++) {
+                    uint8_t code = idx_row[x];
+                    uint8_t ctrl = (nplanes == 8) ? (code >> 6) : (code >> 4);
+                    uint8_t val  = (nplanes == 8) ? (code & 0x3F) : (code & 0x0F);
+                    uint8_t ch8  = (nplanes == 8) ? (uint8_t)((val << 2) | (val >> 4))
+                                                  : (uint8_t)((val << 4) | val);
+                    if (ctrl == 0 && val < cmap_colors) {
+                        hr = cmap[val * 3 + 0]; hg = cmap[val * 3 + 1]; hb = cmap[val * 3 + 2];
+                    } else if (ctrl == 1) hb = ch8;
+                    else if (ctrl == 2)   hr = ch8;
+                    else                  hg = ch8;
+                    dst[x] = aim_rgba(hr, hg, hb, 255);
+                }
+            } else {
+                for (int32_t x = 0; x < w; x++) {
+                    uint8_t ci = idx_row[x];
+                    if (ci < cmap_colors) dst[x] = aim_rgba(cmap[ci * 3], cmap[ci * 3 + 1], cmap[ci * 3 + 2], 255);
+                    else { uint8_t g = (uint8_t)((ci * 255U) / ((1U << nplanes) - 1U)); dst[x] = aim_rgba(g, g, g, 255); }
+                    if (masking == 2 && ci == trans_col) dst[x].a = 0;
+                }
+            }
+        }
+        if (masking == 1) {
+            if (!ilbm_read_plane(body, body_len, &pos, plane, row_bytes, comp)) {
+                free(idx_row); free(plane); free(pix); return NULL;
+            }
+            for (int32_t x = 0; x < w; x++) {
+                if ((plane[x >> 3] & (0x80U >> (x & 7))) == 0) dst[x].a = 0;
+            }
+        }
+    }
+
+    free(idx_row);
+    free(plane);
+    *out_w = w;
+    *out_h = h;
+    return pix;
+}
+
 static AimPixel *load_flat_pixels(const char *path, int32_t *w, int32_t *h) {
     AimPixel *pix = NULL;
     AimFileFormat fmt = aim_io_detect_format(path);
     if (fmt == AIM_FMT_PNG)         pix = aim_load_png_pixels(path, w, h);
     else if (fmt == AIM_FMT_JPEG)   pix = aim_load_jpeg_pixels(path, w, h);
+    else if (fmt == AIM_FMT_TIFF)   pix = aim_load_tiff_pixels(path, w, h);
+    else if (fmt == AIM_FMT_GIF)    pix = aim_load_gif_pixels(path, w, h);
     else if (fmt == AIM_FMT_TGA)    pix = load_tga_pixels(path, w, h);
     else if (fmt == AIM_FMT_BMP)    pix = load_bmp_pixels(path, w, h);
     else if (fmt == AIM_FMT_PPM)    pix = load_ppm_pixels(path, w, h);
@@ -984,6 +1191,8 @@ static AimPixel *load_flat_pixels(const char *path, int32_t *w, int32_t *h) {
 
     if (!pix) pix = aim_load_png_pixels(path, w, h);
     if (!pix) pix = aim_load_jpeg_pixels(path, w, h);
+    if (!pix) pix = aim_load_tiff_pixels(path, w, h);
+    if (!pix) pix = aim_load_gif_pixels(path, w, h);
     if (!pix) pix = load_tga_pixels(path, w, h);
     if (!pix) pix = load_bmp_pixels(path, w, h);
     if (!pix) pix = load_ppm_pixels(path, w, h);
@@ -994,19 +1203,33 @@ static AimPixel *load_flat_pixels(const char *path, int32_t *w, int32_t *h) {
     return pix;
 }
 
-AimError aim_io_save(AimDocument *doc, const char *path, AimFileFormat fmt) {
+AimError aim_io_save_ex(AimDocument *doc, const char *path, AimFileFormat fmt,
+                        const AimExportOptions *opt) {
     if (!doc || !path || !path[0]) return AIM_ERR_INVALID;
+    static AimExportOptions def;
+    if (!opt) { aim_export_options_defaults(&def); opt = &def; }
     if (fmt == AIM_FMT_AUTO) fmt = aim_io_detect_format(path);
     switch (fmt) {
     case AIM_FMT_AIM:    return save_aim(doc, path);
+    case AIM_FMT_PSD:    return aim_save_psd(doc, path);
     case AIM_FMT_PNG:
         aim_doc_mark_all_dirty(doc);
         aim_doc_composite(doc);
-        return aim_save_png_pixels(path, doc->composite, doc->width, doc->height);
+        return aim_save_png_ex(path, doc->composite, doc->width, doc->height, opt);
     case AIM_FMT_JPEG:
         aim_doc_mark_all_dirty(doc);
         aim_doc_composite(doc);
-        return aim_save_jpeg_pixels(path, doc->display, doc->width, doc->height, 88);
+        return aim_save_jpeg_ex(path, doc->composite, doc->width, doc->height, opt);
+    case AIM_FMT_TIFF:
+        aim_doc_mark_all_dirty(doc);
+        aim_doc_composite(doc);
+        return aim_save_tiff_ex(path, opt->tiff_rgba ? doc->composite : doc->display,
+                                doc->width, doc->height, opt);
+    case AIM_FMT_GIF:
+        aim_doc_mark_all_dirty(doc);
+        aim_doc_composite(doc);
+        return aim_save_gif_ex(path, opt->gif_transparent ? doc->composite : doc->display,
+                               doc->width, doc->height, opt);
     case AIM_FMT_TGA:    return save_tga(doc, path);
     case AIM_FMT_BMP:    return save_bmp(doc, path);
     case AIM_FMT_PPM:    return save_ppm(doc, path);
@@ -1023,8 +1246,26 @@ AimError aim_io_save(AimDocument *doc, const char *path, AimFileFormat fmt) {
         aim_doc_mark_all_dirty(doc);
         aim_doc_composite(doc);
         return aim_save_ilbm_ehb(path, doc->display, doc->width, doc->height);
+    case AIM_FMT_ILBM_IDX: {
+        aim_doc_mark_all_dirty(doc);
+        aim_doc_composite(doc);
+        static AimPalette pal;
+        if (opt->use_custom_palette && opt->palette.count >= 2) {
+            pal = opt->palette;
+        } else {
+            aim_palette_init(&pal, opt->idx_colors);
+            aim_palette_quantize(doc->display, doc->width, doc->height,
+                                 opt->idx_colors, opt->gif_transparent, &pal);
+        }
+        return aim_save_ilbm_indexed(path, opt->gif_transparent ? doc->composite : doc->display,
+                                     doc->width, doc->height, &pal, opt->dither_mode);
+    }
     default:             return AIM_ERR_UNSUPPORTED;
     }
+}
+
+AimError aim_io_save(AimDocument *doc, const char *path, AimFileFormat fmt) {
+    return aim_io_save_ex(doc, path, fmt, NULL);
 }
 
 AimDocument *aim_io_load(const char *path, AimError *err_out) {
@@ -1033,6 +1274,13 @@ AimDocument *aim_io_load(const char *path, AimError *err_out) {
     /* Try native .aim first */
     AimError aim_err = AIM_OK;
     AimDocument *doc = load_aim(path, &aim_err);
+    if (doc) {
+        if (err_out) *err_out = AIM_OK;
+        return doc;
+    }
+
+    /* Try multi-layer Adobe Photoshop .PSD */
+    doc = aim_load_psd(path, &aim_err);
     if (doc) {
         if (err_out) *err_out = AIM_OK;
         return doc;

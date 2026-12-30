@@ -93,17 +93,28 @@ enum {
     MID_NEW_320,
     MID_OPEN,
     MID_OPEN_WIN,
+    MID_RECENT_0,
+    MID_RECENT_1,
+    MID_RECENT_2,
+    MID_RECENT_3,
+    MID_RECENT_4,
+    MID_RECENT_5,
     MID_CLOSE_DOC,
     MID_IMPORT_LAYER,
     MID_SAVE_AIM,
     MID_EXPORT_PNG,
     MID_EXPORT_JPEG,
+    MID_EXPORT_TIFF,
+    MID_EXPORT_GIF,
+    MID_EXPORT_ILBM_IDX,
+    MID_EXPORT_PSD,
     MID_EXPORT_TGA,
     MID_EXPORT_BMP,
     MID_EXPORT_ILBM,
     MID_EXPORT_HAM8,
     MID_EXPORT_HAM6,
     MID_EXPORT_EHB,
+    MID_PALETTE_EDITOR,
     MID_SAVE_PREFS,
     MID_ABOUT,
     MID_QUIT,
@@ -114,6 +125,7 @@ enum {
     MID_COPY,
     MID_COPY_MERGED,
     MID_PASTE,
+    MID_PASTE_SYSCLIP,
     MID_SELECT_ALL,
     MID_CLEAR_SEL,
     MID_INVERT_SEL,
@@ -228,7 +240,33 @@ enum {
     MID_ENG_UNDO_BUDGET,
     MID_ENG_UNDO_SWAP,
     MID_ENG_BENCH,
-    MID_ENG_INFO
+    MID_ENG_INFO,
+
+    MID_AREXX_RUN,
+    MID_AREXX_BATCH_RESIZE,
+    MID_AREXX_CONV_HAM8,
+    MID_AREXX_THUMB_SHEET
+};
+
+/* AmigaOS locale.library Catalog String IDs (matching docs/AIM.cd) */
+enum {
+    MSG_MENU_PROJECT    = 0,
+    MSG_MENU_EDIT       = 1,
+    MSG_MENU_LAYER      = 2,
+    MSG_MENU_TRANSFORM  = 3,
+    MSG_MENU_FILTER     = 4,
+    MSG_MENU_VIEW       = 5,
+    MSG_MENU_AREXX      = 6,
+    MSG_MENU_ENGINE     = 7,
+    MSG_WIN_TOOLS       = 100,
+    MSG_WIN_LAYERS      = 101,
+    MSG_WIN_COLOR       = 102,
+    MSG_UNSAVED_TITLE   = 200,
+    MSG_UNSAVED_BODY    = 201,
+    MSG_UNSAVED_GADGETS = 202,
+    MSG_EXPORT_TITLE    = 210,
+    MSG_PALETTE_TITLE   = 211,
+    MSG_AREXX_RUN       = 220
 };
 
 typedef struct AmigaDocSlot {
@@ -318,6 +356,7 @@ typedef struct AmigaApp {
     /* Shared core editor state & preferences */
     AimEditorState editor;
     AimPrefs prefs;
+    AimExportOptions export_opts;
 
     /* Zoomed strip staging buffer & precomputed X lookup table */
     AimPixel *scanline_buf;
@@ -418,12 +457,25 @@ BOOL amiga_menus_create(AmigaApp *app);
 void amiga_menus_destroy(AmigaApp *app);
 void amiga_menus_attach_all(AmigaApp *app);
 void amiga_menus_detach_all(AmigaApp *app);
+void amiga_menus_rebuild_recent(AmigaApp *app);
+void amiga_record_recent_file(AmigaApp *app, const char *path);
+BOOL amiga_confirm_close_doc(AmigaApp *app, int32_t slot_idx);
+BOOL amiga_confirm_quit_all(AmigaApp *app);
 void amiga_menus_handle(AmigaApp *app, UWORD menu_number);
 void amiga_show_message(AmigaApp *app, const char *title, const char *body);
 BOOL amiga_asl_request_file(AmigaApp *app, const char *title, BOOL save_mode,
                             const char *def_file, char *out_path, size_t out_sz);
 BOOL amiga_asl_request_font(AmigaApp *app, char *font_name, size_t name_sz,
                             int32_t *font_size);
+
+/* amiga_clipboard.c */
+BOOL amiga_clipboard_write_ilbm(const AimPixel *pixels, int32_t w, int32_t h);
+AimPixel *amiga_clipboard_read_ilbm(int32_t *out_w, int32_t *out_h);
+
+/* amiga_locale.c */
+void amiga_locale_open(void);
+void amiga_locale_close(void);
+const char *amiga_loc_str(ULONG id, const char *fallback);
 
 /* amiga_dialogs.c */
 void amiga_dialog_new_doc(AmigaApp *app);
@@ -469,6 +521,8 @@ void amiga_dialog_oil_paint(AmigaApp *app);
 void amiga_dialog_tile_offset(AmigaApp *app);
 void amiga_dialog_clouds(AmigaApp *app);
 void amiga_dialog_free_transform(AmigaApp *app);
+void amiga_dialog_export_options(AmigaApp *app, AimFileFormat fmt);
+BOOL amiga_dialog_palette_editor(AmigaApp *app);
 
 /* amiga_text.c */
 BOOL amiga_request_text_settings(AmigaApp *app);

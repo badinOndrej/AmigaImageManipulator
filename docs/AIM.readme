@@ -26,6 +26,16 @@ Changes in 1.5.0 (since 1.1.0):
   Shrink, Border, Smooth, From Layer Alpha, animated marching ants, Quick
   Mask mode (Q), collapsible Layer Groups, Clipping Masks, drag-and-drop
   layer reordering, and Non-Destructive Adjustment Layers (.AIM v5)
+- Transforms & Filters: Interactive 4-corner Free Transform / Perspective
+  (Amiga+T), on-canvas clickable filter pivot (+Reset Pvt), Lens Blur,
+  Selective Gaussian, Median Denoise, Vignette, Chromatic Aberration,
+  Halftone/Bayer, Seamless Tile Offset, Clouds/Plasma, and Oil Paint
+- AmigaOS Integration & Formats: Interactive Export Options dialog (JPEG
+  quality/4:2:0/gray/matte, PNG level/mode/PNG8/filter, TIFF RLE/Deflate
+  MM/II, GIF89a interlaced/transp), 16x16 Indexed Palette Editor with
+  lockable colors & Bayer/Floyd/Atkinson dithering, multi-layer .PSD
+  import/export, clipboard.device IFF-ILBM Copy/Paste, Unsaved-Changes
+  guard + Open Recent, ARexx script menu + sample scripts, locale.library
 
 Performance Note:
 Although AIM runs on any 68020+ RTG Amiga, full 32-bit RGBA multi-layer
@@ -66,8 +76,10 @@ Features:
   zero FPU traps on FPU-less machines, and built-in EClock benchmarking
 - RLE-compressed Undo/Redo history & ARexx scripting port (AIM.1)
 - Native Load & Save: .AIM v5 (RLE multi-layer + text/groups/clip/adj),
-  32-bit PNG, Baseline JPEG, IFF-ILBM (24-bit, AGA HAM8, OCS/ECS HAM6, EHB
-  64-color, 1..8-bit Indexed), TGA, BMP, PPM, plus Amiga DataTypes fallback
+  multi-layer Adobe .PSD, PNG (RGBA/RGB/Gray/PNG8 + options), JPEG (quality,
+  4:4:4/4:2:0, Grayscale, matte), TIFF (Uncomp/PackBits/Deflate, MM/II),
+  GIF89a (interlaced/transp), IFF-ILBM (24-bit, HAM8, HAM6, EHB, 2..256c
+  Indexed + Palette Editor), TGA, BMP, PPM, plus DataTypes & clipboard.device
 
 Contents:
   AIM.info                       - Workbench drawer icon (Planar + GlowIcon)
@@ -77,7 +89,8 @@ Contents:
   AIM/AIM.guide                  - AmigaGuide hypertext manual
   AIM/AIM.guide.info             - MultiView guide icon
   AIM/AIM.readme                 - This readme
+  AIM/AIM.cd                     - CatComp catalog descriptor (locale.library)
   AIM/LICENSE                    - MIT License & sample image credits
-  AIM/Samples/                   - Multi-layer .AIM projects & exports made
-                                   in AIM (aimLogo, aimSampleImage, aimAhead,
-                                   aimForward, aimSkyHigh, aimToTheFuture)
+  AIM/Samples/                   - Multi-layer .AIM projects, exports, and
+                                   ARexx scripts (BatchResize, ConvertToHAM8,
+                                   ThumbnailSheet)

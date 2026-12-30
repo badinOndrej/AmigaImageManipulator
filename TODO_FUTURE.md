@@ -58,18 +58,18 @@ Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM
 
 ---
 
-## 6. AmigaOS Integration & File Formats
-- [ ] **Expanded Export Formats & Interactive Export Options Dialog**: Unified export settings dialog allowing the user to configure format-specific options before saving:
-  - **JPEG**: Quality slider (1–100%), chroma subsampling (4:4:4 / 4:2:0), grayscale toggle, and background matte color for transparent areas.
-  - **PNG**: Compression level (Fast / Balanced / Best), color mode (RGBA 32-bit / RGB 24-bit / Grayscale / Indexed PNG8), and filter strategy (None / Sub / Up / Paeth / Adaptive).
-  - **TIFF**: Uncompressed, PackBits RLE, or Deflate compression, RGB 24-bit / RGBA 32-bit, and Big/Little-Endian byte order.
-  - **GIF**: Palette size (2–256 colors), transparency index toggle, dithering mode (None / Bayer / Floyd-Steinberg / Atkinson), and interlacing.
-- [ ] **AmigaOS `clipboard.device` IFF-ILBM Support**: Copy & Paste images seamlessly between AIM and other classic Amiga programs (DPaint, PPaint, ImageFX, MultiView, etc.).
-- [ ] **Indexed 2..256-Color Palette Export & Palette Editor**: Export classic ECS/AGA 2/4/8/16/32/64/128/256-color IFF-ILBM, PNG8, and GIF with palette inspection, lockable colors, and Bayer / Floyd-Steinberg / Atkinson dithering.
-- [ ] **Basic `.PSD` Import / Export**: Read and write multi-layer Adobe Photoshop PSD files (layers, names, offsets, opacity, common blend modes) for cross-platform workflows.
-- [ ] **Unsaved-Changes Protection & Recent Files**: Prompt before closing a modified document or quitting, plus a `Project -> Open Recent` submenu stored in `ENVARC:AIM.prefs`.
-- [ ] **ARexx Script Menu & Sample Scripts**: Add an `ARexx` menu (`Run Script...`) and bundle ready-to-use `.rexx` scripts in `Samples/` (batch resize, batch HAM8/PNG converter, thumbnail sheet generator).
-- [ ] **AmigaOS Localization (`locale.library`)**: External `.catalog` support for translated menus, panels, and dialogs.
+## 6. AmigaOS Integration & File Formats (Completed)
+- [x] **Expanded Export Formats & Interactive Export Options Dialog**: Unified Dark Studio export settings dialog (`amiga_dialog_export_options`) before saving:
+  - **JPEG**: Quality slider (1–100%), chroma subsampling (4:4:4 / 4:2:0), grayscale toggle, and background matte color (White / Black / FG / BG) for transparent areas.
+  - **PNG**: Compression level (Fast / Balanced / Best), color mode (RGBA 32-bit / RGB 24-bit / Grayscale / Indexed PNG8), and row filter strategy (None / Sub / Up / Paeth / Adaptive).
+  - **TIFF**: Uncompressed, PackBits RLE, or Deflate compression, RGB 24-bit / RGBA 32-bit, and Big-Endian (`MM`) / Little-Endian (`II`) byte order (load & save).
+  - **GIF**: Palette size (2–256 colors), transparency index toggle, dithering mode (None / Bayer / Floyd-Steinberg / Atkinson), and 4-pass interlacing (GIF89a load & save).
+- [x] **AmigaOS `clipboard.device` IFF-ILBM Support**: Native `PRIMARY_CLIP` IFF-ILBM read/write (`src/amiga/amiga_clipboard.c`) mirroring Cut/Copy/Copy Merged and adding `Edit -> Paste System Clipboard` (plus automatic fallback on Paste).
+- [x] **Indexed 2..256-Color Palette Export & Palette Editor**: Interactive 16×16 RTG Indexed Palette Editor (`amiga_dialog_palette_editor`) with lockable color badges, transparency slot, Re-Quantize, FG pick/set, and Bayer / Floyd-Steinberg / Atkinson dithering for ECS/AGA 2..256-color IFF-ILBM, PNG8, and GIF.
+- [x] **Basic `.PSD` Import / Export**: Native multi-layer Adobe Photoshop `.PSD` read/write (`aim_load_psd` / `aim_save_psd`) preserving layers, names, offsets, opacity, visibility, clipping, and common blend modes with PackBits RLE channels.
+- [x] **Unsaved-Changes Protection & Recent Files**: `Save | Discard | Cancel` prompt before closing modified documents or quitting, title-bar `*` dirty indicator, and `Project -> Open Recent` submenu (up to 6 MRU entries persisted in `ENVARC:AIM.prefs`).
+- [x] **ARexx Script Menu & Sample Scripts**: Dedicated `ARexx` top-level menu launching `SYS:Rexxc/RX` asynchronously (`SYS_Asynch`) with `Run ARexx Script...` plus 3 bundled scripts in `Samples/` (`BatchResize.rexx`, `ConvertToHAM8.rexx`, `ThumbnailSheet.rexx`).
+- [x] **AmigaOS Localization (`locale.library`)**: Native `locale.library` V38+ `AIM.catalog` loader (`src/amiga/amiga_locale.c`) with CatComp descriptor (`docs/AIM.cd`) packaged in the distribution.
 
 ---
 

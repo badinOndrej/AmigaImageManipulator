@@ -25,6 +25,8 @@ CORE_INT_SRCS := \
 	src/core/aim_jpeg.c \
 	src/core/aim_png.c \
 	src/core/aim_ham.c \
+	src/core/aim_palette.c \
+	src/core/aim_formats.c \
 	src/core/aim_io.c \
 	src/core/aim_widgets.c \
 	src/core/aim_ui_state.c
@@ -42,7 +44,9 @@ AMIGA_UI_SRCS := \
 	src/amiga/amiga_dialogs.c \
 	src/amiga/amiga_datatypes.c \
 	src/amiga/amiga_text.c \
-	src/amiga/amiga_arexx.c
+	src/amiga/amiga_arexx.c \
+	src/amiga/amiga_clipboard.c \
+	src/amiga/amiga_locale.c
 
 BUILD_LINUX := build/linux
 BUILD_AMIGA := build/amiga
@@ -121,9 +125,9 @@ package: amiga
 	rm -rf dist/stage dist/AIM.lha dist/AIM.readme
 	mkdir -p dist/stage/AIM/Samples
 	cp build/amiga/AIM build/amiga/AIM_Test dist/stage/AIM/
-	cp docs/AIM.guide docs/AIM.readme LICENSE dist/stage/AIM/
+	cp docs/AIM.guide docs/AIM.readme docs/AIM.cd LICENSE dist/stage/AIM/
 	cp docs/AIM.readme dist/AIM.readme
-	cp img/*.aim img/*.tga img/*.jpg dist/stage/AIM/Samples/
+	cp img/*.aim img/*.tga img/*.jpg Samples/*.rexx dist/stage/AIM/Samples/
 	python3 scripts/make_amiga_icon.py img/aimLogo.tga dist/stage
 	python3 scripts/make_lha.py dist/stage dist/AIM.lha
 	@ls -lh dist/AIM.lha dist/AIM.readme dist/stage/AIM/AIM.info

@@ -803,33 +803,167 @@ static uint8_t *zlib_compress_fixed(const uint8_t *src, size_t src_len, size_t *
     return w.buf;
 }
 
-AimError aim_save_png_pixels(const char *path, const AimPixel *pixels, int32_t w, int32_t h) {
-    if (!path || !pixels || w <= 0 || h <= 0) return AIM_ERR_INVALID;
+bool aim_zlib_decompress(const uint8_t *src, size_t src_len,
+                         uint8_t *dst, size_t dst_cap, size_t *out_len) {
+    return zlib_inflate(src, src_len, dst, dst_cap, out_len);
+}
 
-    size_t row_bytes = (size_t)w * 4U;
-    size_t raw_size  = (size_t)h * (row_bytes + 1U);
-    uint8_t *raw = (uint8_t *)malloc(raw_size);
-    if (!raw) return AIM_ERR_NOMEM;
+uint8_t *aim_zlib_compress(const uint8_t *src, size_t src_len, int32_t level, size_t *out_len) {
+    if (level <= 0) {
+        /* Fast level: stored zlib blocks (ultra-fast on 68020!) */
+        size_t nblk = (src_len + 65534U) / 65535U;
+        if (nblk == 0) nblk = 1;
+        size_t cap = 2U + nblk * 5U + src_len + 4U;
+        uint8_t *buf = (uint8_t *)malloc(cap);
+        if (!buf) return NULL;
+        size_t wp = 0;
+        buf[wp++] = 0x78; buf[wp++] = 0x01;
+        size_t pos = 0;
+        do {
+            size_t take = src_len - pos;
+            if (take > 65535U) take = 65535U;
+            bool last = (pos + take >= src_len);
+            buf[wp++] = last ? 0x01 : 0x00;
+            uint16_t ln = (uint16_t)take;
+            uint16_t nl = (uint16_t)(~ln);
+            buf[wp++] = (uint8_t)(ln & 0xFF); buf[wp++] = (uint8_t)(ln >> 8);
+            buf[wp++] = (uint8_t)(nl & 0xFF); buf[wp++] = (uint8_t)(nl >> 8);
+            if (take > 0) { memcpy(buf + wp, src + pos, take); wp += take; }
+            pos += take;
+        } while (pos < src_len);
+        uint32_t s1 = 1U, s2 = 0U;
+        for (size_t k = 0; k < src_len; k++) {
+            s1 += src[k]; if (s1 >= 65521U) s1 -= 65521U;
+            s2 += s1;     if (s2 >= 65521U) s2 -= 65521U;
+        }
+        uint32_t adler = (s2 << 16) | s1;
+        buf[wp++] = (uint8_t)(adler >> 24);
+        buf[wp++] = (uint8_t)((adler >> 16) & 0xFFU);
+        buf[wp++] = (uint8_t)((adler >> 8) & 0xFFU);
+        buf[wp++] = (uint8_t)(adler & 0xFFU);
+        *out_len = wp;
+        return buf;
+    }
+    return zlib_compress_fixed(src, src_len, out_len);
+}
 
-    /* Encode scanlines with PNG Filter Type 1 (Sub, bpp=4) */
-    for (int32_t y = 0; y < h; y++) {
-        uint8_t *dst = raw + (size_t)y * (row_bytes + 1U);
-        const AimPixel *src = pixels + (size_t)y * (size_t)w;
-        dst[0] = 1; /* Sub filter */
-        uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
-        uint8_t *out = dst + 1;
-        for (int32_t x = 0; x < w; x++) {
-            out[0] = (uint8_t)(src[x].r - pr);
-            out[1] = (uint8_t)(src[x].g - pg);
-            out[2] = (uint8_t)(src[x].b - pb);
-            out[3] = (uint8_t)(src[x].a - pa);
-            pr = src[x].r; pg = src[x].g; pb = src[x].b; pa = src[x].a;
-            out += 4;
+static void png_apply_filter_row(uint8_t *dst, const uint8_t *cur, const uint8_t *prev,
+                                 size_t row_bytes, size_t bpp, int32_t ftype) {
+    dst[0] = (uint8_t)ftype;
+    uint8_t *out = dst + 1;
+    if (ftype == 0) {
+        memcpy(out, cur, row_bytes);
+    } else if (ftype == 1) {
+        for (size_t i = 0; i < row_bytes; i++) {
+            uint8_t a = (i >= bpp) ? cur[i - bpp] : 0;
+            out[i] = (uint8_t)(cur[i] - a);
+        }
+    } else if (ftype == 2) {
+        for (size_t i = 0; i < row_bytes; i++) {
+            uint8_t b = prev ? prev[i] : 0;
+            out[i] = (uint8_t)(cur[i] - b);
+        }
+    } else {
+        /* Filter Type 4: Paeth */
+        dst[0] = 4;
+        for (size_t i = 0; i < row_bytes; i++) {
+            int32_t a = (i >= bpp) ? (int32_t)cur[i - bpp] : 0;
+            int32_t b = prev ? (int32_t)prev[i] : 0;
+            int32_t c = (prev && i >= bpp) ? (int32_t)prev[i - bpp] : 0;
+            out[i] = (uint8_t)(cur[i] - paeth_pred(a, b, c));
         }
     }
+}
+
+static uint32_t png_filter_score(const uint8_t *row, size_t row_bytes) {
+    uint32_t s = 0;
+    for (size_t i = 0; i < row_bytes; i++) {
+        int8_t v = (int8_t)row[i + 1];
+        s += (uint32_t)(v < 0 ? -v : v);
+    }
+    return s;
+}
+
+AimError aim_save_png_ex(const char *path, const AimPixel *pixels,
+                         int32_t w, int32_t h, const AimExportOptions *opt) {
+    if (!path || !pixels || w <= 0 || h <= 0) return AIM_ERR_INVALID;
+    AimExportOptions def;
+    if (!opt) { aim_export_options_defaults(&def); opt = &def; }
+
+    int32_t cmode = opt->png_color_mode; /* 0=RGBA, 1=RGB, 2=Gray, 3=Indexed PNG8 */
+    int32_t fmode = opt->png_filter;     /* 0=None, 1=Sub, 2=Up, 3=Paeth, 4=Adaptive */
+    uint8_t png_ct = (cmode == 0) ? 6 : (cmode == 1 ? 2 : (cmode == 2 ? 0 : 3));
+    size_t  bpp    = (cmode == 0) ? 4U : (cmode == 1 ? 3U : 1U);
+    size_t row_bytes = (size_t)w * bpp;
+
+    AimPalette pal;
+    uint8_t *idx_buf = NULL;
+    if (cmode == 3) {
+        if (opt->use_custom_palette && opt->palette.count >= 2) {
+            pal = opt->palette;
+        } else {
+            int32_t nc = opt->idx_colors;
+            if (nc < 2) nc = 2;
+            if (nc > 256) nc = 256;
+            aim_palette_init(&pal, nc);
+            aim_palette_quantize(pixels, w, h, nc, opt->gif_transparent, &pal);
+        }
+        idx_buf = (uint8_t *)malloc((size_t)w * (size_t)h);
+        if (!idx_buf) return AIM_ERR_NOMEM;
+        aim_palette_map_pixels(pixels, w, h, &pal, opt->dither_mode, idx_buf);
+    }
+
+    size_t raw_size = (size_t)h * (row_bytes + 1U);
+    uint8_t *raw  = (uint8_t *)malloc(raw_size);
+    uint8_t *cur  = (uint8_t *)malloc(row_bytes);
+    uint8_t *prev = (uint8_t *)calloc(row_bytes, 1);
+    uint8_t *cand = (fmode == 4) ? (uint8_t *)malloc(row_bytes + 1U) : NULL;
+    if (!raw || !cur || !prev || (fmode == 4 && !cand)) {
+        free(idx_buf); free(raw); free(cur); free(prev); free(cand);
+        return AIM_ERR_NOMEM;
+    }
+
+    for (int32_t y = 0; y < h; y++) {
+        const AimPixel *srow = pixels + (size_t)y * (size_t)w;
+        if (cmode == 0) {
+            memcpy(cur, srow, row_bytes);
+        } else if (cmode == 1) {
+            for (int32_t x = 0; x < w; x++) {
+                cur[x * 3 + 0] = srow[x].r;
+                cur[x * 3 + 1] = srow[x].g;
+                cur[x * 3 + 2] = srow[x].b;
+            }
+        } else if (cmode == 2) {
+            for (int32_t x = 0; x < w; x++) {
+                cur[x] = (uint8_t)((54U * srow[x].r + 183U * srow[x].g + 19U * srow[x].b + 128U) >> 8);
+            }
+        } else {
+            memcpy(cur, idx_buf + (size_t)y * (size_t)w, row_bytes);
+        }
+
+        uint8_t *dst = raw + (size_t)y * (row_bytes + 1U);
+        const uint8_t *prv = (y > 0) ? prev : NULL;
+        if (fmode == 4) {
+            static const int32_t ft[4] = { 0, 1, 2, 3 };
+            uint32_t best_sc = 0xFFFFFFFFU;
+            for (int k = 0; k < 4; k++) {
+                png_apply_filter_row(cand, cur, prv, row_bytes, bpp, ft[k]);
+                uint32_t sc = png_filter_score(cand, row_bytes);
+                if (sc < best_sc) {
+                    best_sc = sc;
+                    memcpy(dst, cand, row_bytes + 1U);
+                }
+            }
+        } else {
+            png_apply_filter_row(dst, cur, prv, row_bytes, bpp, fmode);
+        }
+        memcpy(prev, cur, row_bytes);
+    }
+
+    free(idx_buf); free(cur); free(prev); free(cand);
 
     size_t zlen = 0;
-    uint8_t *zbuf = zlib_compress_fixed(raw, raw_size, &zlen);
+    uint8_t *zbuf = aim_zlib_compress(raw, raw_size, opt->png_level, &zlen);
     free(raw);
     if (!zbuf) return AIM_ERR_NOMEM;
 
@@ -842,16 +976,40 @@ AimError aim_save_png_pixels(const char *path, const AimPixel *pixels, int32_t w
     uint8_t ihdr[13];
     png_put_be32(ihdr + 0, (uint32_t)w);
     png_put_be32(ihdr + 4, (uint32_t)h);
-    ihdr[8]  = 8; /* 8-bit depth */
-    ihdr[9]  = 6; /* RGBA color type */
-    ihdr[10] = 0; /* deflate */
-    ihdr[11] = 0; /* standard filter */
-    ihdr[12] = 0; /* non-interlaced */
+    ihdr[8]  = 8;
+    ihdr[9]  = png_ct;
+    ihdr[10] = 0;
+    ihdr[11] = 0;
+    ihdr[12] = 0;
     if (ok) ok = png_write_chunk(fp, "IHDR", ihdr, 13);
+
+    if (ok && cmode == 3) {
+        uint8_t plte[768];
+        for (int32_t i = 0; i < pal.count; i++) {
+            plte[i * 3 + 0] = pal.colors[i].r;
+            plte[i * 3 + 1] = pal.colors[i].g;
+            plte[i * 3 + 2] = pal.colors[i].b;
+        }
+        ok = png_write_chunk(fp, "PLTE", plte, (uint32_t)(pal.count * 3));
+        if (ok && pal.has_transparent) {
+            uint8_t trns[256];
+            for (int32_t i = 0; i < pal.count; i++) {
+                trns[i] = (i == pal.trans_index) ? 0 : 255;
+            }
+            ok = png_write_chunk(fp, "tRNS", trns, (uint32_t)pal.count);
+        }
+    }
+
     if (ok) ok = png_write_chunk(fp, "IDAT", zbuf, (uint32_t)zlen);
     if (ok) ok = png_write_chunk(fp, "IEND", NULL, 0);
 
     fclose(fp);
     free(zbuf);
     return ok ? AIM_OK : AIM_ERR_IO;
+}
+
+AimError aim_save_png_pixels(const char *path, const AimPixel *pixels, int32_t w, int32_t h) {
+    AimExportOptions opt;
+    aim_export_options_defaults(&opt);
+    return aim_save_png_ex(path, pixels, w, h, &opt);
 }

@@ -5,6 +5,7 @@
 #include <proto/gadtools.h>
 #include <proto/asl.h>
 #include <proto/dos.h>
+#include <dos/dostags.h>
 #define __NOLIBBASE__
 #include <proto/timer.h>
 #undef __NOLIBBASE__
@@ -18,6 +19,9 @@ extern struct IntuitionBase *IntuitionBase;
 extern struct Library *GadToolsBase;
 extern struct Library *AslBase;
 
+/* Dynamic label buffers for Project -> Open Recent submenu (up to 6 entries) */
+static char g_recent_lbls[AIM_MAX_RECENT][36];
+
 static struct NewMenu g_new_menus[] = {
     { NM_TITLE, (STRPTR)"Project",        NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"New Document...",(STRPTR)"N", 0, 0, (APTR)MID_NEW_CUSTOM },
@@ -27,20 +31,34 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Open...",        (STRPTR)"O", 0, 0, (APTR)MID_OPEN },
     { NM_ITEM,  (STRPTR)"Open in New Win...",NULL,0, 0, (APTR)MID_OPEN_WIN },
+    { NM_ITEM,  (STRPTR)"Open Recent",    NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"(Empty)",        NULL, NM_ITEMDISABLED, 0, (APTR)MID_RECENT_0 },
+    { NM_SUB,   (STRPTR)"-",              NULL, NM_ITEMDISABLED, 0, (APTR)MID_RECENT_1 },
+    { NM_SUB,   (STRPTR)"-",              NULL, NM_ITEMDISABLED, 0, (APTR)MID_RECENT_2 },
+    { NM_SUB,   (STRPTR)"-",              NULL, NM_ITEMDISABLED, 0, (APTR)MID_RECENT_3 },
+    { NM_SUB,   (STRPTR)"-",              NULL, NM_ITEMDISABLED, 0, (APTR)MID_RECENT_4 },
+    { NM_SUB,   (STRPTR)"-",              NULL, NM_ITEMDISABLED, 0, (APTR)MID_RECENT_5 },
     { NM_ITEM,  (STRPTR)"Import Layer...",NULL, 0, 0, (APTR)MID_IMPORT_LAYER },
     { NM_ITEM,  (STRPTR)"Close Document", (STRPTR)"W", 0, 0, (APTR)MID_CLOSE_DOC },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Save .AIM...",   (STRPTR)"S", 0, 0, (APTR)MID_SAVE_AIM },
     { NM_ITEM,  (STRPTR)"Export Image",   NULL, 0, 0, NULL },
-    { NM_SUB,   (STRPTR)"Export PNG (32-bit)...",  NULL, 0, 0, (APTR)MID_EXPORT_PNG },
-    { NM_SUB,   (STRPTR)"Export JPEG...",          NULL, 0, 0, (APTR)MID_EXPORT_JPEG },
-    { NM_SUB,   (STRPTR)"Export TGA (32-bit)...",  NULL, 0, 0, (APTR)MID_EXPORT_TGA },
-    { NM_SUB,   (STRPTR)"Export BMP (24-bit)...",  NULL, 0, 0, (APTR)MID_EXPORT_BMP },
-    { NM_SUB,   (STRPTR)"Export IFF-ILBM 24...",   NULL, 0, 0, (APTR)MID_EXPORT_ILBM },
+    { NM_SUB,   (STRPTR)"Export PNG (Options)...", NULL, 0, 0, (APTR)MID_EXPORT_PNG },
+    { NM_SUB,   (STRPTR)"Export JPEG (Options)...",NULL, 0, 0, (APTR)MID_EXPORT_JPEG },
+    { NM_SUB,   (STRPTR)"Export TIFF (Options)...",NULL, 0, 0, (APTR)MID_EXPORT_TIFF },
+    { NM_SUB,   (STRPTR)"Export GIF (Options)...", NULL, 0, 0, (APTR)MID_EXPORT_GIF },
+    { NM_SUB,   (STRPTR)"Export PSD (Multi-Layer)...",NULL,0,0,(APTR)MID_EXPORT_PSD },
     { NM_SUB,   NM_BARLABEL,                       NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Export Indexed ILBM...",  NULL, 0, 0, (APTR)MID_EXPORT_ILBM_IDX },
+    { NM_SUB,   (STRPTR)"Export IFF-ILBM 24...",   NULL, 0, 0, (APTR)MID_EXPORT_ILBM },
     { NM_SUB,   (STRPTR)"Export HAM8 (AGA)...",    NULL, 0, 0, (APTR)MID_EXPORT_HAM8 },
     { NM_SUB,   (STRPTR)"Export HAM6 (OCS/ECS)...",NULL, 0, 0, (APTR)MID_EXPORT_HAM6 },
     { NM_SUB,   (STRPTR)"Export EHB (64c)...",     NULL, 0, 0, (APTR)MID_EXPORT_EHB },
+    { NM_SUB,   NM_BARLABEL,                       NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Export TGA (32-bit)...",  NULL, 0, 0, (APTR)MID_EXPORT_TGA },
+    { NM_SUB,   (STRPTR)"Export BMP (24-bit)...",  NULL, 0, 0, (APTR)MID_EXPORT_BMP },
+    { NM_SUB,   NM_BARLABEL,                       NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Indexed Palette Editor...",NULL,0, 0, (APTR)MID_PALETTE_EDITOR },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Save Window Prefs", NULL, 0, 0, (APTR)MID_SAVE_PREFS },
     { NM_ITEM,  (STRPTR)"About AIM...",   (STRPTR)"?", 0, 0, (APTR)MID_ABOUT },
@@ -54,6 +72,7 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Copy",           (STRPTR)"C", 0, 0, (APTR)MID_COPY },
     { NM_ITEM,  (STRPTR)"Copy Merged",    NULL, 0, 0, (APTR)MID_COPY_MERGED },
     { NM_ITEM,  (STRPTR)"Paste as Layer", (STRPTR)"V", 0, 0, (APTR)MID_PASTE },
+    { NM_ITEM,  (STRPTR)"Paste System Clipboard", NULL, 0, 0, (APTR)MID_PASTE_SYSCLIP },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Selection",      NULL, 0, 0, NULL },
     { NM_SUB,   (STRPTR)"Select All",     (STRPTR)"A", 0, 0, (APTR)MID_SELECT_ALL },
@@ -193,6 +212,13 @@ static struct NewMenu g_new_menus[] = {
     { NM_SUB,   (STRPTR)"Radial 6-Way",   NULL, 0, 0, (APTR)MID_SYM_RAD6 },
     { NM_SUB,   (STRPTR)"Radial 8-Way",   NULL, 0, 0, (APTR)MID_SYM_RAD8 },
 
+    { NM_TITLE, (STRPTR)"ARexx",          NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Run ARexx Script...", NULL, 0, 0, (APTR)MID_AREXX_RUN },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Batch Resize (Samples)",    NULL, 0, 0, (APTR)MID_AREXX_BATCH_RESIZE },
+    { NM_ITEM,  (STRPTR)"Convert to HAM8 (Samples)", NULL, 0, 0, (APTR)MID_AREXX_CONV_HAM8 },
+    { NM_ITEM,  (STRPTR)"Thumbnail Sheet (Samples)", NULL, 0, 0, (APTR)MID_AREXX_THUMB_SHEET },
+
     { NM_TITLE, (STRPTR)"Engine",         NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Auto-Detect FPU",NULL, 0, 0, (APTR)MID_ENG_AUTO },
     { NM_ITEM,  (STRPTR)"Force Integer (68020)", NULL, 0, 0, (APTR)MID_ENG_INT },
@@ -271,7 +297,47 @@ BOOL amiga_asl_request_font(AmigaApp *app, char *font_name, size_t name_sz,
     return ok;
 }
 
+static void update_dynamic_menu_entries(AmigaApp *app) {
+    /* Update top-level menu titles from locale.library catalog (if loaded) */
+    int title_idx = 0;
+    static const ULONG title_ids[8] = {
+        MSG_MENU_PROJECT, MSG_MENU_EDIT, MSG_MENU_LAYER, MSG_MENU_TRANSFORM,
+        MSG_MENU_FILTER, MSG_MENU_VIEW, MSG_MENU_AREXX, MSG_MENU_ENGINE
+    };
+    static const char *title_defs[8] = {
+        "Project", "Edit", "Layer", "Transform", "Filter", "View", "ARexx", "Engine"
+    };
+
+    for (size_t i = 0; g_new_menus[i].nm_Type != NM_END; i++) {
+        if (g_new_menus[i].nm_Type == NM_TITLE && title_idx < 8) {
+            g_new_menus[i].nm_Label = (STRPTR)amiga_loc_str(title_ids[title_idx], title_defs[title_idx]);
+            title_idx++;
+        } else if (g_new_menus[i].nm_Type == NM_SUB) {
+            ULONG uid = (ULONG)g_new_menus[i].nm_UserData;
+            if (uid >= MID_RECENT_0 && uid <= MID_RECENT_5) {
+                int32_t idx = (int32_t)(uid - MID_RECENT_0);
+                if (app && idx < app->prefs.recent_count && app->prefs.recent_files[idx][0]) {
+                    const char *full = app->prefs.recent_files[idx];
+                    const char *base = strrchr(full, '/');
+                    if (!base) base = strrchr(full, ':');
+                    base = base ? base + 1 : full;
+                    snprintf(g_recent_lbls[idx], sizeof(g_recent_lbls[idx]),
+                             "%ld. %.30s", (long)(idx + 1), base);
+                    g_new_menus[i].nm_Label = (STRPTR)g_recent_lbls[idx];
+                    g_new_menus[i].nm_Flags = 0;
+                } else {
+                    snprintf(g_recent_lbls[idx], sizeof(g_recent_lbls[idx]),
+                             "%s", idx == 0 ? "(Empty)" : "-");
+                    g_new_menus[i].nm_Label = (STRPTR)g_recent_lbls[idx];
+                    g_new_menus[i].nm_Flags = NM_ITEMDISABLED;
+                }
+            }
+        }
+    }
+}
+
 BOOL amiga_menus_create(AmigaApp *app) {
+    update_dynamic_menu_entries(app);
     app->menu_strip = CreateMenusA(g_new_menus, NULL);
     if (!app->menu_strip) return FALSE;
     if (!LayoutMenus(app->menu_strip, app->visual_info,
@@ -280,6 +346,163 @@ BOOL amiga_menus_create(AmigaApp *app) {
         app->menu_strip = NULL;
         return FALSE;
     }
+    return TRUE;
+}
+
+void amiga_menus_rebuild_recent(AmigaApp *app) {
+    if (!app || !app->visual_info) return;
+    amiga_menus_detach_all(app);
+    if (app->menu_strip) {
+        FreeMenus(app->menu_strip);
+        app->menu_strip = NULL;
+    }
+    if (amiga_menus_create(app)) {
+        amiga_menus_attach_all(app);
+    }
+}
+
+void amiga_record_recent_file(AmigaApp *app, const char *path) {
+    if (!app || !path || !path[0]) return;
+    aim_prefs_add_recent(&app->prefs, path);
+    amiga_save_prefs(app);
+    amiga_menus_rebuild_recent(app);
+}
+
+BOOL amiga_confirm_close_doc(AmigaApp *app, int32_t slot_idx) {
+    if (!app || slot_idx < 0 || slot_idx >= AIM_MAX_DOCS) return TRUE;
+    AmigaDocSlot *s = &app->docs[slot_idx];
+    if (!s->used || !s->doc || !s->doc->modified) return TRUE;
+
+    char body[320];
+    snprintf(body, sizeof(body), "%.80s\n%s",
+             s->doc->filename,
+             amiga_loc_str(MSG_UNSAVED_BODY, "Document has unsaved changes.\nSave before closing?"));
+    struct EasyStruct es;
+    es.es_StructSize   = sizeof(es);
+    es.es_Flags        = 0;
+    es.es_Title        = (STRPTR)amiga_loc_str(MSG_UNSAVED_TITLE, "Unsaved Changes");
+    es.es_TextFormat   = (STRPTR)body;
+    es.es_GadgetFormat = (STRPTR)amiga_loc_str(MSG_UNSAVED_GADGETS, "Save|Discard|Cancel");
+    LONG choice = EasyRequestArgs(s->win ? s->win : app->win_canvas, &es, NULL, NULL);
+    if (choice == 0) return FALSE; /* Cancel */
+    if (choice == 1) {
+        /* Save .AIM */
+        char save_path[256];
+        const char *def = s->doc->filename[0] ? s->doc->filename : "artwork.aim";
+        if (!amiga_asl_request_file(app, "Save .AIM Layered Project", TRUE, def, save_path, sizeof(save_path))) {
+            return FALSE;
+        }
+        if (aim_io_save(s->doc, save_path, AIM_FMT_AIM) != AIM_OK) {
+            amiga_show_message(app, "Save Failed", "Could not save .AIM project file.");
+            return FALSE;
+        }
+        amiga_record_recent_file(app, save_path);
+    }
+    return TRUE;
+}
+
+BOOL amiga_confirm_quit_all(AmigaApp *app) {
+    if (!app) return TRUE;
+    for (int32_t i = 0; i < AIM_MAX_DOCS; i++) {
+        if (app->docs[i].used && app->docs[i].doc && app->docs[i].doc->modified) {
+            if (!amiga_confirm_close_doc(app, i)) return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static void launch_arexx_script_async(AmigaApp *app, const char *script_path, BOOL relative_to_progdir) {
+    if (!app || !script_path || !script_path[0]) return;
+    if (!app->rexx_port_name[0]) {
+        amiga_show_message(app, "ARexx Unavailable",
+                           "AIM ARexx port is not active (rexxsyslib.library unavailable or NOAREXX set).");
+        return;
+    }
+    if (!FindPort((STRPTR)"REXX")) {
+        amiga_show_message(app, "RexxMast Not Running",
+                           "AmigaOS ARexx server (RexxMast) is not running.\n"
+                           "Please launch SYS:System/RexxMast first.");
+        return;
+    }
+
+    char resolved[320];
+    resolved[0] = '\0';
+    if (relative_to_progdir) {
+        /* Resolve AIM's own PROGDIR: BEFORE spawning SYS:Rexxc/RX, because
+         * PROGDIR: in the child process points to SYS:Rexxc/, not AIM's drawer! */
+        BPTR pdir = GetProgramDir();
+        if (pdir && NameFromLock(pdir, (STRPTR)resolved, sizeof(resolved))) {
+            AddPart((STRPTR)resolved, (STRPTR)script_path, sizeof(resolved));
+        } else {
+            snprintf(resolved, sizeof(resolved), "%s", script_path);
+        }
+    } else {
+        snprintf(resolved, sizeof(resolved), "%s", script_path);
+    }
+
+    /* Verify script exists before launching async RX */
+    BPTR chk = Lock((STRPTR)resolved, ACCESS_READ);
+    if (!chk) {
+        char msg[400];
+        snprintf(msg, sizeof(msg), "ARexx script not found:\n%s", resolved);
+        amiga_show_message(app, "ARexx Script Missing", msg);
+        return;
+    }
+    UnLock(chk);
+
+    char cmd[420];
+    if (strchr(resolved, ' ')) {
+        snprintf(cmd, sizeof(cmd), "SYS:Rexxc/RX \"%s\" %s", resolved, app->rexx_port_name);
+    } else {
+        snprintf(cmd, sizeof(cmd), "SYS:Rexxc/RX %s %s", resolved, app->rexx_port_name);
+    }
+
+    /* AUTO/CLOSE/WAIT console opens ONLY if the script prints output or errors */
+    BPTR out_fh = Open((STRPTR)"CON:40/40/560/160/AIM ARexx Output/AUTO/CLOSE/WAIT", MODE_NEWFILE);
+    if (!out_fh) out_fh = Open((STRPTR)"NIL:", MODE_NEWFILE);
+    BPTR in_fh = Open((STRPTR)"NIL:", MODE_OLDFILE);
+    if (!in_fh || !out_fh) {
+        if (in_fh)  Close(in_fh);
+        if (out_fh) Close(out_fh);
+        amiga_show_message(app, "ARexx Error", "Could not open I/O stream for asynchronous ARexx execution.");
+        return;
+    }
+    LONG rc = SystemTags((STRPTR)cmd,
+                         SYS_Asynch, TRUE,
+                         SYS_Input,  (ULONG)in_fh,
+                         SYS_Output, (ULONG)out_fh,
+                         TAG_DONE);
+    if (rc == -1) {
+        Close(in_fh);
+        Close(out_fh);
+        amiga_show_message(app, "ARexx Error", "Failed to launch SYS:Rexxc/RX.");
+    }
+}
+
+static BOOL paste_from_sys_clipboard(AmigaApp *app, AimDocument *doc) {
+    if (!app || !doc) return FALSE;
+    int32_t cw = 0, ch = 0;
+    AimPixel *cpix = amiga_clipboard_read_ilbm(&cw, &ch);
+    if (!cpix || cw <= 0 || ch <= 0) {
+        free(cpix);
+        return FALSE;
+    }
+    AimLayer *layer = (AimLayer *)calloc(1, sizeof(AimLayer));
+    if (!layer) { free(cpix); return FALSE; }
+    snprintf(layer->name, sizeof(layer->name), "Clipboard ILBM");
+    layer->width        = cw;
+    layer->height       = ch;
+    layer->opacity      = 255;
+    layer->blend_mode   = AIM_BLEND_NORMAL;
+    layer->visible      = true;
+    layer->mask_enabled = true;
+    layer->pixels       = cpix;
+    if (aim_doc_insert_layer(doc, doc->active_layer + 1, layer) < 0) {
+        aim_layer_destroy(layer);
+        return FALSE;
+    }
+    amiga_panels_sync_layers(app);
+    amiga_canvas_redraw_all(app);
     return TRUE;
 }
 
@@ -403,6 +626,7 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
         }
         case MID_NEW_640: {
+            if (!amiga_confirm_close_doc(app, app->active_doc_slot)) break;
             AimDocument *nd = aim_doc_create(640, 480, true);
             if (nd) {
                 aim_editor_set_doc(&app->editor, nd);
@@ -414,6 +638,7 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
         }
         case MID_NEW_320: {
+            if (!amiga_confirm_close_doc(app, app->active_doc_slot)) break;
             AimDocument *nd = aim_doc_create(320, 256, true);
             if (nd) {
                 aim_editor_set_doc(&app->editor, nd);
@@ -425,7 +650,8 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
         }
         case MID_OPEN:
-            if (amiga_asl_request_file(app, "Open Image / .AIM Project", FALSE, "", path, sizeof(path))) {
+            if (!amiga_confirm_close_doc(app, app->active_doc_slot)) break;
+            if (amiga_asl_request_file(app, "Open Image / .AIM / .PSD Project", FALSE, "", path, sizeof(path))) {
                 AimError err = AIM_OK;
                 AimDocument *loaded = aim_io_load(path, &err);
                 if (loaded) {
@@ -435,6 +661,8 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                     amiga_canvas_sync_scrollbars(app);
                     amiga_canvas_update_title(app);
                     amiga_canvas_redraw_all(app);
+                    amiga_record_recent_file(app, path);
+                    return; /* Menu strip was rebuilt; stop iterating stale item pointers */
                 } else {
                     amiga_show_message(app, "Open Failed", "Could not load the selected file.");
                 }
@@ -447,15 +675,47 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                     if (amiga_mdi_open_doc(app, loaded) < 0) {
                         aim_doc_destroy(loaded);
                         amiga_show_message(app, "MDI Limit", "Maximum 8 open documents reached.");
+                    } else {
+                        amiga_record_recent_file(app, path);
+                        return;
                     }
                 } else {
                     amiga_show_message(app, "Open Failed", "Could not load the selected file.");
                 }
             }
             break;
+        case MID_RECENT_0:
+        case MID_RECENT_1:
+        case MID_RECENT_2:
+        case MID_RECENT_3:
+        case MID_RECENT_4:
+        case MID_RECENT_5: {
+            int32_t ridx = (int32_t)(action - MID_RECENT_0);
+            if (ridx < app->prefs.recent_count && app->prefs.recent_files[ridx][0]) {
+                char rpath[256];
+                snprintf(rpath, sizeof(rpath), "%s", app->prefs.recent_files[ridx]);
+                if (!amiga_confirm_close_doc(app, app->active_doc_slot)) break;
+                AimDocument *loaded = aim_io_load(rpath, NULL);
+                if (loaded) {
+                    aim_editor_set_doc(&app->editor, loaded);
+                    if (app->active_doc_slot >= 0) app->docs[app->active_doc_slot].doc = loaded;
+                    amiga_panels_sync_layers(app);
+                    amiga_canvas_sync_scrollbars(app);
+                    amiga_canvas_update_title(app);
+                    amiga_canvas_redraw_all(app);
+                    amiga_record_recent_file(app, rpath);
+                    return;
+                } else {
+                    amiga_show_message(app, "Open Recent Failed", "Could not open recent file.\nIt may have been moved or deleted.");
+                }
+            }
+            break;
+        }
         case MID_CLOSE_DOC:
             if (app->active_doc_slot >= 0) {
-                amiga_mdi_close_slot(app, app->active_doc_slot);
+                if (amiga_confirm_close_doc(app, app->active_doc_slot)) {
+                    amiga_mdi_close_slot(app, app->active_doc_slot);
+                }
             }
             break;
         case MID_IMPORT_LAYER:
@@ -474,22 +734,35 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                     amiga_show_message(app, "Save Failed", "Could not write .AIM project file.");
                 } else {
                     amiga_canvas_update_title(app);
+                    amiga_record_recent_file(app, path);
+                    return;
                 }
             }
             break;
         case MID_EXPORT_PNG:
-            if (doc && amiga_asl_request_file(app, "Export 32-bit PNG", TRUE, "export.png", path, sizeof(path))) {
-                if (aim_io_save(doc, path, AIM_FMT_PNG) != AIM_OK) {
-                    amiga_show_message(app, "Export Failed", "Could not write PNG file.");
+            if (doc) amiga_dialog_export_options(app, AIM_FMT_PNG);
+            break;
+        case MID_EXPORT_JPEG:
+            if (doc) amiga_dialog_export_options(app, AIM_FMT_JPEG);
+            break;
+        case MID_EXPORT_TIFF:
+            if (doc) amiga_dialog_export_options(app, AIM_FMT_TIFF);
+            break;
+        case MID_EXPORT_GIF:
+            if (doc) amiga_dialog_export_options(app, AIM_FMT_GIF);
+            break;
+        case MID_EXPORT_ILBM_IDX:
+            if (doc) amiga_dialog_export_options(app, AIM_FMT_ILBM_IDX);
+            break;
+        case MID_EXPORT_PSD:
+            if (doc && amiga_asl_request_file(app, "Export Adobe Photoshop .PSD", TRUE, "artwork.psd", path, sizeof(path))) {
+                if (aim_io_save(doc, path, AIM_FMT_PSD) != AIM_OK) {
+                    amiga_show_message(app, "Export Failed", "Could not write multi-layer .PSD file.");
                 }
             }
             break;
-        case MID_EXPORT_JPEG:
-            if (doc && amiga_asl_request_file(app, "Export Baseline JPEG", TRUE, "export.jpg", path, sizeof(path))) {
-                if (aim_io_save(doc, path, AIM_FMT_JPEG) != AIM_OK) {
-                    amiga_show_message(app, "Export Failed", "Could not write JPEG file.");
-                }
-            }
+        case MID_PALETTE_EDITOR:
+            if (doc) amiga_dialog_palette_editor(app);
             break;
         case MID_EXPORT_TGA:
             if (doc && amiga_asl_request_file(app, "Export 32-bit TGA", TRUE, "export.tga", path, sizeof(path))) {
@@ -543,7 +816,9 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
         }
         case MID_QUIT:
-            app->running = FALSE;
+            if (amiga_confirm_quit_all(app)) {
+                app->running = FALSE;
+            }
             break;
 
         case MID_UNDO:
@@ -559,18 +834,43 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             }
             break;
         case MID_CUT:
-            if (doc && aim_clip_cut(doc, &app->editor.clipboard)) amiga_canvas_flush_dirty(app);
+            if (doc && aim_clip_cut(doc, &app->editor.clipboard)) {
+                if (app->editor.clipboard.pixels) {
+                    amiga_clipboard_write_ilbm(app->editor.clipboard.pixels,
+                                               app->editor.clipboard.width,
+                                               app->editor.clipboard.height);
+                }
+                amiga_canvas_flush_dirty(app);
+            }
             break;
         case MID_COPY:
-            if (doc) aim_clip_copy(doc, &app->editor.clipboard);
+            if (doc && aim_clip_copy(doc, &app->editor.clipboard) && app->editor.clipboard.pixels) {
+                amiga_clipboard_write_ilbm(app->editor.clipboard.pixels,
+                                           app->editor.clipboard.width,
+                                           app->editor.clipboard.height);
+            }
             break;
         case MID_COPY_MERGED:
-            if (doc) aim_clip_copy_merged(doc, &app->editor.clipboard);
+            if (doc && aim_clip_copy_merged(doc, &app->editor.clipboard) && app->editor.clipboard.pixels) {
+                amiga_clipboard_write_ilbm(app->editor.clipboard.pixels,
+                                           app->editor.clipboard.width,
+                                           app->editor.clipboard.height);
+            }
             break;
         case MID_PASTE:
-            if (doc && aim_clip_paste(doc, &app->editor.clipboard) >= 0) {
-                amiga_panels_sync_layers(app);
-                amiga_canvas_flush_dirty(app);
+            if (doc) {
+                if (app->editor.clipboard.pixels && aim_clip_paste(doc, &app->editor.clipboard) >= 0) {
+                    amiga_panels_sync_layers(app);
+                    amiga_canvas_flush_dirty(app);
+                } else {
+                    paste_from_sys_clipboard(app, doc);
+                }
+            }
+            break;
+        case MID_PASTE_SYSCLIP:
+            if (doc && !paste_from_sys_clipboard(app, doc)) {
+                amiga_show_message(app, "System Clipboard",
+                                   "No IFF-ILBM image found in AmigaOS clipboard.device (Unit 0).");
             }
             break;
         case MID_SELECT_ALL:
@@ -1041,6 +1341,22 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_SYM_QUAD:  app->editor.sym_mode = AIM_SYM_QUAD;    amiga_canvas_redraw_all(app); break;
         case MID_SYM_RAD6:  app->editor.sym_mode = AIM_SYM_RADIAL6; amiga_canvas_redraw_all(app); break;
         case MID_SYM_RAD8:  app->editor.sym_mode = AIM_SYM_RADIAL8; amiga_canvas_redraw_all(app); break;
+
+        case MID_AREXX_RUN:
+            if (amiga_asl_request_file(app, amiga_loc_str(MSG_AREXX_RUN, "Run ARexx Script..."),
+                                       FALSE, "Samples/", path, sizeof(path))) {
+                launch_arexx_script_async(app, path, FALSE);
+            }
+            break;
+        case MID_AREXX_BATCH_RESIZE:
+            launch_arexx_script_async(app, "Samples/BatchResize.rexx", TRUE);
+            break;
+        case MID_AREXX_CONV_HAM8:
+            launch_arexx_script_async(app, "Samples/ConvertToHAM8.rexx", TRUE);
+            break;
+        case MID_AREXX_THUMB_SHEET:
+            launch_arexx_script_async(app, "Samples/ThumbnailSheet.rexx", TRUE);
+            break;
 
         case MID_ENG_AUTO:
             aim_math_set_mode(AIM_MATH_AUTO);

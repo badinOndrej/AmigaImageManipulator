@@ -177,8 +177,31 @@ static LONG execute_arexx_command(AmigaApp *app, const char *cmdline, char *res_
         else if (cmd_eq(a1, "HAM8"))                    fmt = AIM_FMT_HAM8;
         else if (cmd_eq(a1, "HAM6"))                    fmt = AIM_FMT_HAM6;
         else if (cmd_eq(a1, "EHB"))                     fmt = AIM_FMT_EHB;
+        else if (cmd_eq(a1, "INDEXED") || cmd_eq(a1, "ILBM_IDX")) fmt = AIM_FMT_ILBM_IDX;
+        else if (cmd_eq(a1, "TIFF") || cmd_eq(a1, "TIF")) fmt = AIM_FMT_TIFF;
+        else if (cmd_eq(a1, "GIF"))                     fmt = AIM_FMT_GIF;
+        else if (cmd_eq(a1, "PSD"))                     fmt = AIM_FMT_PSD;
         else return RC_ERROR;
-        return (aim_io_save(doc, a2, fmt) == AIM_OK) ? RC_OK : RC_ERROR;
+        return (aim_io_save_ex(doc, a2, fmt, &app->export_opts) == AIM_OK) ? RC_OK : RC_ERROR;
+    }
+
+    if (cmd_eq(verb, "SCALELAYER")) {
+        p = next_token(p, a1, sizeof(a1));
+        next_token(p, a2, sizeof(a2));
+        int32_t nw = atoi(a1), nh = atoi(a2);
+        if (nw < 2 || nh < 2 || nw > 4096 || nh > 4096) return RC_ERROR;
+        if (!aim_transform_scale_layer(doc, doc->active_layer, nw, nh, true)) return RC_ERROR;
+        amiga_panels_draw_layers(app);
+        amiga_canvas_redraw_all(app);
+        return RC_OK;
+    }
+
+    if (cmd_eq(verb, "MOVELAYER")) {
+        p = next_token(p, a1, sizeof(a1));
+        next_token(p, a2, sizeof(a2));
+        aim_doc_set_layer_offset(doc, doc->active_layer, atoi(a1), atoi(a2));
+        amiga_canvas_redraw_all(app);
+        return RC_OK;
     }
 
     if (cmd_eq(verb, "RESIZE")) {

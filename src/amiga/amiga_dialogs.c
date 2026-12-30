@@ -363,6 +363,7 @@ void amiga_dialog_new_doc(AmigaApp *app) {
     FreeGadgets(glist);
 
     if (ok) {
+        if (!amiga_confirm_close_doc(app, app->active_doc_slot)) return;
         if (nw < 16) nw = 16;
         if (nw > 2048) nw = 2048;
         if (nh < 16) nh = 16;
@@ -4285,4 +4286,548 @@ void amiga_dialog_free_transform(AmigaApp *app) {
         aim_doc_mark_all_dirty(doc);
     }
     amiga_canvas_redraw_all(app);
+}
+
+/* ==================== Indexed Palette Editor Dialog (Module 6) ==================== */
+
+static AimPalette g_pal_work;
+static AimExportOptions g_opt_backup;
+
+static const int32_t g_pal_counts[8] = { 2, 4, 8, 16, 32, 64, 128, 256 };
+static const char *g_pal_count_lbls[8] = {
+    "2 colors (1bp)", "4 colors (2bp)", "8 colors (3bp)", "16 colors (4bp)",
+    "32 colors (5bp)", "64 colors (6bp)", "128 colors (7bp)", "256 colors (8bp)"
+};
+static const char *g_dither_lbls[AIM_DITHER_COUNT] = {
+    "None", "Bayer 4x4", "Floyd-Steinberg", "Atkinson"
+};
+
+static int32_t pal_count_to_idx(int32_t cnt) {
+    for (int32_t i = 0; i < 8; i++) {
+        if (cnt <= g_pal_counts[i]) return i;
+    }
+    return 7;
+}
+
+static void draw_palette_editor_dlg(struct Window *dlg, const AimPalette *pal,
+                                    AimDitherMode dither, int32_t sel_idx,
+                                    int32_t lx, int32_t top_off) {
+    struct RastPort *rp = dlg->RPort;
+    dlg_fill_bg(dlg);
+
+    int32_t cidx = pal_count_to_idx(pal->count);
+    amiga_dropdown_draw(dlg, lx,       top_off, 122, 20, g_pal_count_lbls[cidx]);
+    amiga_dropdown_draw(dlg, lx + 128, top_off, 128, 20, g_dither_lbls[(int)dither % AIM_DITHER_COUNT]);
+
+    /* 16x16 RTG color palette swatch grid (256x192) */
+    int32_t gx = lx;
+    int32_t gy = top_off + 28;
+    const int32_t cw = 16, ch = 12;
+    FillPixelArray(rp, (UWORD)(gx - 1), (UWORD)(gy - 1), (UWORD)(16 * cw + 2), (UWORD)(16 * ch + 2), AIM_UI_CTRL_LO);
+
+    for (int32_t i = 0; i < 256; i++) {
+        int32_t col = i & 15;
+        int32_t row = i >> 4;
+        int32_t sx = gx + col * cw;
+        int32_t sy = gy + row * ch;
+
+        if (i < pal->count) {
+            if (pal->has_transparent && i == pal->trans_index) {
+                FillPixelArray(rp, (UWORD)sx, (UWORD)sy, (UWORD)(cw - 1), (UWORD)(ch - 1), 0xFFB0B0B0UL);
+                FillPixelArray(rp, (UWORD)sx, (UWORD)sy, 7, 5, 0xFF606060UL);
+                FillPixelArray(rp, (UWORD)(sx + 7), (UWORD)(sy + 5), 8, 6, 0xFF606060UL);
+            } else {
+                AimPixel c = pal->colors[i];
+                ULONG rgb = ((ULONG)c.r << 16) | ((ULONG)c.g << 8) | (ULONG)c.b;
+                FillPixelArray(rp, (UWORD)sx, (UWORD)sy, (UWORD)(cw - 1), (UWORD)(ch - 1), rgb);
+            }
+            if (pal->locked[i]) {
+                /* Crisp gold lock indicator dot in top-right corner */
+                FillPixelArray(rp, (UWORD)(sx + cw - 5), (UWORD)(sy + 1), 3, 3, 0xFFFFD040UL);
+            }
+        } else {
+            FillPixelArray(rp, (UWORD)sx, (UWORD)sy, (UWORD)(cw - 1), (UWORD)(ch - 1), AIM_UI_WELL);
+        }
+
+        if (i == sel_idx) {
+            FillPixelArray(rp, (UWORD)sx, (UWORD)sy, (UWORD)(cw - 1), 1, 0xFFFFFFFFUL);
+            FillPixelArray(rp, (UWORD)sx, (UWORD)(sy + ch - 2), (UWORD)(cw - 1), 1, 0xFFFFFFFFUL);
+            FillPixelArray(rp, (UWORD)sx, (UWORD)sy, 1, (UWORD)(ch - 1), 0xFFFFFFFFUL);
+            FillPixelArray(rp, (UWORD)(sx + cw - 2), (UWORD)sy, 1, (UWORD)(ch - 1), 0xFFFFFFFFUL);
+        }
+    }
+
+    /* Selected swatch preview + RGB readout */
+    int32_t iy = gy + 16 * ch + 8;
+    AimPixel sc = (sel_idx >= 0 && sel_idx < pal->count) ? pal->colors[sel_idx] : aim_rgba(0, 0, 0, 255);
+    ULONG srgb = ((ULONG)sc.r << 16) | ((ULONG)sc.g << 8) | (ULONG)sc.b;
+    FillPixelArray(rp, (UWORD)lx, (UWORD)iy, 24, 16, srgb);
+    FillPixelArray(rp, (UWORD)lx, (UWORD)iy, 24, 1, AIM_UI_CTRL_HI);
+    FillPixelArray(rp, (UWORD)lx, (UWORD)(iy + 15), 24, 1, AIM_UI_CTRL_LO);
+
+    char info[64];
+    const char *tag = (pal->has_transparent && sel_idx == pal->trans_index) ? " [TRN]"
+                      : (pal->locked[sel_idx] ? " [LCK]" : "");
+    snprintf(info, sizeof(info), "#%03ld R:%03ld G:%03ld B:%03ld%s",
+             (long)sel_idx, (long)sc.r, (long)sc.g, (long)sc.b, tag);
+    dlg_label(rp, lx + 30, iy + 11, info);
+
+    /* Action rows */
+    int32_t r1y = iy + 24;
+    dlg_button(rp, lx,       r1y, 82, 20, "Re-Quant", FALSE);
+    dlg_button(rp, lx + 87,  r1y, 82, 20, pal->locked[sel_idx] ? "Unlock" : "Lock", pal->locked[sel_idx] != 0);
+    dlg_button(rp, lx + 174, r1y, 82, 20, "Transp", pal->has_transparent && pal->trans_index == sel_idx);
+
+    int32_t r2y = r1y + 24;
+    dlg_button(rp, lx,       r2y, 125, 20, "Set = FG Color", FALSE);
+    dlg_button(rp, lx + 131, r2y, 125, 20, "Pick -> FG", FALSE);
+
+    int32_t by = r2y + 28;
+    dlg_button(rp, lx,       by, 125, 22, "Use Palette", TRUE);
+    dlg_button(rp, lx + 131, by, 125, 22, "Cancel", FALSE);
+}
+
+BOOL amiga_dialog_palette_editor(AmigaApp *app) {
+    AimDocument *doc = app ? app->editor.doc : NULL;
+    if (!doc) return FALSE;
+
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+
+    AimExportOptions *o = &app->export_opts;
+    if (o->use_custom_palette && o->palette.count >= 2) {
+        g_pal_work = o->palette;
+    } else {
+        aim_palette_init(&g_pal_work, o->idx_colors);
+        aim_palette_quantize(doc->display, doc->width, doc->height,
+                             o->idx_colors, o->gif_transparent, &g_pal_work);
+    }
+
+    AimDitherMode dither = o->dither_mode;
+    int32_t sel_idx = 0;
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 10;
+    int32_t win_w = 256 + lx * 2;
+    int32_t win_h = top_off + 28 + 192 + 8 + 24 + 24 + 28 + 34;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,      (app->screen->Width - win_w) / 2,
+        WA_Top,       (app->screen->Height - win_h) / 2,
+        WA_Width,     win_w,
+        WA_Height,    win_h,
+        WA_Title,     (ULONG)amiga_loc_str(MSG_PALETTE_TITLE, "Indexed Palette Editor"),
+        WA_Flags,     WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SMART_REFRESH,
+        WA_IDCMP,     IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) return FALSE;
+
+    draw_palette_editor_dlg(dlg, &g_pal_work, dither, sel_idx, lx, top_off);
+
+    int32_t gy = top_off + 28;
+    int32_t iy = gy + 192 + 8;
+    int32_t r1y = iy + 24;
+    int32_t r2y = r1y + 24;
+    int32_t by  = r2y + 28;
+
+    BOOL done = FALSE, ok = FALSE;
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_palette_editor_dlg(dlg, &g_pal_work, dither, sel_idx, lx, top_off);
+            } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (my >= top_off && my < top_off + 20) {
+                    if (mx >= lx && mx < lx + 122) {
+                        int32_t cur = pal_count_to_idx(g_pal_work.count);
+                        int32_t pick = amiga_dropdown_popup(app, dlg, lx, top_off + 20, 140,
+                                                            g_pal_count_lbls, 8, cur);
+                        if (pick >= 0 && pick < 8) {
+                            g_pal_work.count = g_pal_counts[pick];
+                            if (sel_idx >= g_pal_work.count) sel_idx = g_pal_work.count - 1;
+                            aim_palette_quantize(doc->display, doc->width, doc->height,
+                                                 g_pal_work.count, g_pal_work.has_transparent, &g_pal_work);
+                            draw_palette_editor_dlg(dlg, &g_pal_work, dither, sel_idx, lx, top_off);
+                        }
+                    } else if (mx >= lx + 128 && mx < lx + 256) {
+                        int32_t pick = amiga_dropdown_popup(app, dlg, lx + 128, top_off + 20, 128,
+                                                            g_dither_lbls, AIM_DITHER_COUNT, (int32_t)dither);
+                        if (pick >= 0 && pick < AIM_DITHER_COUNT) {
+                            dither = (AimDitherMode)pick;
+                            draw_palette_editor_dlg(dlg, &g_pal_work, dither, sel_idx, lx, top_off);
+                        }
+                    }
+                } else if (mx >= lx && mx < lx + 256 && my >= gy && my < gy + 192) {
+                    int32_t col = (mx - lx) / 16;
+                    int32_t row = (my - gy) / 12;
+                    int32_t idx = row * 16 + col;
+                    if (idx >= 0 && idx < g_pal_work.count) {
+                        sel_idx = idx;
+                        draw_palette_editor_dlg(dlg, &g_pal_work, dither, sel_idx, lx, top_off);
+                    }
+                } else if (my >= r1y && my < r1y + 20) {
+                    if (mx >= lx && mx < lx + 82) {
+                        aim_palette_quantize(doc->display, doc->width, doc->height,
+                                             g_pal_work.count, g_pal_work.has_transparent, &g_pal_work);
+                        draw_palette_editor_dlg(dlg, &g_pal_work, dither, sel_idx, lx, top_off);
+                    } else if (mx >= lx + 87 && mx < lx + 169) {
+                        g_pal_work.locked[sel_idx] = g_pal_work.locked[sel_idx] ? 0 : 1;
+                        draw_palette_editor_dlg(dlg, &g_pal_work, dither, sel_idx, lx, top_off);
+                    } else if (mx >= lx + 174 && mx < lx + 256) {
+                        if (g_pal_work.has_transparent && g_pal_work.trans_index == sel_idx) {
+                            g_pal_work.has_transparent = false;
+                        } else {
+                            g_pal_work.has_transparent = true;
+                            g_pal_work.trans_index = sel_idx;
+                        }
+                        draw_palette_editor_dlg(dlg, &g_pal_work, dither, sel_idx, lx, top_off);
+                    }
+                } else if (my >= r2y && my < r2y + 20) {
+                    if (mx >= lx && mx < lx + 125) {
+                        g_pal_work.colors[sel_idx] = app->editor.fg_color;
+                        g_pal_work.colors[sel_idx].a = 255;
+                        g_pal_work.locked[sel_idx] = 1;
+                        draw_palette_editor_dlg(dlg, &g_pal_work, dither, sel_idx, lx, top_off);
+                    } else if (mx >= lx + 131 && mx < lx + 256) {
+                        app->editor.fg_color = g_pal_work.colors[sel_idx];
+                        app->editor.fg_color.a = 255;
+                        amiga_colorwheel_redraw(app);
+                    }
+                } else if (my >= by && my < by + 22) {
+                    if (mx >= lx && mx < lx + 125) { ok = TRUE; done = TRUE; }
+                    else if (mx >= lx + 131 && mx < lx + 256) { done = TRUE; }
+                }
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    if (ok) {
+        o->palette            = g_pal_work;
+        o->idx_colors         = g_pal_work.count;
+        o->dither_mode        = dither;
+        o->gif_transparent    = g_pal_work.has_transparent;
+        o->use_custom_palette = true;
+    }
+    return ok;
+}
+
+/* ==================== Unified Interactive Export Options Dialog (Module 6) ==================== */
+
+static void draw_export_options_dlg(struct Window *dlg, AimFileFormat fmt,
+                                    const AimExportOptions *o,
+                                    int32_t lx, int32_t top_off, int32_t cw) {
+    struct RastPort *rp = dlg->RPort;
+    dlg_fill_bg(dlg);
+    char buf[64];
+
+    if (fmt == AIM_FMT_JPEG) {
+        snprintf(buf, sizeof(buf), "JPEG Quality: %ld%%", (long)o->jpg_quality);
+        dlg_slider(rp, lx, top_off + 14, cw, buf, o->jpg_quality, 1, 100);
+
+        static const char *sub_names[2] = { "4:4:4 (Sharpest Chroma)", "4:2:0 (Smaller File)" };
+        dlg_label(rp, lx, top_off + 47, "Chroma Subsampling");
+        amiga_dropdown_draw(dlg, lx, top_off + 51, cw, 20, sub_names[o->jpg_sub420 ? 1 : 0]);
+
+        dlg_label(rp, lx, top_off + 85, "Color Space");
+        dlg_button(rp, lx, top_off + 89, cw, 20,
+                   o->jpg_grayscale ? "Grayscale (1-Channel)" : "RGB Color (YCbCr)",
+                   o->jpg_grayscale);
+
+        dlg_label(rp, lx, top_off + 123, "Transparency Matte Color");
+        ULONG mrgb = ((ULONG)o->jpg_matte.r << 16) | ((ULONG)o->jpg_matte.g << 8) | (ULONG)o->jpg_matte.b;
+        FillPixelArray(rp, (UWORD)lx, (UWORD)(top_off + 128), 26, 20, mrgb);
+        FillPixelArray(rp, (UWORD)lx, (UWORD)(top_off + 128), 26, 1, AIM_UI_CTRL_HI);
+        FillPixelArray(rp, (UWORD)lx, (UWORD)(top_off + 147), 26, 1, AIM_UI_CTRL_LO);
+        dlg_button(rp, lx + 32,  top_off + 128, 50, 20, "White", FALSE);
+        dlg_button(rp, lx + 86,  top_off + 128, 50, 20, "Black", FALSE);
+        dlg_button(rp, lx + 140, top_off + 128, 52, 20, "FG",    FALSE);
+        dlg_button(rp, lx + 196, top_off + 128, 52, 20, "BG",    FALSE);
+
+        dlg_button(rp, lx,       top_off + 162, 120, 22, "Export JPEG...", TRUE);
+        dlg_button(rp, lx + 128, top_off + 162, 120, 22, "Cancel", FALSE);
+    } else if (fmt == AIM_FMT_PNG) {
+        static const char *lvl_names[3]  = { "Fast (Uncompressed)", "Balanced (Deflate)", "Best (Deflate)" };
+        static const char *mode_names[4] = { "RGBA 32-bit (Alpha)", "RGB 24-bit", "Grayscale 8-bit", "Indexed PNG8 (PLTE)" };
+        static const char *flt_names[5]  = { "None", "Sub", "Up", "Paeth", "Adaptive (Auto)" };
+
+        dlg_label(rp, lx, top_off + 9,  "Compression Level");
+        amiga_dropdown_draw(dlg, lx, top_off + 13, cw, 20, lvl_names[o->png_level % 3]);
+
+        dlg_label(rp, lx, top_off + 47, "Color Mode");
+        amiga_dropdown_draw(dlg, lx, top_off + 51, cw, 20, mode_names[o->png_color_mode % 4]);
+
+        dlg_label(rp, lx, top_off + 85, "Row Filter Strategy");
+        amiga_dropdown_draw(dlg, lx, top_off + 89, cw, 20, flt_names[o->png_filter % 5]);
+
+        if (o->png_color_mode == 3) {
+            snprintf(buf, sizeof(buf), "PNG8: %ldc | %s",
+                     (long)o->idx_colors, aim_dither_mode_name(o->dither_mode));
+            dlg_label(rp, lx, top_off + 123, buf);
+            dlg_button(rp, lx,       top_off + 128, 120, 20, "Edit Palette...", FALSE);
+            dlg_button(rp, lx + 128, top_off + 128, 120, 20,
+                       o->gif_transparent ? "Transp: ON" : "Transp: OFF", o->gif_transparent);
+        } else {
+            dlg_label(rp, lx, top_off + 132, "Select Indexed PNG8 to customize palette.");
+        }
+
+        dlg_button(rp, lx,       top_off + 162, 120, 22, "Export PNG...", TRUE);
+        dlg_button(rp, lx + 128, top_off + 162, 120, 22, "Cancel", FALSE);
+    } else if (fmt == AIM_FMT_TIFF) {
+        static const char *comp_names[3] = { "Uncompressed", "PackBits RLE", "Deflate (ZIP)" };
+        static const char *fmt_names[2]  = { "RGB 24-bit", "RGBA 32-bit (Alpha)" };
+        static const char *end_names[2]  = { "Little-Endian (II / PC)", "Big-Endian (MM / Amiga)" };
+
+        dlg_label(rp, lx, top_off + 9,  "Compression");
+        amiga_dropdown_draw(dlg, lx, top_off + 13, cw, 20, comp_names[o->tiff_comp % 3]);
+
+        dlg_label(rp, lx, top_off + 47, "Pixel Format");
+        amiga_dropdown_draw(dlg, lx, top_off + 51, cw, 20, fmt_names[o->tiff_rgba ? 1 : 0]);
+
+        dlg_label(rp, lx, top_off + 85, "Byte Order");
+        amiga_dropdown_draw(dlg, lx, top_off + 89, cw, 20, end_names[o->tiff_big_endian ? 1 : 0]);
+
+        dlg_button(rp, lx,       top_off + 128, 120, 22, "Export TIFF...", TRUE);
+        dlg_button(rp, lx + 128, top_off + 128, 120, 22, "Cancel", FALSE);
+    } else {
+        /* GIF89a or Classic Indexed IFF-ILBM */
+        BOOL is_gif = (fmt == AIM_FMT_GIF);
+        int32_t cidx = pal_count_to_idx(o->idx_colors);
+
+        dlg_label(rp, lx, top_off + 9, "Palette Size");
+        amiga_dropdown_draw(dlg, lx, top_off + 13, cw, 20, g_pal_count_lbls[cidx]);
+
+        dlg_label(rp, lx, top_off + 47, "Dithering");
+        amiga_dropdown_draw(dlg, lx, top_off + 51, cw, 20, g_dither_lbls[(int)o->dither_mode % AIM_DITHER_COUNT]);
+
+        if (is_gif) {
+            dlg_button(rp, lx,       top_off + 85, 120, 20,
+                       o->gif_transparent ? "Transp: ON" : "Transp: OFF", o->gif_transparent);
+            dlg_button(rp, lx + 128, top_off + 85, 120, 20,
+                       o->gif_interlaced ? "Interlace: ON" : "Interlace: OFF", o->gif_interlaced);
+        } else {
+            dlg_button(rp, lx, top_off + 85, cw, 20,
+                       o->gif_transparent ? "Transparent Index: ON" : "Transparent Index: OFF",
+                       o->gif_transparent);
+        }
+
+        snprintf(buf, sizeof(buf), o->use_custom_palette ? "Edit Palette (Custom)..." : "Edit Palette (Auto)...");
+        dlg_button(rp, lx, top_off + 114, cw, 20, buf, o->use_custom_palette);
+
+        dlg_button(rp, lx,       top_off + 148, 120, 22, is_gif ? "Export GIF..." : "Export ILBM...", TRUE);
+        dlg_button(rp, lx + 128, top_off + 148, 120, 22, "Cancel", FALSE);
+    }
+}
+
+void amiga_dialog_export_options(AmigaApp *app, AimFileFormat fmt) {
+    AimDocument *doc = app ? app->editor.doc : NULL;
+    if (!doc) return;
+
+    AimExportOptions *o = &app->export_opts;
+    g_opt_backup = *o;
+
+    const char *title = amiga_loc_str(MSG_EXPORT_TITLE, "Export Options");
+    const char *def_file = "export.png";
+    const char *asl_title = "Export Image";
+    int32_t body_h = 192;
+
+    switch (fmt) {
+    case AIM_FMT_JPEG:
+        title = "Export JPEG Options"; def_file = "export.jpg"; asl_title = "Export JPEG Image"; body_h = 192;
+        break;
+    case AIM_FMT_PNG:
+        title = "Export PNG Options"; def_file = "export.png"; asl_title = "Export PNG Image"; body_h = 192;
+        break;
+    case AIM_FMT_TIFF:
+        title = "Export TIFF Options"; def_file = "export.tif"; asl_title = "Export TIFF Image"; body_h = 158;
+        break;
+    case AIM_FMT_GIF:
+        title = "Export GIF89a Options"; def_file = "export.gif"; asl_title = "Export GIF Image"; body_h = 178;
+        break;
+    case AIM_FMT_ILBM_IDX:
+        title = "Export Indexed IFF-ILBM"; def_file = "export_idx.iff"; asl_title = "Export Indexed IFF-ILBM"; body_h = 178;
+        break;
+    default:
+        return;
+    }
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 10;
+    const int32_t cw = 248;
+    int32_t win_w = cw + lx * 2;
+    int32_t win_h = top_off + body_h + 10;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,      (app->screen->Width - win_w) / 2,
+        WA_Top,       (app->screen->Height - win_h) / 2,
+        WA_Width,     win_w,
+        WA_Height,    win_h,
+        WA_Title,     (ULONG)title,
+        WA_Flags,     WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                      WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
+        WA_IDCMP,     IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW |
+                      IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) return;
+
+    draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw);
+
+    BOOL done = FALSE, do_export = FALSE, drag_q = FALSE;
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { do_export = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw);
+            } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTUP) {
+                drag_q = FALSE;
+            } else if (cl == IDCMP_MOUSEMOVE && drag_q && fmt == AIM_FMT_JPEG) {
+                int32_t q = dlg_slider_at(mx, lx, cw, 1, 100);
+                if (q != o->jpg_quality) {
+                    o->jpg_quality = q;
+                    char qbuf[48];
+                    snprintf(qbuf, sizeof(qbuf), "JPEG Quality: %ld%%", (long)o->jpg_quality);
+                    dlg_slider(dlg->RPort, lx, top_off + 14, cw, qbuf, o->jpg_quality, 1, 100);
+                }
+            } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (fmt == AIM_FMT_JPEG) {
+                    if (mx >= lx && mx < lx + cw && my >= top_off + 10 && my < top_off + 30) {
+                        drag_q = TRUE;
+                        o->jpg_quality = dlg_slider_at(mx, lx, cw, 1, 100);
+                        draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw);
+                    } else if (mx >= lx && mx < lx + cw && my >= top_off + 51 && my < top_off + 71) {
+                        static const char *sub_opts[2] = { "4:4:4 (Sharpest Chroma)", "4:2:0 (Smaller File)" };
+                        int32_t s = amiga_dropdown_popup(app, dlg, lx, top_off + 71, cw, sub_opts, 2, o->jpg_sub420 ? 1 : 0);
+                        if (s >= 0) { o->jpg_sub420 = (s == 1); draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw); }
+                    } else if (mx >= lx && mx < lx + cw && my >= top_off + 89 && my < top_off + 109) {
+                        o->jpg_grayscale = !o->jpg_grayscale;
+                        draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw);
+                    } else if (my >= top_off + 128 && my < top_off + 148) {
+                        if (mx >= lx + 32 && mx < lx + 82)       o->jpg_matte = aim_rgba(255, 255, 255, 255);
+                        else if (mx >= lx + 86 && mx < lx + 136) o->jpg_matte = aim_rgba(0, 0, 0, 255);
+                        else if (mx >= lx + 140 && mx < lx + 192) o->jpg_matte = app->editor.fg_color;
+                        else if (mx >= lx + 196 && mx < lx + 248) o->jpg_matte = app->editor.bg_color;
+                        draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw);
+                    } else if (my >= top_off + 162 && my < top_off + 184) {
+                        if (mx >= lx && mx < lx + 120) { do_export = TRUE; done = TRUE; }
+                        else if (mx >= lx + 128 && mx < lx + 248) done = TRUE;
+                    }
+                } else if (fmt == AIM_FMT_PNG) {
+                    if (mx >= lx && mx < lx + cw && my >= top_off + 13 && my < top_off + 33) {
+                        static const char *lvl_opts[3] = { "Fast (Uncompressed)", "Balanced (Deflate)", "Best (Deflate)" };
+                        int32_t s = amiga_dropdown_popup(app, dlg, lx, top_off + 33, cw, lvl_opts, 3, o->png_level);
+                        if (s >= 0) { o->png_level = s; draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw); }
+                    } else if (mx >= lx && mx < lx + cw && my >= top_off + 51 && my < top_off + 71) {
+                        static const char *mode_opts[4] = { "RGBA 32-bit (Alpha)", "RGB 24-bit", "Grayscale 8-bit", "Indexed PNG8 (PLTE)" };
+                        int32_t s = amiga_dropdown_popup(app, dlg, lx, top_off + 71, cw, mode_opts, 4, o->png_color_mode);
+                        if (s >= 0) { o->png_color_mode = s; draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw); }
+                    } else if (mx >= lx && mx < lx + cw && my >= top_off + 89 && my < top_off + 109) {
+                        static const char *flt_opts[5] = { "None", "Sub", "Up", "Paeth", "Adaptive (Auto)" };
+                        int32_t s = amiga_dropdown_popup(app, dlg, lx, top_off + 109, cw, flt_opts, 5, o->png_filter);
+                        if (s >= 0) { o->png_filter = s; draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw); }
+                    } else if (o->png_color_mode == 3 && my >= top_off + 128 && my < top_off + 148) {
+                        if (mx >= lx && mx < lx + 120) {
+                            amiga_dialog_palette_editor(app);
+                            draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw);
+                        } else if (mx >= lx + 128 && mx < lx + 248) {
+                            o->gif_transparent = !o->gif_transparent;
+                            draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw);
+                        }
+                    } else if (my >= top_off + 162 && my < top_off + 184) {
+                        if (mx >= lx && mx < lx + 120) { do_export = TRUE; done = TRUE; }
+                        else if (mx >= lx + 128 && mx < lx + 248) done = TRUE;
+                    }
+                } else if (fmt == AIM_FMT_TIFF) {
+                    if (mx >= lx && mx < lx + cw && my >= top_off + 13 && my < top_off + 33) {
+                        static const char *comp_opts[3] = { "Uncompressed", "PackBits RLE", "Deflate (ZIP)" };
+                        int32_t s = amiga_dropdown_popup(app, dlg, lx, top_off + 33, cw, comp_opts, 3, o->tiff_comp);
+                        if (s >= 0) { o->tiff_comp = s; draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw); }
+                    } else if (mx >= lx && mx < lx + cw && my >= top_off + 51 && my < top_off + 71) {
+                        static const char *fmt_opts[2] = { "RGB 24-bit", "RGBA 32-bit (Alpha)" };
+                        int32_t s = amiga_dropdown_popup(app, dlg, lx, top_off + 71, cw, fmt_opts, 2, o->tiff_rgba ? 1 : 0);
+                        if (s >= 0) { o->tiff_rgba = (s == 1); draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw); }
+                    } else if (mx >= lx && mx < lx + cw && my >= top_off + 89 && my < top_off + 109) {
+                        static const char *end_opts[2] = { "Little-Endian (II / PC)", "Big-Endian (MM / Amiga)" };
+                        int32_t s = amiga_dropdown_popup(app, dlg, lx, top_off + 109, cw, end_opts, 2, o->tiff_big_endian ? 1 : 0);
+                        if (s >= 0) { o->tiff_big_endian = (s == 1); draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw); }
+                    } else if (my >= top_off + 128 && my < top_off + 150) {
+                        if (mx >= lx && mx < lx + 120) { do_export = TRUE; done = TRUE; }
+                        else if (mx >= lx + 128 && mx < lx + 248) done = TRUE;
+                    }
+                } else {
+                    /* GIF89a or Indexed IFF-ILBM */
+                    BOOL is_gif = (fmt == AIM_FMT_GIF);
+                    if (mx >= lx && mx < lx + cw && my >= top_off + 13 && my < top_off + 33) {
+                        int32_t cur = pal_count_to_idx(o->idx_colors);
+                        int32_t s = amiga_dropdown_popup(app, dlg, lx, top_off + 33, cw, g_pal_count_lbls, 8, cur);
+                        if (s >= 0 && s < 8) {
+                            o->idx_colors = g_pal_counts[s];
+                            o->use_custom_palette = false;
+                            draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw);
+                        }
+                    } else if (mx >= lx && mx < lx + cw && my >= top_off + 51 && my < top_off + 71) {
+                        int32_t s = amiga_dropdown_popup(app, dlg, lx, top_off + 71, cw,
+                                                         g_dither_lbls, AIM_DITHER_COUNT, (int32_t)o->dither_mode);
+                        if (s >= 0 && s < AIM_DITHER_COUNT) {
+                            o->dither_mode = (AimDitherMode)s;
+                            draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw);
+                        }
+                    } else if (my >= top_off + 85 && my < top_off + 105) {
+                        if (is_gif) {
+                            if (mx >= lx && mx < lx + 120) o->gif_transparent = !o->gif_transparent;
+                            else if (mx >= lx + 128 && mx < lx + 248) o->gif_interlaced = !o->gif_interlaced;
+                        } else if (mx >= lx && mx < lx + cw) {
+                            o->gif_transparent = !o->gif_transparent;
+                        }
+                        draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw);
+                    } else if (mx >= lx && mx < lx + cw && my >= top_off + 114 && my < top_off + 134) {
+                        amiga_dialog_palette_editor(app);
+                        draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw);
+                    } else if (my >= top_off + 148 && my < top_off + 170) {
+                        if (mx >= lx && mx < lx + 120) { do_export = TRUE; done = TRUE; }
+                        else if (mx >= lx + 128 && mx < lx + 248) done = TRUE;
+                    }
+                }
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+
+    if (!do_export) {
+        *o = g_opt_backup;
+        return;
+    }
+
+    char path[256];
+    if (amiga_asl_request_file(app, asl_title, TRUE, def_file, path, sizeof(path))) {
+        if (aim_io_save_ex(doc, path, fmt, o) != AIM_OK) {
+            amiga_show_message(app, "Export Failed", "Could not write exported image file.");
+        }
+    }
 }

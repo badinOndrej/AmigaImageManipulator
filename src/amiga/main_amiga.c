@@ -57,6 +57,7 @@ static BOOL open_libraries(void) {
     DiskfontBase  = OpenLibrary((STRPTR)"diskfont.library", 36);
     IconBase      = OpenLibrary((STRPTR)"icon.library", 36);
     WorkbenchBase = OpenLibrary((STRPTR)"workbench.library", 36);
+    amiga_locale_open();
 
     if (!IntuitionBase || !GfxBase || !GadToolsBase || !CyberGfxBase) {
         if (IntuitionBase) {
@@ -74,6 +75,7 @@ static BOOL open_libraries(void) {
 }
 
 static void close_libraries(void) {
+    amiga_locale_close();
     if (RexxSysBase)   { CloseLibrary((struct Library *)RexxSysBase); RexxSysBase = NULL; }
     if (WorkbenchBase) { CloseLibrary(WorkbenchBase); WorkbenchBase = NULL; }
     if (IconBase)      { CloseLibrary(IconBase);      IconBase      = NULL; }
@@ -146,6 +148,7 @@ static void handle_app_messages(AmigaApp *app) {
                         amiga_canvas_sync_scrollbars(app);
                         amiga_canvas_redraw_all(app);
                     }
+                    amiga_record_recent_file(app, path);
                 }
             }
         }
@@ -432,6 +435,7 @@ int main(int argc, char **argv) {
 
     static AmigaApp app;
     memset(&app, 0, sizeof(app));
+    aim_export_options_defaults(&app.export_opts);
     app.running = TRUE;
     app.debug_trace = debug_trace;
 
@@ -501,7 +505,10 @@ int main(int argc, char **argv) {
     memcpy(app.editor.swatches, app.prefs.swatches, sizeof(app.editor.swatches));
     if (initial_file[0]) {
         AimDocument *loaded = aim_io_load(initial_file, NULL);
-        if (loaded) aim_editor_set_doc(&app.editor, loaded);
+        if (loaded) {
+            aim_editor_set_doc(&app.editor, loaded);
+            aim_prefs_add_recent(&app.prefs, initial_file);
+        }
     }
 
     if (debug_trace) { printf("[AIM] 6: canvas_open\n"); fflush(stdout); }
@@ -656,7 +663,9 @@ int main(int argc, char **argv) {
             }
 
             if (cl == IDCMP_CLOSEWINDOW) {
-                amiga_mdi_close_slot(&app, doc_slot);
+                if (amiga_confirm_close_doc(&app, doc_slot)) {
+                    amiga_mdi_close_slot(&app, doc_slot);
+                }
             } else if (cl == IDCMP_ACTIVEWINDOW) {
                 if (doc_slot != app.active_doc_slot) amiga_mdi_activate_slot(&app, doc_slot);
             } else if (cl == IDCMP_INACTIVEWINDOW) {

@@ -1,0 +1,55 @@
+; AIM — Amiga Image Manipulator CatComp Catalog Descriptor (AIM.cd)
+; Build a translated AIM.catalog with FlexCat or CatComp and place in
+; LOCALE:Catalogs/<language>/AIM.catalog
+;
+MSG_MENU_PROJECT (0//)
+Project
+;
+MSG_MENU_EDIT (1//)
+Edit
+;
+MSG_MENU_LAYER (2//)
+Layer
+;
+MSG_MENU_TRANSFORM (3//)
+Transform
+;
+MSG_MENU_FILTER (4//)
+Filter
+;
+MSG_MENU_VIEW (5//)
+View
+;
+MSG_MENU_AREXX (6//)
+ARexx
+;
+MSG_MENU_ENGINE (7//)
+Engine
+;
+MSG_WIN_TOOLS (100//)
+Tools & Options
+;
+MSG_WIN_LAYERS (101//)
+Layers & Masks
+;
+MSG_WIN_COLOR (102//)
+Color Wheel
+;
+MSG_UNSAVED_TITLE (200//)
+Unsaved Changes
+;
+MSG_UNSAVED_BODY (201//)
+Document has unsaved changes.\nSave before closing?
+;
+MSG_UNSAVED_GADGETS (202//)
+Save|Discard|Cancel
+;
+MSG_EXPORT_TITLE (210//)
+Export Options
+;
+MSG_PALETTE_TITLE (211//)
+Indexed Palette Editor
+;
+MSG_AREXX_RUN (220//)
+Run ARexx Script...
+;

@@ -6,6 +6,7 @@
 #include "aim_document.h"
 
 #define AIM_SWATCH_COUNT 8
+#define AIM_MAX_RECENT   6
 
 typedef struct AimWindowGeom {
     int32_t x, y, w, h;
@@ -20,6 +21,8 @@ typedef struct AimPrefs {
     AimPixel swatches[AIM_SWATCH_COUNT];
     int32_t undo_budget_mb;   /* 0 = unlimited, default 8 MB */
     bool undo_disk_swap;      /* Spill older RLE undo entries to T: / /tmp */
+    char recent_files[AIM_MAX_RECENT][256];
+    int32_t recent_count;
     bool valid;
 } AimPrefs;
 
@@ -57,6 +60,7 @@ const char *aim_text_align_name(AimTextAlign align);
 
 /* Preferences load/save (ENVARC:AIM.prefs on AmigaOS, ~/.aim.prefs on Linux) */
 void aim_prefs_defaults(AimPrefs *p);
+void aim_prefs_add_recent(AimPrefs *p, const char *path);
 bool aim_prefs_save(const AimPrefs *p, const char *path);
 bool aim_prefs_load(AimPrefs *p, const char *path);
 

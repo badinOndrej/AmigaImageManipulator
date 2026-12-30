@@ -445,6 +445,20 @@ void aim_prefs_defaults(AimPrefs *p) {
     p->valid = true;
 }
 
+void aim_prefs_add_recent(AimPrefs *p, const char *path) {
+    if (!p || !path || !path[0]) return;
+    int32_t existing = -1;
+    for (int32_t i = 0; i < p->recent_count; i++) {
+        if (strcmp(p->recent_files[i], path) == 0) { existing = i; break; }
+    }
+    int32_t limit = (existing >= 0) ? existing : (p->recent_count < AIM_MAX_RECENT ? p->recent_count : (AIM_MAX_RECENT - 1));
+    for (int32_t i = limit; i > 0; i--) {
+        memcpy(p->recent_files[i], p->recent_files[i - 1], sizeof(p->recent_files[0]));
+    }
+    snprintf(p->recent_files[0], sizeof(p->recent_files[0]), "%s", path);
+    if (existing < 0 && p->recent_count < AIM_MAX_RECENT) p->recent_count++;
+}
+
 bool aim_prefs_save(const AimPrefs *p, const char *path) {
     if (!p || !path || !path[0]) return false;
     FILE *fp = fopen(path, "w");
@@ -460,6 +474,9 @@ bool aim_prefs_save(const AimPrefs *p, const char *path) {
     for (int i = 0; i < AIM_SWATCH_COUNT; i++) {
         fprintf(fp, "SWATCH %d %u %u %u\n", i, p->swatches[i].r, p->swatches[i].g, p->swatches[i].b);
     }
+    for (int32_t i = 0; i < p->recent_count && i < AIM_MAX_RECENT; i++) {
+        if (p->recent_files[i][0]) fprintf(fp, "RECENT %s\n", p->recent_files[i]);
+    }
     fclose(fp);
     return true;
 }
@@ -471,7 +488,7 @@ bool aim_prefs_load(AimPrefs *p, const char *path) {
     FILE *fp = fopen(path, "r");
     if (!fp) return false;
 
-    char line[128];
+    char line[300];
     while (fgets(line, sizeof(line), fp)) {
         int a, b, c, d;
         if (sscanf(line, "CANVAS %d %d %d %d", &a, &b, &c, &d) == 4) {
@@ -491,6 +508,17 @@ bool aim_prefs_load(AimPrefs *p, const char *path) {
         } else if (sscanf(line, "SWATCH %d %d %d %d", &a, &b, &c, &d) == 4) {
             if (a >= 0 && a < AIM_SWATCH_COUNT) {
                 p->swatches[a] = aim_rgba(aim_clamp_u8(b), aim_clamp_u8(c), aim_clamp_u8(d), 255);
+            }
+        } else if (strncmp(line, "RECENT ", 7) == 0 && p->recent_count < AIM_MAX_RECENT) {
+            char *rp = line + 7;
+            size_t len = strlen(rp);
+            while (len > 0 && (rp[len - 1] == '\n' || rp[len - 1] == '\r')) rp[--len] = '\0';
+            if (len > 0) {
+                char *dst = p->recent_files[p->recent_count++];
+                size_t cap = sizeof(p->recent_files[0]) - 1;
+                if (len > cap) len = cap;
+                memcpy(dst, rp, len);
+                dst[len] = '\0';
             }
         }
     }

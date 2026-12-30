@@ -214,18 +214,32 @@ From the @{b}Engine@{ub} menu you can:
                      offsets, blend modes, opacity, locks, 8-bit masks, editable
                      text (v4), and groups/clipping/adjustment layers (v5). Uses
                      PackBits RLE compression (5x-10x smaller on Amiga drives).
- * @{b}PNG@{ub}             : Full 32-bit RGBA save (DEFLATE + Sub filter) and full load
-                     (1/2/4/8/16-bit Gray/RGB/Indexed+tRNS/GA/RGBA + Adam7).
- * @{b}JPEG@{ub}            : Pure-integer Baseline JFIF load & save (no third-party
-                     JPEG datatype required!).
- * @{b}IFF-ILBM@{ub}        : 24-bit deep planar ByteRun1 save, classic Amiga AGA
-                     @{b}HAM8@{ub}, OCS/ECS @{b}HAM6@{ub}, and @{b}EHB@{ub} (64-color) export with
-                     median-cut quantization & Floyd-Steinberg dithering;
-                     imports 24-bit, HAM8, HAM6, EHB, and 1..8-bit Indexed!
- * @{b}ARexx Port@{ub}      : Public port @{b}AIM.1@{ub} supports batch automation (NEW, OPEN,
-                     IMPORT, SAVE, EXPORT, RESIZE, CROP, FLIP, ROTATE, BLUR,
-                     SHARPEN, GRAYSCALE, INVERT, NOISE, PIXELATE, FLATTEN,
-                     COLORTOALPHA, GETINFO, QUIT).
+ * @{b}.PSD (Layers)@{ub}   : Native multi-layer Adobe Photoshop .PSD import & export
+                     preserving layer names, offsets, opacity, visibility,
+                     clipping, and common blend modes (PackBits RLE channels).
+ * @{b}PNG (Options)@{ub}   : Interactive export options (Fast/Balanced/Best, RGBA 32-bit
+                     / RGB 24-bit / Grayscale / Indexed PNG8+tRNS, None/Sub/Up/
+                     Paeth/Adaptive filters) plus full PNG load.
+ * @{b}JPEG (Options)@{ub}  : Pure-integer Baseline JFIF load & save with interactive
+                     Quality (1-100%), 4:4:4 vs 4:2:0 subsampling, Grayscale,
+                     and transparency background matte color.
+ * @{b}TIFF (Options)@{ub}  : Uncompressed, PackBits RLE, or Deflate compression,
+                     RGB 24-bit / RGBA 32-bit, Big-Endian (MM) or Little-Endian
+                     (II) byte order (full load & save).
+ * @{b}GIF89a (Options)@{ub}: 2..256-color LZW load & save with transparency index,
+                     4-pass interlacing, and None/Bayer/Floyd/Atkinson dither.
+ * @{b}IFF-ILBM & Pal@{ub}  : 24-bit deep planar, AGA @{b}HAM8@{ub}, OCS/ECS @{b}HAM6@{ub}, @{b}EHB@{ub} (64c),
+                     and classic 2..256-color Indexed IFF-ILBM with the built-in
+                     16x16 RTG @{b}Indexed Palette Editor@{ub} (lockable colors!).
+ * @{b}System Clipboard@{ub}: Native AmigaOS @{b}clipboard.device@{ub} IFF-ILBM Copy/Paste for
+                     interoperability with DPaint, PPaint, ImageFX & MultiView.
+ * @{b}ARexx Menu/Port@{ub} : Public port @{b}AIM.1@{ub} + dedicated @{b}ARexx@{ub} menu (async script
+                     launcher + Samples/BatchResize.rexx, ConvertToHAM8.rexx,
+                     ThumbnailSheet.rexx; commands include SCALELAYER/MOVELAYER).
+ * @{b}Localization@{ub}    : @{b}locale.library@{ub} V38+ external AIM.catalog support
+                     (CatComp descriptor @{b}AIM.cd@{ub} included).
+ * @{b}Project Safety@{ub}  : Unsaved-changes protection prompt on Close/Quit/Open +
+                     @{b}Project -> Open Recent@{ub} persisted in ENVARC:AIM.prefs.
  * @{b}Multi-Doc MDI@{ub}   : Open up to 8 canvas windows simultaneously; drag a layer
                      with Move tool onto another window (or Layer -> Send Layer
                      to Next Doc) to transfer layers between documents!
@@ -271,6 +285,16 @@ From the @{b}Engine@{ub} menu you can:
    Shrink, Border, Smooth, From Layer Alpha, animated marching ants, Quick
    Mask mode (Q), collapsible Layer Groups, Clipping Masks, drag-and-drop
    layer reordering, and Non-Destructive Adjustment Layers (.AIM v5).
+ * Transforms & Filters: Interactive 4-corner Free Transform / Perspective
+   (Amiga+T), on-canvas movable pivot crosshair (+Reset Pvt) for center-based
+   filters, Lens Blur, Selective Gaussian, Median Denoise, Vignette, Chromatic
+   Aberration, Halftone/Bayer, Seamless Tile Offset, Clouds/Plasma & Oil Paint.
+ * AmigaOS Integration & Formats: Unified interactive Export Options dialog
+   (JPEG/PNG/TIFF/GIF/Indexed ILBM), 16x16 RTG Indexed Palette Editor with
+   lockable colors & Bayer/Floyd/Atkinson dithering, multi-layer .PSD load &
+   save, AmigaOS clipboard.device IFF-ILBM Copy/Paste, Unsaved-Changes guard
+   + Open Recent (ENVARC:AIM.prefs), ARexx menu + sample scripts, and
+   locale.library external AIM.catalog support (AIM.cd included).
 
 @{b}AIM v1.1.0 (29.12.2026)@{ub}
  * Milestone 7 ("GIMP-ify"): Color to Alpha, Interactive Crop (Canvas/Layer
