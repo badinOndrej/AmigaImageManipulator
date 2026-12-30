@@ -1739,6 +1739,32 @@ static void test_module4_layers_masks_selections(void) {
     aim_clip_free(&cb);
     aim_doc_destroy(g2);
 
+    /* 9. Regression: center-based filters (Twirl/Lens Flare) apply around active layer center, not canvas center */
+    AimDocument *fdoc = aim_doc_create(120, 100, false);
+    AimLayer *off_l = aim_layer_create("OffsetBox", 40, 40, aim_rgba(0, 0, 0, 255));
+    off_l->offset_x = 70;
+    off_l->offset_y = 50; /* Layer center is (90, 70), far from canvas center (60, 50) */
+    aim_doc_insert_layer(fdoc, 1, off_l);
+    EXPECT(aim_filter_lens_flare(fdoc, 50, 50, 40, 100), "Lens Flare on offset layer");
+    AimPixel p_lcenter, p_ccenter;
+    aim_layer_get_pixel(off_l, 90, 70, &p_lcenter); /* Layer center (local 20,20) -> bright flare core */
+    aim_layer_get_pixel(off_l, 72, 52, &p_ccenter); /* Corner nearest canvas center (local 2,2) -> dark */
+    EXPECT(p_lcenter.r > 200 && p_ccenter.r < 60,
+           "Center-based filter applied around offset layer center rather than canvas center");
+
+    /* Also test partially off-canvas layer Twirl + Undo restoring off-canvas pixels */
+    AimLayer *ov_l = aim_layer_create("OffCanvas", 40, 40, aim_rgba(10, 10, 10, 255));
+    ov_l->offset_x = -15;
+    ov_l->offset_y = 10;
+    for (int32_t y = 0; y < 40; y++) ov_l->pixels[(size_t)y * 40 + 20] = aim_rgba(255, 0, 0, 255);
+    aim_doc_insert_layer(fdoc, 2, ov_l);
+    EXPECT(aim_filter_twirl(fdoc, 120), "Twirl on partially off-canvas layer");
+    /* Center pixel (local 20,20 -> doc 5,30) stays red while off-axis pixels twist; Undo restores all */
+    EXPECT(aim_doc_undo(fdoc), "Undo Twirl on partially off-canvas layer");
+    EXPECT(ov_l->pixels[0 * 40 + 20].r == 255 && ov_l->pixels[10 * 40 + 2].r == 10,
+           "Undo restored off-canvas layer pixels cleanly");
+    aim_doc_destroy(fdoc);
+
     aim_doc_destroy(doc);
     printf("  [PASS] Module 4: Selection Ops/Modifiers, Quick Mask, Layer Groups, Clipping Masks, Adjustment Layers & .AIM v5\n");
 }

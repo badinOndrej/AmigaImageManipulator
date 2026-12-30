@@ -7,6 +7,20 @@ static inline uint32_t div255(uint32_t x) {
     return (x + 1U + ((x + 1U) >> 8)) >> 8;
 }
 
+/* Target filter rectangle in document coordinates:
+ * - When a selection is active: the selection bounds (clipped to document).
+ * - When no selection is active: the active layer's own bounds (offset + size)
+ *   so center-based filters (Twirl, Pinch, Ripple, Wave, Shear, Radial Blur,
+ *   Lens Flare, Bevel, etc.) always apply around the layer's center and full
+ *   extent — matching live draft previews and preserving off-canvas layer pixels! */
+static AimRect filter_target_rect(const AimDocument *doc, const AimLayer *layer) {
+    if (!doc || !layer) return aim_rect_make(0, 0, 0, 0);
+    if (doc->has_selection && !aim_rect_empty(doc->selection)) {
+        return aim_rect_clip(doc->selection, doc->width, doc->height);
+    }
+    return aim_rect_make(layer->offset_x, layer->offset_y, layer->width, layer->height);
+}
+
 static AimPixel *extract_region(const AimLayer *layer, AimRect r) {
     size_t count = (size_t)r.w * (size_t)r.h;
     AimPixel *buf = (AimPixel *)calloc(count, sizeof(AimPixel));
@@ -52,7 +66,7 @@ static void write_region_masked(const AimDocument *doc, AimLayer *layer, AimRect
 bool aim_filter_brightness_contrast(AimDocument *doc, int32_t brightness, int32_t contrast) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     AimPixel *buf = extract_region(layer, r);
@@ -70,7 +84,7 @@ bool aim_filter_brightness_contrast(AimDocument *doc, int32_t brightness, int32_
 bool aim_filter_hsl(AimDocument *doc, int32_t hue_deg, int32_t sat_pct, int32_t light_pct) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     AimPixel *buf = extract_region(layer, r);
@@ -89,7 +103,7 @@ bool aim_filter_levels(AimDocument *doc, uint8_t in_black, uint8_t in_white,
                        int32_t gamma_x100, uint8_t out_black, uint8_t out_white) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     AimPixel *buf = extract_region(layer, r);
@@ -108,7 +122,7 @@ bool aim_filter_levels(AimDocument *doc, uint8_t in_black, uint8_t in_white,
 bool aim_filter_invert(AimDocument *doc) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     if (layer->editing_mask && layer->mask) {
@@ -151,7 +165,7 @@ bool aim_filter_invert(AimDocument *doc) {
 bool aim_filter_grayscale(AimDocument *doc) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     AimPixel *buf = extract_region(layer, r);
@@ -175,7 +189,7 @@ bool aim_filter_grayscale(AimDocument *doc) {
 bool aim_filter_gaussian_blur(AimDocument *doc, int32_t radius_fp8) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     const AimMathOps *ops = aim_math_get();
@@ -239,7 +253,7 @@ static bool apply_convolve(AimDocument *doc, const char *label,
                            const int32_t kernel[9], int32_t divisor, int32_t bias) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     size_t count = (size_t)r.w * (size_t)r.h;
@@ -296,7 +310,7 @@ bool aim_filter_unsharp_mask(AimDocument *doc, int32_t radius_fp8,
                              int32_t amount_pct, uint8_t threshold) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     size_t count = (size_t)r.w * (size_t)r.h;
@@ -335,7 +349,7 @@ bool aim_filter_unsharp_mask(AimDocument *doc, int32_t radius_fp8,
 bool aim_filter_motion_blur(AimDocument *doc, int32_t distance_px, int32_t angle_deg) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     size_t count = (size_t)r.w * (size_t)r.h;
@@ -355,7 +369,7 @@ bool aim_filter_motion_blur(AimDocument *doc, int32_t distance_px, int32_t angle
 bool aim_filter_radial_blur(AimDocument *doc, int32_t strength_pct, bool zoom_mode) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     size_t count = (size_t)r.w * (size_t)r.h;
@@ -375,7 +389,7 @@ bool aim_filter_radial_blur(AimDocument *doc, int32_t strength_pct, bool zoom_mo
 bool aim_filter_twirl(AimDocument *doc, int32_t angle_deg) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     size_t count = (size_t)r.w * (size_t)r.h;
@@ -395,7 +409,7 @@ bool aim_filter_twirl(AimDocument *doc, int32_t angle_deg) {
 bool aim_filter_wave(AimDocument *doc, int32_t amp_px, int32_t wavelength_px) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     size_t count = (size_t)r.w * (size_t)r.h;
@@ -449,7 +463,7 @@ bool aim_filter_color_to_alpha(AimDocument *doc, AimPixel key_color,
                                uint8_t trans_thresh, uint8_t opaq_thresh) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     if (trans_thresh >= 255) trans_thresh = 254;
@@ -513,7 +527,7 @@ bool aim_filter_add_noise(AimDocument *doc, int32_t strength,
                           bool monochrome, bool gaussian) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     if (strength < 1) strength = 1;
@@ -573,7 +587,7 @@ bool aim_filter_lens_flare(AimDocument *doc, int32_t cx_pct, int32_t cy_pct,
                            int32_t radius_pct, int32_t intensity_pct) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     if (cx_pct < 0) cx_pct = 0; else if (cx_pct > 100) cx_pct = 100;
@@ -818,7 +832,7 @@ bool aim_filter_bevel_chamfer(AimDocument *doc, int32_t width_px, int32_t depth_
                               int32_t angle_deg, int32_t style) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     if (width_px < 1) width_px = 1;
@@ -1016,7 +1030,7 @@ bool aim_filter_bevel_chamfer(AimDocument *doc, int32_t width_px, int32_t depth_
 bool aim_filter_pixelate(AimDocument *doc, int32_t block_px) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     if (block_px < 2) block_px = 2;
@@ -1065,7 +1079,7 @@ bool aim_filter_pixelate(AimDocument *doc, int32_t block_px) {
 bool aim_filter_pinch(AimDocument *doc, int32_t amount_pct) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     size_t count = (size_t)r.w * (size_t)r.h;
@@ -1085,7 +1099,7 @@ bool aim_filter_pinch(AimDocument *doc, int32_t amount_pct) {
 bool aim_filter_ripple(AimDocument *doc, int32_t amp_px, int32_t wavelength_px) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     size_t count = (size_t)r.w * (size_t)r.h;
@@ -1105,7 +1119,7 @@ bool aim_filter_ripple(AimDocument *doc, int32_t amp_px, int32_t wavelength_px) 
 bool aim_filter_shear(AimDocument *doc, int32_t shear_x_pct, int32_t shear_y_pct) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     size_t count = (size_t)r.w * (size_t)r.h;
@@ -1225,7 +1239,7 @@ void aim_curve_build_lut(const AimCurveChannelData *cd, uint8_t lut[256]) {
 bool aim_filter_curves(AimDocument *doc, const AimCurvesParams *params) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked || !params) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     uint8_t lut_rgb[256], lut_r[256], lut_g[256], lut_b[256], lut_a[256];
@@ -1271,7 +1285,7 @@ void aim_color_balance_init(AimColorBalanceParams *p) {
 bool aim_filter_color_balance(AimDocument *doc, const AimColorBalanceParams *params) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked || !params) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     uint8_t lut[3][256];
@@ -1353,7 +1367,7 @@ static void build_stretch_lut(uint8_t lut[256], uint8_t lo, uint8_t hi) {
 bool aim_filter_auto_levels(AimDocument *doc) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     AimPixel *buf = extract_region(layer, r);
@@ -1398,7 +1412,7 @@ bool aim_filter_auto_levels(AimDocument *doc) {
 bool aim_filter_auto_contrast(AimDocument *doc) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     AimPixel *buf = extract_region(layer, r);
@@ -1437,7 +1451,7 @@ bool aim_filter_auto_contrast(AimDocument *doc) {
 bool aim_filter_auto_white_balance(AimDocument *doc) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     AimPixel *buf = extract_region(layer, r);
@@ -1496,7 +1510,7 @@ bool aim_filter_auto_white_balance(AimDocument *doc) {
 bool aim_filter_threshold(AimDocument *doc, uint8_t level) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     AimPixel *buf = extract_region(layer, r);
@@ -1519,7 +1533,7 @@ bool aim_filter_threshold(AimDocument *doc, uint8_t level) {
 bool aim_filter_posterize(AimDocument *doc, int32_t levels) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     if (levels < 2) levels = 2;
@@ -1555,7 +1569,7 @@ bool aim_filter_channel_mixer(AimDocument *doc,
                               bool monochrome) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked || !r_mix || !g_mix || !b_mix) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     AimPixel *buf = extract_region(layer, r);
@@ -1593,7 +1607,7 @@ bool aim_filter_channel_mixer(AimDocument *doc,
 bool aim_filter_gradient_map(AimDocument *doc, const AimGradientRamp *ramp, bool reverse) {
     AimLayer *layer = aim_doc_active_layer(doc);
     if (!layer || layer->locked || !ramp || ramp->count < 1) return false;
-    AimRect r = aim_doc_effective_clip(doc);
+    AimRect r = filter_target_rect(doc, layer);
     if (aim_rect_empty(r)) return false;
 
     AimGradientRamp sorted = *ramp;

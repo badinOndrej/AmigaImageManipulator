@@ -2274,10 +2274,12 @@ void aim_doc_undo_clear(AimDocument *doc) {
 
 bool aim_doc_undo_begin_region(AimDocument *doc, int32_t layer_index, AimRect rect, const char *label) {
     if (!doc || layer_index < 0 || layer_index >= doc->layer_count) return false;
-    AimRect clipped = aim_rect_clip(rect, doc->width, doc->height);
+    AimLayer *layer = doc->layers[layer_index];
+    if (!layer) return false;
+    AimRect lrect = aim_rect_make(layer->offset_x, layer->offset_y, layer->width, layer->height);
+    AimRect clipped = aim_rect_intersect(rect, lrect);
     if (aim_rect_empty(clipped)) return false;
 
-    AimLayer *layer = doc->layers[layer_index];
     AimUndoEntry *e = undo_prepare_slot(doc);
     e->layer_index = layer_index;
     e->rect = clipped;
