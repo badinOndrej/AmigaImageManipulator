@@ -6,6 +6,14 @@
 #include <string.h>
 #include <ctype.h>
 
+extern const uint16_t aim_recip16_lut[256];
+
+#if defined(__AMIGA__) && defined(__m68k__)
+extern void aim_m68k_stamp_dab_row(AimPixel *dst, const uint8_t *dab,
+                                   int32_t count, uint32_t color_rgba,
+                                   uint32_t eff_op);
+#endif
+
 static inline uint32_t div255(uint32_t x) {
     return (x + 1U + ((x + 1U) >> 8)) >> 8;
 }
@@ -541,6 +549,76 @@ static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
     int32_t sn = do_rot ? brush_sin_q8(angle_deg) : 0;
     int32_t cs = do_rot ? brush_sin_q8(angle_deg + 90) : 256;
 
+    /* Fast row-level path for standard painting (no mask/selection/rotation/erase/alpha-lock) */
+    if (!edit_qmask && !edit_mask && !erase && !layer->alpha_locked && !do_rot && !doc->has_selection) {
+        int32_t rx0 = target.x;
+        int32_t rx1 = target.x + target.w;
+        if (rx0 < layer->offset_x) rx0 = layer->offset_x;
+        if (rx1 > layer->offset_x + layer->width) rx1 = layer->offset_x + layer->width;
+        int32_t ry0 = target.y;
+        int32_t ry1 = target.y + target.h;
+        if (ry0 < layer->offset_y) ry0 = layer->offset_y;
+        if (ry1 > layer->offset_y + layer->height) ry1 = layer->offset_y + layer->height;
+        int32_t rcount = rx1 - rx0;
+        if (rcount > 0 && ry1 > ry0) {
+#if defined(__AMIGA__) && defined(__m68k__)
+            uint32_t color_rgba = ((uint32_t)color.r << 24) | ((uint32_t)color.g << 16) |
+                                  ((uint32_t)color.b << 8)  | 0xFFU;
+            for (int32_t y = ry0; y < ry1; y++) {
+                AimPixel *dst_row = layer->pixels + (size_t)(y - layer->offset_y) * (size_t)layer->width
+                                                  + (size_t)(rx0 - layer->offset_x);
+                const uint8_t *dab_row = brush->dab_cache + (size_t)(y - y0) * (size_t)d
+                                                          + (size_t)(rx0 - x0);
+                aim_m68k_stamp_dab_row(dst_row, dab_row, rcount, color_rgba, eff_op);
+            }
+#else
+            for (int32_t y = ry0; y < ry1; y++) {
+                AimPixel *dst_row = layer->pixels + (size_t)(y - layer->offset_y) * (size_t)layer->width
+                                                  + (size_t)(rx0 - layer->offset_x);
+                const uint8_t *dab_row = brush->dab_cache + (size_t)(y - y0) * (size_t)d
+                                                          + (size_t)(rx0 - x0);
+                for (int32_t i = 0; i < rcount; i++) {
+                    uint32_t mask_a = dab_row[i];
+                    if (mask_a == 0U) continue;
+                    uint32_t sa = (eff_op < 255U) ? div255(mask_a * eff_op) : mask_a;
+                    if (sa == 0U) continue;
+                    AimPixel *dst = &dst_row[i];
+                    if (sa == 255U) {
+                        dst->r = color.r; dst->g = color.g; dst->b = color.b; dst->a = 255U;
+                        continue;
+                    }
+                    uint32_t da = dst->a;
+                    if (da == 0U) {
+                        dst->r = color.r; dst->g = color.g; dst->b = color.b; dst->a = (uint8_t)sa;
+                    } else if (da == 255U) {
+                        uint32_t inv_sa = 255U - sa;
+                        dst->r = (uint8_t)div255(color.r * sa + dst->r * inv_sa);
+                        dst->g = (uint8_t)div255(color.g * sa + dst->g * inv_sa);
+                        dst->b = (uint8_t)div255(color.b * sa + dst->b * inv_sa);
+                    } else {
+                        uint32_t inv_sa = 255U - sa;
+                        uint32_t w_d = div255(da * inv_sa);
+                        uint32_t out_a = sa + w_d;
+                        if (out_a == 1U) {
+                            dst->r = color.r; dst->g = color.g; dst->b = color.b; dst->a = (uint8_t)sa;
+                        } else if (out_a > 1U) {
+                            uint32_t rec = aim_recip16_lut[out_a > 255U ? 255U : out_a];
+                            dst->r = (uint8_t)(((color.r * sa + dst->r * w_d) * rec + 32768U) >> 16);
+                            dst->g = (uint8_t)(((color.g * sa + dst->g * w_d) * rec + 32768U) >> 16);
+                            dst->b = (uint8_t)(((color.b * sa + dst->b * w_d) * rec + 32768U) >> 16);
+                            dst->a = out_a > 255U ? 255U : (uint8_t)out_a;
+                        }
+                    }
+                }
+            }
+#endif
+        }
+        aim_doc_mark_dirty(doc, target);
+        doc->modified = true;
+        return target;
+    }
+
+    bool has_sel = !edit_qmask && doc->has_selection;
     for (int32_t y = target.y; y < target.y + target.h; y++) {
         int32_t ly = y - layer->offset_y;
         if (!edit_qmask && (ly < 0 || ly >= layer->height)) continue;
@@ -553,7 +631,7 @@ static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
             int32_t lx = x - layer->offset_x;
             if (!edit_qmask && (lx < 0 || lx >= layer->width)) continue;
 
-            uint32_t sel_a = edit_qmask ? 255U : aim_doc_sel_alpha_at(doc, x, y);
+            uint32_t sel_a = has_sel ? aim_doc_sel_alpha_at(doc, x, y) : 255U;
             if (sel_a == 0U) continue;
 
             uint32_t mask_a;
@@ -611,14 +689,25 @@ static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
                     dst->g = color.g;
                     dst->b = color.b;
                     dst->a = 255U;
+                } else if (da == 255U) {
+                    uint32_t inv_sa = 255U - sa;
+                    dst->r = (uint8_t)div255(color.r * sa + dst->r * inv_sa);
+                    dst->g = (uint8_t)div255(color.g * sa + dst->g * inv_sa);
+                    dst->b = (uint8_t)div255(color.b * sa + dst->b * inv_sa);
                 } else {
                     uint32_t inv_sa = 255U - sa;
-                    uint32_t out_a = sa + div255(da * inv_sa);
-                    if (out_a > 0U) {
-                        uint32_t w_d = div255(da * inv_sa);
-                        dst->r = (uint8_t)((color.r * sa + dst->r * w_d + (out_a >> 1)) / out_a);
-                        dst->g = (uint8_t)((color.g * sa + dst->g * w_d + (out_a >> 1)) / out_a);
-                        dst->b = (uint8_t)((color.b * sa + dst->b * w_d + (out_a >> 1)) / out_a);
+                    uint32_t w_d = div255(da * inv_sa);
+                    uint32_t out_a = sa + w_d;
+                    if (out_a == 1U) {
+                        dst->r = color.r;
+                        dst->g = color.g;
+                        dst->b = color.b;
+                        dst->a = (uint8_t)sa;
+                    } else if (out_a > 1U) {
+                        uint32_t rec = aim_recip16_lut[out_a > 255U ? 255U : out_a];
+                        dst->r = (uint8_t)(((color.r * sa + dst->r * w_d) * rec + 32768U) >> 16);
+                        dst->g = (uint8_t)(((color.g * sa + dst->g * w_d) * rec + 32768U) >> 16);
+                        dst->b = (uint8_t)(((color.b * sa + dst->b * w_d) * rec + 32768U) >> 16);
                         dst->a = out_a > 255U ? 255U : (uint8_t)out_a;
                     }
                 }

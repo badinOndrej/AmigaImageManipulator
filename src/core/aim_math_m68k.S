@@ -15,6 +15,8 @@
         .even
 
         .globl  _aim_m68k_blend_normal_255_row
+        .globl  _aim_m68k_blend_normal_op_row
+        .globl  _aim_m68k_stamp_dab_row
         .globl  _aim_m68k_checker_row
         .globl  _aim_m68k_blend_multiply_row
         .globl  _aim_m68k_pack_argb32_row
@@ -636,4 +638,447 @@ _aim_m68k_pack_rgb16pc_row:
         bpl.s   .p16p_loop
         movem.l (%sp)+, %d2-%d3
 .p16p_ret:
+        rts
+
+
+/* ============================================================================
+ * void aim_m68k_blend_normal_op_row(AimPixel *dst, const AimPixel *src,
+ *                                   const uint8_t *mask, int32_t count,
+ *                                   uint32_t opacity)
+ *   4(sp)  = dst
+ *   8(sp)  = src
+ *   12(sp) = mask (NULL or uint8_t*)
+ *   16(sp) = count
+ *   20(sp) = opacity (0..255)
+ *
+ * Pure 68020 zero-division Normal blend with variable opacity & optional mask.
+ * ============================================================================ */
+_aim_m68k_blend_normal_op_row:
+        move.l  16(%sp), %d0
+        ble.w   .bno_ret
+        move.l  20(%sp), %d1
+        beq.w   .bno_ret
+        movem.l %d2-%d7/%a2-%a4, -(%sp) /* 9 regs = 36 bytes pushed */
+        move.l  36+4(%sp), %a0          /* a0 = dst */
+        move.l  36+8(%sp), %a1          /* a1 = src */
+        move.l  36+12(%sp), %a3         /* a3 = mask (or NULL) */
+        move.l  36+16(%sp), %d7         /* d7 = count */
+        move.l  36+20(%sp), %a4         /* a4 = opacity (1..255) */
+        move.l  #255, %a2               /* a2 = 255 */
+        subq.l  #1, %d7
+
+.bno_loop:
+        move.l  (%a1)+, %d0             /* src 0xRRGGBBAA */
+        moveq   #0, %d2
+        move.b  %d0, %d2                /* d2 = sa */
+        move.l  %a3, %d3
+        beq.s   .bno_no_mask
+        moveq   #0, %d3
+        move.b  (%a3)+, %d3             /* m = *mask++ */
+        tst.w   %d2
+        beq.w   .bno_skip
+        tst.w   %d3
+        beq.w   .bno_skip
+        cmp.w   #255, %d3
+        beq.s   .bno_mask_done
+        mulu.w  %d3, %d2
+        addq.w  #1, %d2
+        move.w  %d2, %d3
+        lsr.w   #8, %d3
+        add.w   %d3, %d2
+        lsr.w   #8, %d2
+        beq.w   .bno_skip
+        bra.s   .bno_mask_done
+.bno_no_mask:
+        tst.w   %d2
+        beq.w   .bno_skip
+.bno_mask_done:
+        move.l  %a4, %d3                /* opacity */
+        cmp.w   #255, %d3
+        beq.s   .bno_sa_ok
+        mulu.w  %d3, %d2
+        addq.w  #1, %d2
+        move.w  %d2, %d3
+        lsr.w   #8, %d3
+        add.w   %d3, %d2
+        lsr.w   #8, %d2
+        beq.w   .bno_skip
+.bno_sa_ok:
+        cmp.w   #255, %d2
+        beq.w   .bno_copy_opaque
+
+        move.l  (%a0), %d1              /* dst */
+        tst.b   %d1                     /* da == 0? */
+        beq.w   .bno_copy_sa
+
+        move.l  %a2, %d3
+        sub.w   %d2, %d3                /* inv_sa = 255 - sa */
+        cmp.b   #-1, %d1                /* da == 255? */
+        bne.w   .bno_semi_dst
+
+        /* Opaque destination (da == 255) */
+        lsr.l   #8, %d0
+        lsr.l   #8, %d1
+        moveq   #0, %d4
+        move.b  %d0, %d4
+        mulu.w  %d2, %d4
+        moveq   #0, %d5
+        move.b  %d1, %d5
+        mulu.w  %d3, %d5
+        add.w   %d5, %d4
+        addq.w  #1, %d4
+        move.w  %d4, %d5
+        lsr.w   #8, %d5
+        add.w   %d5, %d4
+        lsr.w   #8, %d4
+        lsl.w   #8, %d4
+        move.b  #-1, %d4                /* 0xBBFF */
+
+        lsr.l   #8, %d0
+        lsr.l   #8, %d1
+        moveq   #0, %d5
+        move.b  %d0, %d5
+        mulu.w  %d2, %d5
+        moveq   #0, %d6
+        move.b  %d1, %d6
+        mulu.w  %d3, %d6
+        add.w   %d6, %d5
+        addq.w  #1, %d5
+        move.w  %d5, %d6
+        lsr.w   #8, %d6
+        add.w   %d6, %d5
+        lsr.w   #8, %d5                 /* out_g */
+
+        lsr.w   #8, %d0
+        lsr.w   #8, %d1
+        mulu.w  %d2, %d0
+        mulu.w  %d3, %d1
+        add.w   %d1, %d0
+        addq.w  #1, %d0
+        move.w  %d0, %d1
+        lsr.w   #8, %d1
+        add.w   %d1, %d0
+        and.w   #0xFF00, %d0
+        or.b    %d5, %d0
+        swap    %d0
+        move.w  %d4, %d0
+        move.l  %d0, (%a0)+
+        dbf     %d7, .bno_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bno_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a4
+        rts
+
+.bno_copy_opaque:
+        move.b  #-1, %d0
+        move.l  %d0, (%a0)+
+        dbf     %d7, .bno_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bno_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a4
+        rts
+
+.bno_copy_sa:
+        move.b  %d2, %d0
+        move.l  %d0, (%a0)+
+        dbf     %d7, .bno_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bno_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a4
+        rts
+
+.bno_skip:
+        addq.l  #4, %a0
+        dbf     %d7, .bno_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bno_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a4
+        rts
+
+.bno_semi_dst:
+        moveq   #0, %d4
+        move.b  %d1, %d4                /* da */
+        mulu.w  %d3, %d4
+        addq.w  #1, %d4
+        move.w  %d4, %d5
+        lsr.w   #8, %d5
+        add.w   %d5, %d4
+        lsr.w   #8, %d4                 /* wd */
+        move.w  %d2, %d3
+        add.w   %d4, %d3                /* out_a */
+        beq.s   .bno_skip
+        cmp.w   #1, %d3
+        beq.s   .bno_copy_sa
+
+        move.l  %d7, -(%sp)
+        lea     _aim_recip16_lut, %a2
+        move.w  0(%a2, %d3.w*2), %d7
+        move.l  #255, %a2
+
+        lsr.l   #8, %d0
+        lsr.l   #8, %d1
+        moveq   #0, %d5
+        move.b  %d0, %d5
+        mulu.w  %d2, %d5
+        moveq   #0, %d6
+        move.b  %d1, %d6
+        mulu.w  %d4, %d6
+        add.w   %d6, %d5
+        mulu.w  %d7, %d5
+        add.l   #32768, %d5
+        swap    %d5
+        lsl.w   #8, %d5
+        cmp.w   #255, %d3
+        ble.s   .bno_oa_ok
+        move.b  #-1, %d5
+        bra.s   .bno_oa_done
+.bno_oa_ok:
+        move.b  %d3, %d5
+.bno_oa_done:
+        move.w  %d5, -(%sp)
+
+        lsr.l   #8, %d0
+        lsr.l   #8, %d1
+        moveq   #0, %d5
+        move.b  %d0, %d5
+        mulu.w  %d2, %d5
+        moveq   #0, %d6
+        move.b  %d1, %d6
+        mulu.w  %d4, %d6
+        add.w   %d6, %d5
+        mulu.w  %d7, %d5
+        add.l   #32768, %d5
+        swap    %d5
+
+        lsr.w   #8, %d0
+        lsr.w   #8, %d1
+        mulu.w  %d2, %d0
+        mulu.w  %d4, %d1
+        add.w   %d1, %d0
+        mulu.w  %d7, %d0
+        add.l   #32768, %d0
+        swap    %d0
+        lsl.w   #8, %d0
+        or.b    %d5, %d0
+        swap    %d0
+        move.w  (%sp)+, %d0
+        move.l  %d0, (%a0)+
+
+        move.l  (%sp)+, %d7
+        dbf     %d7, .bno_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bno_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a4
+.bno_ret:
+        rts
+
+
+/* ============================================================================
+ * void aim_m68k_stamp_dab_row(AimPixel *dst, const uint8_t *dab,
+ *                             int32_t count, uint32_t color_rgba,
+ *                             uint32_t eff_op)
+ *   4(sp)  = dst
+ *   8(sp)  = dab
+ *   12(sp) = count
+ *   16(sp) = color_rgba (0xRRGGBBFF)
+ *   20(sp) = eff_op (1..255)
+ *
+ * Pure 68020 zero-division brush dab stamper (opaque + recip16 semi-dst).
+ * ============================================================================ */
+_aim_m68k_stamp_dab_row:
+        move.l  12(%sp), %d0
+        ble.w   .sd_ret
+        move.l  20(%sp), %d1
+        beq.w   .sd_ret
+        movem.l %d2-%d7/%a2-%a4, -(%sp) /* 9 regs = 36 bytes pushed */
+        move.l  36+4(%sp), %a0          /* dst */
+        move.l  36+8(%sp), %a1          /* dab */
+        move.l  36+12(%sp), %d7         /* count */
+        move.l  36+16(%sp), %a3         /* color_rgba */
+        move.l  36+20(%sp), %a4         /* eff_op */
+        move.l  #255, %a2               /* 255 */
+        subq.l  #1, %d7
+
+.sd_loop:
+        moveq   #0, %d2
+        move.b  (%a1)+, %d2             /* mask_a */
+        beq.w   .sd_skip
+        move.l  %a4, %d3                /* eff_op */
+        cmp.w   #255, %d3
+        beq.s   .sd_sa_ok
+        mulu.w  %d3, %d2
+        addq.w  #1, %d2
+        move.w  %d2, %d3
+        lsr.w   #8, %d3
+        add.w   %d3, %d2
+        lsr.w   #8, %d2
+        beq.w   .sd_skip
+.sd_sa_ok:
+        move.l  %a3, %d0                /* color_rgba */
+        cmp.w   #255, %d2
+        beq.w   .sd_copy_opaque
+
+        move.l  (%a0), %d1              /* dst */
+        tst.b   %d1                     /* da == 0? */
+        beq.w   .sd_copy_sa
+
+        move.l  %a2, %d3
+        sub.w   %d2, %d3                /* inv_sa */
+        cmp.b   #-1, %d1                /* da == 255? */
+        bne.w   .sd_semi_dst
+
+        /* Opaque destination (da == 255) */
+        lsr.l   #8, %d0
+        lsr.l   #8, %d1
+        moveq   #0, %d4
+        move.b  %d0, %d4
+        mulu.w  %d2, %d4
+        moveq   #0, %d5
+        move.b  %d1, %d5
+        mulu.w  %d3, %d5
+        add.w   %d5, %d4
+        addq.w  #1, %d4
+        move.w  %d4, %d5
+        lsr.w   #8, %d5
+        add.w   %d5, %d4
+        lsr.w   #8, %d4
+        lsl.w   #8, %d4
+        move.b  #-1, %d4
+
+        lsr.l   #8, %d0
+        lsr.l   #8, %d1
+        moveq   #0, %d5
+        move.b  %d0, %d5
+        mulu.w  %d2, %d5
+        moveq   #0, %d6
+        move.b  %d1, %d6
+        mulu.w  %d3, %d6
+        add.w   %d6, %d5
+        addq.w  #1, %d5
+        move.w  %d5, %d6
+        lsr.w   #8, %d6
+        add.w   %d6, %d5
+        lsr.w   #8, %d5
+
+        lsr.w   #8, %d0
+        lsr.w   #8, %d1
+        mulu.w  %d2, %d0
+        mulu.w  %d3, %d1
+        add.w   %d1, %d0
+        addq.w  #1, %d0
+        move.w  %d0, %d1
+        lsr.w   #8, %d1
+        add.w   %d1, %d0
+        and.w   #0xFF00, %d0
+        or.b    %d5, %d0
+        swap    %d0
+        move.w  %d4, %d0
+        move.l  %d0, (%a0)+
+        dbf     %d7, .sd_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .sd_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a4
+        rts
+
+.sd_copy_opaque:
+        move.b  #-1, %d0
+        move.l  %d0, (%a0)+
+        dbf     %d7, .sd_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .sd_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a4
+        rts
+
+.sd_copy_sa:
+        move.b  %d2, %d0
+        move.l  %d0, (%a0)+
+        dbf     %d7, .sd_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .sd_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a4
+        rts
+
+.sd_skip:
+        addq.l  #4, %a0
+        dbf     %d7, .sd_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .sd_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a4
+        rts
+
+.sd_semi_dst:
+        moveq   #0, %d4
+        move.b  %d1, %d4
+        mulu.w  %d3, %d4
+        addq.w  #1, %d4
+        move.w  %d4, %d5
+        lsr.w   #8, %d5
+        add.w   %d5, %d4
+        lsr.w   #8, %d4                 /* wd */
+        move.w  %d2, %d3
+        add.w   %d4, %d3                /* out_a */
+        beq.s   .sd_skip
+        cmp.w   #1, %d3
+        beq.s   .sd_copy_sa
+
+        move.l  %d7, -(%sp)
+        lea     _aim_recip16_lut, %a2
+        move.w  0(%a2, %d3.w*2), %d7
+        move.l  #255, %a2
+
+        lsr.l   #8, %d0
+        lsr.l   #8, %d1
+        moveq   #0, %d5
+        move.b  %d0, %d5
+        mulu.w  %d2, %d5
+        moveq   #0, %d6
+        move.b  %d1, %d6
+        mulu.w  %d4, %d6
+        add.w   %d6, %d5
+        mulu.w  %d7, %d5
+        add.l   #32768, %d5
+        swap    %d5
+        lsl.w   #8, %d5
+        cmp.w   #255, %d3
+        ble.s   .sd_oa_ok
+        move.b  #-1, %d5
+        bra.s   .sd_oa_done
+.sd_oa_ok:
+        move.b  %d3, %d5
+.sd_oa_done:
+        move.w  %d5, -(%sp)
+
+        lsr.l   #8, %d0
+        lsr.l   #8, %d1
+        moveq   #0, %d5
+        move.b  %d0, %d5
+        mulu.w  %d2, %d5
+        moveq   #0, %d6
+        move.b  %d1, %d6
+        mulu.w  %d4, %d6
+        add.w   %d6, %d5
+        mulu.w  %d7, %d5
+        add.l   #32768, %d5
+        swap    %d5
+
+        lsr.w   #8, %d0
+        lsr.w   #8, %d1
+        mulu.w  %d2, %d0
+        mulu.w  %d4, %d1
+        add.w   %d1, %d0
+        mulu.w  %d7, %d0
+        add.l   #32768, %d0
+        swap    %d0
+        lsl.w   #8, %d0
+        or.b    %d5, %d0
+        swap    %d0
+        move.w  (%sp)+, %d0
+        move.l  %d0, (%a0)+
+
+        move.l  (%sp)+, %d7
+        dbf     %d7, .sd_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .sd_loop
+        movem.l (%sp)+, %d2-%d7/%a2-%a4
+.sd_ret:
         rts

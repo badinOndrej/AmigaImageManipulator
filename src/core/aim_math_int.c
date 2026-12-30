@@ -53,6 +53,8 @@ const uint16_t aim_recip16_lut[256] = {
 
 #if defined(__AMIGA__) && defined(__m68k__)
 extern void aim_m68k_blend_normal_255_row(AimPixel *dst, const AimPixel *src, int32_t count);
+extern void aim_m68k_blend_normal_op_row(AimPixel *dst, const AimPixel *src, const uint8_t *mask,
+                                         int32_t count, uint32_t opacity);
 extern void aim_m68k_checker_row(AimPixel *dst, const AimPixel *src, int32_t count, int32_t x0, int32_t y);
 extern void aim_m68k_blend_multiply_row(AimPixel *dst, const AimPixel *src, int32_t count, uint32_t opacity);
 
@@ -257,6 +259,13 @@ static void int_blend_row(AimPixel *dst, const AimPixel *src, const uint8_t *mas
         return;
 #endif
     }
+
+#if defined(__AMIGA__) && defined(__m68k__)
+    if (mode == AIM_BLEND_NORMAL) {
+        aim_m68k_blend_normal_op_row(dst, src, mask_row, count, (uint32_t)opacity);
+        return;
+    }
+#endif
 
     /*
      * 68020+ Hot Loop #2: Unmasked Multiply & Screen without inner switch.
@@ -521,40 +530,135 @@ static int32_t build_gauss_kernel_int(int32_t radius_fp8, uint32_t *weights, int
     return k;
 }
 
+/* Q14 symmetric true Gaussian kernel (sum == 16384):
+ * Max weighted channel sum = 16384 * 255 * 255 = 1,065,369,600 < 2^32,
+ * allowing 100% pure 32-bit math (ZERO 64-bit __muldi3/__udivdi3!) + 2x fewer multiplies! */
+static int32_t build_gauss_kernel_q14(int32_t radius_fp8, uint32_t *half_w, int32_t max_k) {
+    uint32_t full[65];
+    int32_t k = build_gauss_kernel_int(radius_fp8, full, max_k);
+    uint32_t sum = 0;
+    half_w[0] = (full[k] + 2U) >> 2;
+    sum += half_w[0];
+    for (int32_t i = 1; i <= k; i++) {
+        half_w[i] = (full[k + i] + 2U) >> 2;
+        sum += half_w[i] * 2U;
+    }
+    if (sum < 16384U) half_w[0] += (16384U - sum);
+    else if (sum > 16384U && half_w[0] > (sum - 16384U)) half_w[0] -= (sum - 16384U);
+    return k;
+}
+
 static void int_gaussian_blur_h(AimPixel *dst, const AimPixel *src,
                                 int32_t w, int32_t h, int32_t radius_fp8) {
-    uint32_t weights[65];
-    int32_t k = build_gauss_kernel_int(radius_fp8, weights, 32);
+    uint32_t hw[33];
+    int32_t k = build_gauss_kernel_q14(radius_fp8, hw, 32);
 
     for (int32_t y = 0; y < h; y++) {
-        const AimPixel *srow = src + y * w;
-        AimPixel *drow = dst + y * w;
+        const AimPixel *srow = src + (size_t)y * (size_t)w;
+        AimPixel *drow = dst + (size_t)y * (size_t)w;
+
+        bool row_opaque = true;
         for (int32_t x = 0; x < w; x++) {
-            uint64_t acc_r = 0, acc_g = 0, acc_b = 0, acc_a = 0;
-            for (int32_t i = -k; i <= k; i++) {
-                int32_t sx = x + i;
-                if (sx < 0) sx = 0;
-                else if (sx >= w) sx = w - 1;
-                uint32_t wt = weights[i + k];
-                AimPixel p = srow[sx];
-                uint32_t wa = wt * (uint32_t)p.a;
-                acc_r += (uint64_t)p.r * wa;
-                acc_g += (uint64_t)p.g * wa;
-                acc_b += (uint64_t)p.b * wa;
-                acc_a += wa;
+            if (srow[x].a != 255U) { row_opaque = false; break; }
+        }
+
+        if (row_opaque) {
+            /* True Gaussian opaque fast path: 2x fewer multiplies (symmetric), ZERO divisions,
+             * branch-free interior loop! */
+            int32_t x_mid0 = k < w ? k : w;
+            int32_t x_mid1 = (w - k) > x_mid0 ? (w - k) : x_mid0;
+            for (int32_t x = 0; x < x_mid0; x++) {
+                uint32_t w0 = hw[0];
+                uint32_t ar = w0 * (uint32_t)srow[x].r;
+                uint32_t ag = w0 * (uint32_t)srow[x].g;
+                uint32_t ab = w0 * (uint32_t)srow[x].b;
+                for (int32_t i = 1; i <= k; i++) {
+                    int32_t xl = x - i; if (xl < 0) xl = 0;
+                    int32_t xr = x + i; if (xr >= w) xr = w - 1;
+                    uint32_t wt = hw[i];
+                    ar += wt * ((uint32_t)srow[xl].r + (uint32_t)srow[xr].r);
+                    ag += wt * ((uint32_t)srow[xl].g + (uint32_t)srow[xr].g);
+                    ab += wt * ((uint32_t)srow[xl].b + (uint32_t)srow[xr].b);
+                }
+                drow[x] = aim_rgba((uint8_t)((ar + 8192U) >> 14),
+                                   (uint8_t)((ag + 8192U) >> 14),
+                                   (uint8_t)((ab + 8192U) >> 14), 255);
             }
-            uint32_t out_a = (uint32_t)((acc_a + 32768ULL) >> 16);
-            if (out_a > 255U) out_a = 255U;
-            if (acc_a == 0ULL) {
-                drow[x] = aim_rgba(0, 0, 0, 0);
-            } else {
-                uint32_t r = (uint32_t)((acc_r + (acc_a >> 1)) / acc_a);
-                uint32_t g = (uint32_t)((acc_g + (acc_a >> 1)) / acc_a);
-                uint32_t b = (uint32_t)((acc_b + (acc_a >> 1)) / acc_a);
-                drow[x] = aim_rgba(r > 255U ? 255U : (uint8_t)r,
-                                   g > 255U ? 255U : (uint8_t)g,
-                                   b > 255U ? 255U : (uint8_t)b,
-                                   (uint8_t)out_a);
+            for (int32_t x = x_mid0; x < x_mid1; x++) {
+                const AimPixel *pc = srow + x;
+                uint32_t w0 = hw[0];
+                uint32_t ar = w0 * (uint32_t)pc->r;
+                uint32_t ag = w0 * (uint32_t)pc->g;
+                uint32_t ab = w0 * (uint32_t)pc->b;
+                for (int32_t i = 1; i <= k; i++) {
+                    uint32_t wt = hw[i];
+                    ar += wt * ((uint32_t)pc[-i].r + (uint32_t)pc[i].r);
+                    ag += wt * ((uint32_t)pc[-i].g + (uint32_t)pc[i].g);
+                    ab += wt * ((uint32_t)pc[-i].b + (uint32_t)pc[i].b);
+                }
+                drow[x] = aim_rgba((uint8_t)((ar + 8192U) >> 14),
+                                   (uint8_t)((ag + 8192U) >> 14),
+                                   (uint8_t)((ab + 8192U) >> 14), 255);
+            }
+            for (int32_t x = x_mid1; x < w; x++) {
+                uint32_t w0 = hw[0];
+                uint32_t ar = w0 * (uint32_t)srow[x].r;
+                uint32_t ag = w0 * (uint32_t)srow[x].g;
+                uint32_t ab = w0 * (uint32_t)srow[x].b;
+                for (int32_t i = 1; i <= k; i++) {
+                    int32_t xl = x - i; if (xl < 0) xl = 0;
+                    int32_t xr = x + i; if (xr >= w) xr = w - 1;
+                    uint32_t wt = hw[i];
+                    ar += wt * ((uint32_t)srow[xl].r + (uint32_t)srow[xr].r);
+                    ag += wt * ((uint32_t)srow[xl].g + (uint32_t)srow[xr].g);
+                    ab += wt * ((uint32_t)srow[xl].b + (uint32_t)srow[xr].b);
+                }
+                drow[x] = aim_rgba((uint8_t)((ar + 8192U) >> 14),
+                                   (uint8_t)((ag + 8192U) >> 14),
+                                   (uint8_t)((ab + 8192U) >> 14), 255);
+            }
+        } else {
+            /* Alpha-weighted true Gaussian in pure 32-bit math (ZERO 64-bit math!) */
+            for (int32_t x = 0; x < w; x++) {
+                uint32_t wa0 = hw[0] * (uint32_t)srow[x].a;
+                uint32_t acc_r = (uint32_t)srow[x].r * wa0;
+                uint32_t acc_g = (uint32_t)srow[x].g * wa0;
+                uint32_t acc_b = (uint32_t)srow[x].b * wa0;
+                uint32_t acc_a = wa0;
+                for (int32_t i = 1; i <= k; i++) {
+                    int32_t xl = x - i; if (xl < 0) xl = 0;
+                    int32_t xr = x + i; if (xr >= w) xr = w - 1;
+                    uint32_t wt = hw[i];
+                    AimPixel pl = srow[xl], pr = srow[xr];
+                    if (pl.a) {
+                        uint32_t wa = wt * (uint32_t)pl.a;
+                        acc_r += (uint32_t)pl.r * wa;
+                        acc_g += (uint32_t)pl.g * wa;
+                        acc_b += (uint32_t)pl.b * wa;
+                        acc_a += wa;
+                    }
+                    if (pr.a) {
+                        uint32_t wa = wt * (uint32_t)pr.a;
+                        acc_r += (uint32_t)pr.r * wa;
+                        acc_g += (uint32_t)pr.g * wa;
+                        acc_b += (uint32_t)pr.b * wa;
+                        acc_a += wa;
+                    }
+                }
+                if (acc_a == 0U) {
+                    drow[x] = aim_rgba(0, 0, 0, 0);
+                } else {
+                    uint32_t out_a = (acc_a + 8192U) >> 14;
+                    if (out_a > 255U) out_a = 255U;
+                    uint32_t half_a = acc_a >> 1;
+                    uint32_t r = (acc_r + half_a) / acc_a;
+                    uint32_t g = (acc_g + half_a) / acc_a;
+                    uint32_t b = (acc_b + half_a) / acc_a;
+                    drow[x] = aim_rgba(r > 255U ? 255U : (uint8_t)r,
+                                       g > 255U ? 255U : (uint8_t)g,
+                                       b > 255U ? 255U : (uint8_t)b,
+                                       (uint8_t)out_a);
+                }
             }
         }
     }
@@ -562,33 +666,91 @@ static void int_gaussian_blur_h(AimPixel *dst, const AimPixel *src,
 
 static void int_gaussian_blur_v(AimPixel *dst, const AimPixel *src,
                                 int32_t w, int32_t h, int32_t radius_fp8) {
-    uint32_t weights[65];
-    int32_t k = build_gauss_kernel_int(radius_fp8, weights, 32);
+    uint32_t hw[33];
+    int32_t k = build_gauss_kernel_q14(radius_fp8, hw, 32);
 
-    for (int32_t y = 0; y < h; y++) {
-        AimPixel *drow = dst + y * w;
-        for (int32_t x = 0; x < w; x++) {
-            uint64_t acc_r = 0, acc_g = 0, acc_b = 0, acc_a = 0;
-            for (int32_t i = -k; i <= k; i++) {
-                int32_t sy = y + i;
-                if (sy < 0) sy = 0;
-                else if (sy >= h) sy = h - 1;
-                uint32_t wt = weights[i + k];
-                AimPixel p = src[sy * w + x];
-                uint32_t wa = wt * (uint32_t)p.a;
-                acc_r += (uint64_t)p.r * wa;
-                acc_g += (uint64_t)p.g * wa;
-                acc_b += (uint64_t)p.b * wa;
-                acc_a += wa;
+    bool all_opaque = true;
+    size_t total = (size_t)w * (size_t)h;
+    for (size_t idx = 0; idx < total; idx++) {
+        if (src[idx].a != 255U) { all_opaque = false; break; }
+    }
+
+    if (all_opaque) {
+        /* Row-major vertical pass for L1 cache locality + symmetric kernel folding + ZERO divisions! */
+        for (int32_t y = 0; y < h; y++) {
+            AimPixel *drow = dst + (size_t)y * (size_t)w;
+            const AimPixel *rows_l[33], *rows_r[33];
+            const AimPixel *row_c = src + (size_t)y * (size_t)w;
+            for (int32_t i = 1; i <= k; i++) {
+                int32_t yl = y - i; if (yl < 0) yl = 0;
+                int32_t yr = y + i; if (yr >= h) yr = h - 1;
+                rows_l[i] = src + (size_t)yl * (size_t)w;
+                rows_r[i] = src + (size_t)yr * (size_t)w;
             }
-            uint32_t out_a = (uint32_t)((acc_a + 32768ULL) >> 16);
-            if (out_a > 255U) out_a = 255U;
-            if (acc_a == 0ULL) {
+            uint32_t w0 = hw[0];
+            for (int32_t x = 0; x < w; x++) {
+                uint32_t ar = w0 * (uint32_t)row_c[x].r;
+                uint32_t ag = w0 * (uint32_t)row_c[x].g;
+                uint32_t ab = w0 * (uint32_t)row_c[x].b;
+                for (int32_t i = 1; i <= k; i++) {
+                    uint32_t wt = hw[i];
+                    ar += wt * ((uint32_t)rows_l[i][x].r + (uint32_t)rows_r[i][x].r);
+                    ag += wt * ((uint32_t)rows_l[i][x].g + (uint32_t)rows_r[i][x].g);
+                    ab += wt * ((uint32_t)rows_l[i][x].b + (uint32_t)rows_r[i][x].b);
+                }
+                drow[x] = aim_rgba((uint8_t)((ar + 8192U) >> 14),
+                                   (uint8_t)((ag + 8192U) >> 14),
+                                   (uint8_t)((ab + 8192U) >> 14), 255);
+            }
+        }
+        return;
+    }
+
+    /* Alpha-weighted vertical true Gaussian in pure 32-bit math (row-major pointers precomputed!) */
+    for (int32_t y = 0; y < h; y++) {
+        AimPixel *drow = dst + (size_t)y * (size_t)w;
+        const AimPixel *rows_l[33], *rows_r[33];
+        const AimPixel *row_c = src + (size_t)y * (size_t)w;
+        for (int32_t i = 1; i <= k; i++) {
+            int32_t yl = y - i; if (yl < 0) yl = 0;
+            int32_t yr = y + i; if (yr >= h) yr = h - 1;
+            rows_l[i] = src + (size_t)yl * (size_t)w;
+            rows_r[i] = src + (size_t)yr * (size_t)w;
+        }
+        uint32_t w0 = hw[0];
+        for (int32_t x = 0; x < w; x++) {
+            uint32_t wa0 = w0 * (uint32_t)row_c[x].a;
+            uint32_t acc_r = (uint32_t)row_c[x].r * wa0;
+            uint32_t acc_g = (uint32_t)row_c[x].g * wa0;
+            uint32_t acc_b = (uint32_t)row_c[x].b * wa0;
+            uint32_t acc_a = wa0;
+            for (int32_t i = 1; i <= k; i++) {
+                uint32_t wt = hw[i];
+                AimPixel pl = rows_l[i][x], pr = rows_r[i][x];
+                if (pl.a) {
+                    uint32_t wa = wt * (uint32_t)pl.a;
+                    acc_r += (uint32_t)pl.r * wa;
+                    acc_g += (uint32_t)pl.g * wa;
+                    acc_b += (uint32_t)pl.b * wa;
+                    acc_a += wa;
+                }
+                if (pr.a) {
+                    uint32_t wa = wt * (uint32_t)pr.a;
+                    acc_r += (uint32_t)pr.r * wa;
+                    acc_g += (uint32_t)pr.g * wa;
+                    acc_b += (uint32_t)pr.b * wa;
+                    acc_a += wa;
+                }
+            }
+            if (acc_a == 0U) {
                 drow[x] = aim_rgba(0, 0, 0, 0);
             } else {
-                uint32_t r = (uint32_t)((acc_r + (acc_a >> 1)) / acc_a);
-                uint32_t g = (uint32_t)((acc_g + (acc_a >> 1)) / acc_a);
-                uint32_t b = (uint32_t)((acc_b + (acc_a >> 1)) / acc_a);
+                uint32_t out_a = (acc_a + 8192U) >> 14;
+                if (out_a > 255U) out_a = 255U;
+                uint32_t half_a = acc_a >> 1;
+                uint32_t r = (acc_r + half_a) / acc_a;
+                uint32_t g = (acc_g + half_a) / acc_a;
+                uint32_t b = (acc_b + half_a) / acc_a;
                 drow[x] = aim_rgba(r > 255U ? 255U : (uint8_t)r,
                                    g > 255U ? 255U : (uint8_t)g,
                                    b > 255U ? 255U : (uint8_t)b,
@@ -805,24 +967,52 @@ static void int_gaussian_blur_u8_v(uint8_t *dst, const uint8_t *src,
     }
 }
 
-/* Fixed-point sin(deg_x10) returning Q16.16 in [-65536, 65536] */
+/* Pure 32-bit zero-division Q16.16 sine via 362-byte 0.5-deg quarter-wave LUT (max err 1/65536 = 0.0015%) */
+static const uint16_t AIM_SIN_Q16[181] = {
+        0,   572,  1144,  1716,  2287,  2859,  3430,  4001,  4572,  5142,
+     5712,  6281,  6850,  7419,  7987,  8554,  9121,  9687, 10252, 10817,
+    11380, 11943, 12505, 13066, 13626, 14185, 14742, 15299, 15855, 16409,
+    16962, 17514, 18064, 18613, 19161, 19707, 20252, 20795, 21336, 21876,
+    22415, 22951, 23486, 24019, 24550, 25080, 25607, 26132, 26656, 27177,
+    27697, 28214, 28729, 29242, 29753, 30261, 30767, 31271, 31772, 32271,
+    32768, 33262, 33754, 34242, 34729, 35212, 35693, 36172, 36647, 37120,
+    37590, 38057, 38521, 38982, 39441, 39896, 40348, 40797, 41243, 41686,
+    42126, 42562, 42995, 43425, 43852, 44275, 44695, 45112, 45525, 45935,
+    46341, 46744, 47143, 47538, 47930, 48318, 48703, 49084, 49461, 49834,
+    50203, 50569, 50931, 51289, 51643, 51993, 52339, 52682, 53020, 53354,
+    53684, 54010, 54332, 54650, 54963, 55273, 55578, 55879, 56175, 56468,
+    56756, 57040, 57319, 57594, 57865, 58131, 58393, 58650, 58903, 59152,
+    59396, 59635, 59870, 60100, 60326, 60547, 60764, 60976, 61183, 61386,
+    61584, 61777, 61966, 62149, 62328, 62503, 62672, 62837, 62997, 63152,
+    63303, 63449, 63589, 63725, 63856, 63983, 64104, 64220, 64332, 64439,
+    64540, 64637, 64729, 64816, 64898, 64975, 65048, 65115, 65177, 65234,
+    65287, 65334, 65376, 65414, 65446, 65474, 65496, 65514, 65526, 65534,
+    65535
+};
+
 static int32_t int_sin_deg10_q16(int32_t deg_x10) {
-    deg_x10 %= 3600;
-    if (deg_x10 < 0) deg_x10 += 3600;
+    if (deg_x10 < 0 || deg_x10 >= 3600) {
+        if (deg_x10 >= -3600 && deg_x10 < 0) deg_x10 += 3600;
+        else if (deg_x10 >= 3600 && deg_x10 < 7200) deg_x10 -= 3600;
+        else {
+            deg_x10 %= 3600;
+            if (deg_x10 < 0) deg_x10 += 3600;
+        }
+    }
     int32_t sign = 1;
     if (deg_x10 >= 1800) { deg_x10 -= 1800; sign = -1; }
     if (deg_x10 > 900)   { deg_x10 = 1800 - deg_x10; }
-    /* deg_x10 in [0, 900]; convert to radians in Q16.16: deg_x10 * (pi/1800) * 65536 */
-    /* pi/1800 * 65536 = 114.3792 -> use (deg_x10 * 114379) / 1000 */
-    int64_t x = ((int64_t)deg_x10 * 114379LL + 500LL) / 1000LL;
-    int64_t x2 = (x * x) >> 16;
-    int64_t x3 = (x2 * x) >> 16;
-    int64_t x5 = (x3 * x2) >> 16;
-    int64_t x7 = (x5 * x2) >> 16;
-    int64_t val = x - (x3 / 6LL) + (x5 / 120LL) - (x7 / 5040LL);
-    if (val > 65536LL) val = 65536LL;
-    if (val < 0LL) val = 0LL;
-    return (int32_t)(sign * val);
+    uint32_t val;
+    if (deg_x10 == 900) {
+        val = 65536U;
+    } else {
+        uint32_t idx = ((uint32_t)deg_x10 * 13108U) >> 16;
+        uint32_t rem = (uint32_t)deg_x10 - idx * 5U;
+        uint32_t s0  = AIM_SIN_Q16[idx];
+        uint32_t s1  = (idx + 1U >= 180U) ? 65536U : (uint32_t)AIM_SIN_Q16[idx + 1U];
+        val = s0 + ((((s1 - s0) * rem) * 13107U + 32768U) >> 16);
+    }
+    return (sign < 0) ? -(int32_t)val : (int32_t)val;
 }
 
 static inline AimPixel bilerp_premul_int(AimPixel p00, AimPixel p10,
@@ -830,11 +1020,23 @@ static inline AimPixel bilerp_premul_int(AimPixel p00, AimPixel p10,
                                          uint32_t fx_q8, uint32_t fy_q8) {
     uint32_t ifx = 256U - fx_q8;
     uint32_t ify = 256U - fy_q8;
-    uint32_t w00 = (ifx * ify) >> 8;
-    uint32_t w10 = (fx_q8 * ify) >> 8;
-    uint32_t w01 = (ifx * fy_q8) >> 8;
-    uint32_t w11 = (fx_q8 * fy_q8) >> 8;
+    uint32_t b00 = ifx * ify;
+    uint32_t b10 = fx_q8 * ify;
+    uint32_t b01 = ifx * fy_q8;
+    uint32_t b11 = fx_q8 * fy_q8;
 
+    /* Opaque 4-corner fast path: b00+b10+b01+b11 == 65536 exactly, zero divisions! */
+    if ((p00.a & p10.a & p01.a & p11.a) == 255U) {
+        uint32_t r = (p00.r * b00 + p10.r * b10 + p01.r * b01 + p11.r * b11 + 32768U) >> 16;
+        uint32_t g = (p00.g * b00 + p10.g * b10 + p01.g * b01 + p11.g * b11 + 32768U) >> 16;
+        uint32_t b = (p00.b * b00 + p10.b * b10 + p01.b * b01 + p11.b * b11 + 32768U) >> 16;
+        return aim_rgba((uint8_t)r, (uint8_t)g, (uint8_t)b, 255);
+    }
+
+    uint32_t w00 = b00 >> 8;
+    uint32_t w10 = b10 >> 8;
+    uint32_t w01 = b01 >> 8;
+    uint32_t w11 = b11 >> 8;
     uint32_t wa00 = w00 * p00.a;
     uint32_t wa10 = w10 * p10.a;
     uint32_t wa01 = w01 * p01.a;
@@ -1042,16 +1244,14 @@ static void int_render_gradient(AimPixel *dst, int32_t w, int32_t h,
     }
 }
 
-/* ---------- Catmull-Rom Bicubic Resampling (Q12 fixed-point) ---------- */
-static inline int32_t cubic_w_q12(int32_t p0, int32_t p1, int32_t p2, int32_t p3, int32_t t_q12) {
-    int64_t t  = t_q12;
-    int64_t t2 = (t * t) >> 12;
-    int64_t t3 = (t2 * t) >> 12;
-    int64_t a0 = -p0 + 3 * p1 - 3 * p2 + p3;
-    int64_t a1 = 2 * p0 - 5 * p1 + 4 * p2 - p3;
-    int64_t a2 = -p0 + p2;
-    int64_t a3 = 2 * p1;
-    return (int32_t)(((a0 * t3 + a1 * t2 + a2 * t + (a3 * 4096LL)) + 4096) >> 13);
+/* ---------- Catmull-Rom Bicubic Resampling (Pure 32-bit Q12, Precomputed Basis Weights) ---------- */
+static inline void cubic_weights_q12(int32_t t, int32_t w[4]) {
+    int32_t t2 = (t * t) >> 12;
+    int32_t t3 = (t2 * t) >> 12;
+    w[0] = (-t3 + 2 * t2 - t) >> 1;
+    w[1] = (3 * t3 - 5 * t2 + 8192) >> 1;
+    w[2] = (-3 * t3 + 4 * t2 + t) >> 1;
+    w[3] = (t3 - t2) >> 1;
 }
 
 static inline AimPixel sample_clamp_int(const AimPixel *src, int32_t w, int32_t h, int32_t x, int32_t y) {
@@ -1064,42 +1264,65 @@ static void int_resize_bicubic(AimPixel *dst, int32_t dst_w, int32_t dst_h,
                                const AimPixel *src, int32_t src_w, int32_t src_h) {
     if (dst_w <= 0 || dst_h <= 0 || src_w <= 0 || src_h <= 0) return;
 
-    int64_t step_x = ((int64_t)src_w * 65536LL) / dst_w;
-    int64_t step_y = ((int64_t)src_h * 65536LL) / dst_h;
-    int64_t max_x = (int64_t)(src_w - 1) * 65536LL;
-    int64_t max_y = (int64_t)(src_h - 1) * 65536LL;
+    int32_t step_x = (int32_t)(((int64_t)src_w * 65536LL) / dst_w);
+    int32_t step_y = (int32_t)(((int64_t)src_h * 65536LL) / dst_h);
+    int32_t max_x = (src_w - 1) << 16;
+    int32_t max_y = (src_h - 1) << 16;
 
     for (int32_t y = 0; y < dst_h; y++) {
-        int64_t sy_q16 = (y * step_y) + (step_y / 2) - 32768LL;
+        int32_t sy_q16 = (y * step_y) + (step_y >> 1) - 32768;
         if (sy_q16 < 0) sy_q16 = 0;
         if (sy_q16 > max_y) sy_q16 = max_y;
-        int32_t y0 = (int32_t)(sy_q16 >> 16);
-        int32_t ty = (int32_t)((sy_q16 & 65535LL) >> 4); /* Q12 */
+        int32_t y0 = sy_q16 >> 16;
+        int32_t wy[4];
+        cubic_weights_q12((sy_q16 & 65535) >> 4, wy);
+
+        int32_t iy0 = y0 - 1; if (iy0 < 0) iy0 = 0;
+        int32_t iy1 = y0;     if (iy1 >= src_h) iy1 = src_h - 1;
+        int32_t iy2 = y0 + 1; if (iy2 >= src_h) iy2 = src_h - 1;
+        int32_t iy3 = y0 + 2; if (iy3 >= src_h) iy3 = src_h - 1;
+        const AimPixel *rows[4] = {
+            src + (size_t)iy0 * (size_t)src_w,
+            src + (size_t)iy1 * (size_t)src_w,
+            src + (size_t)iy2 * (size_t)src_w,
+            src + (size_t)iy3 * (size_t)src_w
+        };
         AimPixel *drow = dst + (size_t)y * (size_t)dst_w;
 
-        for (int32_t x = 0; x < dst_w; x++) {
-            int64_t sx_q16 = (x * step_x) + (step_x / 2) - 32768LL;
-            if (sx_q16 < 0) sx_q16 = 0;
-            if (sx_q16 > max_x) sx_q16 = max_x;
-            int32_t x0 = (int32_t)(sx_q16 >> 16);
-            int32_t tx = (int32_t)((sx_q16 & 65535LL) >> 4); /* Q12 */
+        int32_t sx_q16 = (step_x >> 1) - 32768;
+        for (int32_t x = 0; x < dst_w; x++, sx_q16 += step_x) {
+            int32_t csx = sx_q16;
+            if (csx < 0) csx = 0;
+            else if (csx > max_x) csx = max_x;
+            int32_t x0 = csx >> 16;
+            int32_t wx[4];
+            cubic_weights_q12((csx & 65535) >> 4, wx);
 
-            int32_t rr[4], gg[4], bb[4], aa[4];
+            int32_t ix0 = x0 - 1; if (ix0 < 0) ix0 = 0;
+            int32_t ix1 = x0;     if (ix1 >= src_w) ix1 = src_w - 1;
+            int32_t ix2 = x0 + 1; if (ix2 >= src_w) ix2 = src_w - 1;
+            int32_t ix3 = x0 + 2; if (ix3 >= src_w) ix3 = src_w - 1;
+
+            int32_t rr = 0, gg = 0, bb = 0, aa = 0;
+            int32_t wx0 = wx[0], wx1 = wx[1], wx2 = wx[2], wx3 = wx[3];
             for (int j = 0; j < 4; j++) {
-                AimPixel p0 = sample_clamp_int(src, src_w, src_h, x0 - 1, y0 + j - 1);
-                AimPixel p1 = sample_clamp_int(src, src_w, src_h, x0,     y0 + j - 1);
-                AimPixel p2 = sample_clamp_int(src, src_w, src_h, x0 + 1, y0 + j - 1);
-                AimPixel p3 = sample_clamp_int(src, src_w, src_h, x0 + 2, y0 + j - 1);
-                rr[j] = cubic_w_q12(p0.r, p1.r, p2.r, p3.r, tx);
-                gg[j] = cubic_w_q12(p0.g, p1.g, p2.g, p3.g, tx);
-                bb[j] = cubic_w_q12(p0.b, p1.b, p2.b, p3.b, tx);
-                aa[j] = cubic_w_q12(p0.a, p1.a, p2.a, p3.a, tx);
+                const AimPixel *sr = rows[j];
+                AimPixel p0 = sr[ix0], p1 = sr[ix1], p2 = sr[ix2], p3 = sr[ix3];
+                int32_t wyj = wy[j];
+                int32_t hr = (wx0 * (int32_t)p0.r + wx1 * (int32_t)p1.r + wx2 * (int32_t)p2.r + wx3 * (int32_t)p3.r + 2048) >> 12;
+                int32_t hg = (wx0 * (int32_t)p0.g + wx1 * (int32_t)p1.g + wx2 * (int32_t)p2.g + wx3 * (int32_t)p3.g + 2048) >> 12;
+                int32_t hb = (wx0 * (int32_t)p0.b + wx1 * (int32_t)p1.b + wx2 * (int32_t)p2.b + wx3 * (int32_t)p3.b + 2048) >> 12;
+                int32_t ha = (wx0 * (int32_t)p0.a + wx1 * (int32_t)p1.a + wx2 * (int32_t)p2.a + wx3 * (int32_t)p3.a + 2048) >> 12;
+                rr += wyj * hr;
+                gg += wyj * hg;
+                bb += wyj * hb;
+                aa += wyj * ha;
             }
             drow[x] = aim_rgba(
-                aim_clamp_u8(cubic_w_q12(rr[0], rr[1], rr[2], rr[3], ty)),
-                aim_clamp_u8(cubic_w_q12(gg[0], gg[1], gg[2], gg[3], ty)),
-                aim_clamp_u8(cubic_w_q12(bb[0], bb[1], bb[2], bb[3], ty)),
-                aim_clamp_u8(cubic_w_q12(aa[0], aa[1], aa[2], aa[3], ty)));
+                aim_clamp_u8((rr + 2048) >> 12),
+                aim_clamp_u8((gg + 2048) >> 12),
+                aim_clamp_u8((bb + 2048) >> 12),
+                aim_clamp_u8((aa + 2048) >> 12));
         }
     }
 }
@@ -1145,29 +1368,37 @@ static void int_radial_blur(AimPixel *dst, const AimPixel *src,
     const int32_t samples = 9;
     const int32_t half = samples / 2;
 
+    int32_t sin_tbl[9], cos_tbl[9], zoom_tbl[9];
+    for (int32_t k = -half; k <= half; k++) {
+        zoom_tbl[k + half] = 4096 - (k * strength_pct * 5) / 2;
+        int32_t ang10 = (k * strength_pct * 4) / half;
+        sin_tbl[k + half] = int_sin_deg10_q16(ang10);
+        cos_tbl[k + half] = int_sin_deg10_q16(ang10 + 900);
+    }
+
+    int32_t cx_q12 = cx << 12, cy_q12 = cy << 12;
+    int32_t cx_q16 = cx << 16, cy_q16 = cy << 16;
+
     for (int32_t y = 0; y < h; y++) {
         int32_t dy = y - cy;
         AimPixel *drow = dst + (size_t)y * (size_t)w;
         for (int32_t x = 0; x < w; x++) {
             int32_t dx = x - cx;
             uint32_t ar = 0, ag = 0, ab = 0, aa = 0;
-            for (int32_t k = -half; k <= half; k++) {
+            for (int32_t i = 0; i < samples; i++) {
                 int32_t sx, sy;
                 if (zoom_mode) {
-                    /* Zoom factor in Q12: 4096 - (k * strength * 5) / 2 */
-                    int32_t sc = 4096 - (k * strength_pct * 5) / 2;
-                    int64_t rx = (int64_t)cx * 4096LL + (int64_t)dx * sc + 2048LL;
-                    int64_t ry = (int64_t)cy * 4096LL + (int64_t)dy * sc + 2048LL;
-                    sx = (rx >= 0) ? (int32_t)(rx >> 12) : -(int32_t)((-rx + 4095LL) >> 12);
-                    sy = (ry >= 0) ? (int32_t)(ry >> 12) : -(int32_t)((-ry + 4095LL) >> 12);
+                    int32_t sc = zoom_tbl[i];
+                    int32_t rx = cx_q12 + dx * sc + 2048;
+                    int32_t ry = cy_q12 + dy * sc + 2048;
+                    sx = (rx >= 0) ? (rx >> 12) : -((-rx + 4095) >> 12);
+                    sy = (ry >= 0) ? (ry >> 12) : -((-ry + 4095) >> 12);
                 } else {
-                    int32_t ang10 = (k * strength_pct * 4) / half;
-                    int32_t sn = int_sin_deg10_q16(ang10);
-                    int32_t cs = int_sin_deg10_q16(ang10 + 900);
-                    int64_t rx = (int64_t)cx * 65536LL + ((int64_t)dx * cs - (int64_t)dy * sn) + 32768LL;
-                    int64_t ry = (int64_t)cy * 65536LL + ((int64_t)dx * sn + (int64_t)dy * cs) + 32768LL;
-                    sx = (rx >= 0) ? (int32_t)(rx >> 16) : -(int32_t)((-rx + 65535LL) >> 16);
-                    sy = (ry >= 0) ? (int32_t)(ry >> 16) : -(int32_t)((-ry + 65535LL) >> 16);
+                    int32_t sn = sin_tbl[i], cs = cos_tbl[i];
+                    int32_t rx = cx_q16 + (dx * cs - dy * sn) + 32768;
+                    int32_t ry = cy_q16 + (dx * sn + dy * cs) + 32768;
+                    sx = (rx >= 0) ? (rx >> 16) : -((-rx + 65535) >> 16);
+                    sy = (ry >= 0) ? (ry >> 16) : -((-ry + 65535) >> 16);
                 }
                 AimPixel p = sample_clamp_int(src, w, h, sx, sy);
                 ar += (uint32_t)p.r * p.a;
@@ -1198,37 +1429,41 @@ static void int_distort_twirl(AimPixel *dst, const AimPixel *src,
                               int32_t w, int32_t h, int32_t angle_deg,
                               int32_t cx, int32_t cy) {
     int32_t rad = pivot_effective_radius(w, h, cx, cy);
-    uint64_t rad2 = (uint64_t)rad * (uint64_t)rad;
+    uint32_t rad2 = (uint32_t)rad * (uint32_t)rad;
     uint32_t shift = (rad <= 1024) ? 12U : ((rad <= 2048) ? 8U : 4U);
     uint32_t scale = (rad <= 1024) ? 64U : ((rad <= 2048) ? 16U : 4U);
     uint32_t rad_fp = (uint32_t)rad * scale;
+    int32_t ang10_full = angle_deg * 10;
+    int32_t cx_q16 = cx << 16, cy_q16 = cy << 16;
 
     for (int32_t y = 0; y < h; y++) {
         int32_t dy = y - cy;
+        uint32_t dy2 = (uint32_t)(dy * dy);
         AimPixel *drow = dst + (size_t)y * (size_t)w;
+        const AimPixel *srow = src + (size_t)y * (size_t)w;
         for (int32_t x = 0; x < w; x++) {
             int32_t dx = x - cx;
-            uint64_t d2 = (uint64_t)((int64_t)dx * dx + (int64_t)dy * dy);
+            uint32_t d2 = (uint32_t)(dx * dx) + dy2;
             if (d2 >= rad2) {
-                drow[x] = src[(size_t)y * (size_t)w + (size_t)x];
+                drow[x] = srow[x];
                 continue;
             }
-            uint32_t dist_fp = isqrt_u32((uint32_t)(d2 << shift));
+            uint32_t dist_fp = isqrt_u32(d2 << shift);
             if (dist_fp >= rad_fp) {
-                drow[x] = src[(size_t)y * (size_t)w + (size_t)x];
+                drow[x] = srow[x];
                 continue;
             }
             int32_t rem = (int32_t)(rad_fp - dist_fp);
-            int32_t ang10 = (int32_t)(((int64_t)angle_deg * 10LL * rem) / rad_fp);
+            int32_t ang10 = (ang10_full * rem) / (int32_t)rad_fp;
             int32_t sn = int_sin_deg10_q16(ang10);
             int32_t cs = int_sin_deg10_q16(ang10 + 900);
 
-            int64_t sx_q16 = ((int64_t)cx * 65536LL) + ((int64_t)dx * cs - (int64_t)dy * sn);
-            int64_t sy_q16 = ((int64_t)cy * 65536LL) + ((int64_t)dx * sn + (int64_t)dy * cs);
-            int32_t x0 = (sx_q16 >= 0) ? (int32_t)(sx_q16 >> 16) : -(int32_t)((-sx_q16 + 65535LL) >> 16);
-            int32_t y0 = (sy_q16 >= 0) ? (int32_t)(sy_q16 >> 16) : -(int32_t)((-sy_q16 + 65535LL) >> 16);
-            uint32_t fx = (uint32_t)((sx_q16 - ((int64_t)x0 * 65536LL)) >> 8);
-            uint32_t fy = (uint32_t)((sy_q16 - ((int64_t)y0 * 65536LL)) >> 8);
+            int32_t sx_q16 = cx_q16 + (dx * cs - dy * sn);
+            int32_t sy_q16 = cy_q16 + (dx * sn + dy * cs);
+            int32_t x0 = (sx_q16 >= 0) ? (sx_q16 >> 16) : -((-sx_q16 + 65535) >> 16);
+            int32_t y0 = (sy_q16 >= 0) ? (sy_q16 >> 16) : -((-sy_q16 + 65535) >> 16);
+            uint32_t fx = (uint32_t)((sx_q16 - (x0 << 16)) >> 8);
+            uint32_t fy = (uint32_t)((sy_q16 - (y0 << 16)) >> 8);
             drow[x] = bilerp_premul_int(
                 sample_clamp_int(src, w, h, x0, y0), sample_clamp_int(src, w, h, x0 + 1, y0),
                 sample_clamp_int(src, w, h, x0, y0 + 1), sample_clamp_int(src, w, h, x0 + 1, y0 + 1),

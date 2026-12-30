@@ -95,6 +95,10 @@ static unsigned long eclock_diff_us(const struct EClockVal *a, const struct EClo
 }
 
 extern void aim_m68k_blend_normal_255_row(AimPixel *dst, const AimPixel *src, int32_t count);
+extern void aim_m68k_blend_normal_op_row(AimPixel *dst, const AimPixel *src, const uint8_t *mask,
+                                         int32_t count, uint32_t opacity);
+extern void aim_m68k_stamp_dab_row(AimPixel *dst, const uint8_t *dab, int32_t count,
+                                   uint32_t color_rgba, uint32_t eff_op);
 extern void aim_m68k_checker_row(AimPixel *dst, const AimPixel *src, int32_t count, int32_t x0, int32_t y);
 extern void aim_m68k_blend_multiply_row(AimPixel *dst, const AimPixel *src, int32_t count, uint32_t opacity);
 extern const uint16_t aim_recip16_lut[256];
@@ -262,6 +266,111 @@ static bool verify_m68k_asm_bit_exact(void) {
 
         free(p_asm);
         free(p_ref);
+    }
+
+    /* 5. Verify aim_m68k_blend_normal_op_row (variable opacity + mask / NULL mask, 0-LSB!) */
+    {
+        uint8_t *msk = (uint8_t *)malloc((size_t)N);
+        if (!msk) { free(src); free(d_asm); free(d_ref); return false; }
+        for (int i = 0; i < N; i++) msk[i] = alphas[(i * 3 + 2) % 7];
+
+        for (int pass = 0; pass < 3; pass++) {
+            uint32_t op = (pass == 0) ? 180U : ((pass == 1) ? 255U : 113U);
+            const uint8_t *use_m = (pass == 0) ? NULL : msk;
+            for (int i = 0; i < N; i++) {
+                uint8_t da = alphas[(i / 7) % 7];
+                d_ref[i] = aim_rgba((uint8_t)((i * 41 + 19) & 255), (uint8_t)((i * 73 + 5) & 255),
+                                    (uint8_t)((i * 61 + 31) & 255), da);
+                d_asm[i] = d_ref[i];
+            }
+            aim_m68k_blend_normal_op_row(d_asm, src, use_m, N, op);
+            for (int i = 0; i < N; i++) {
+                uint32_t sa = src[i].a;
+                if (use_m) {
+                    uint32_t mv = use_m[i];
+                    if (sa == 0U || mv == 0U) continue;
+                    if (mv < 255U) { sa = ref_div255(sa * mv); if (sa == 0U) continue; }
+                } else if (sa == 0U) {
+                    continue;
+                }
+                if (op < 255U) { sa = ref_div255(sa * op); if (sa == 0U) continue; }
+                if (sa == 255U) {
+                    d_ref[i] = aim_rgba(src[i].r, src[i].g, src[i].b, 255);
+                    continue;
+                }
+                uint32_t da = d_ref[i].a;
+                if (da == 0U) {
+                    d_ref[i] = aim_rgba(src[i].r, src[i].g, src[i].b, (uint8_t)sa);
+                } else if (da == 255U) {
+                    uint32_t inv = 255U - sa;
+                    d_ref[i].r = (uint8_t)ref_div255((uint32_t)src[i].r * sa + (uint32_t)d_ref[i].r * inv);
+                    d_ref[i].g = (uint8_t)ref_div255((uint32_t)src[i].g * sa + (uint32_t)d_ref[i].g * inv);
+                    d_ref[i].b = (uint8_t)ref_div255((uint32_t)src[i].b * sa + (uint32_t)d_ref[i].b * inv);
+                } else {
+                    uint32_t inv = 255U - sa, wd = ref_div255(da * inv), oa = sa + wd;
+                    if (oa == 1U) {
+                        d_ref[i] = aim_rgba(src[i].r, src[i].g, src[i].b, (uint8_t)sa);
+                    } else if (oa > 1U) {
+                        uint32_t rec = aim_recip16_lut[oa > 255U ? 255U : oa];
+                        d_ref[i].r = (uint8_t)((((uint32_t)src[i].r * sa + (uint32_t)d_ref[i].r * wd) * rec + 32768U) >> 16);
+                        d_ref[i].g = (uint8_t)((((uint32_t)src[i].g * sa + (uint32_t)d_ref[i].g * wd) * rec + 32768U) >> 16);
+                        d_ref[i].b = (uint8_t)((((uint32_t)src[i].b * sa + (uint32_t)d_ref[i].b * wd) * rec + 32768U) >> 16);
+                        d_ref[i].a = oa > 255U ? 255U : (uint8_t)oa;
+                    }
+                }
+            }
+            if (memcmp(d_asm, d_ref, (size_t)N * sizeof(AimPixel)) != 0) {
+                printf("ERROR: aim_m68k_blend_normal_op_row (pass=%d) mismatch!\n", pass);
+                free(msk); free(src); free(d_asm); free(d_ref); return false;
+            }
+        }
+
+        /* 6. Verify aim_m68k_stamp_dab_row (0-LSB bit-exact!) */
+        for (int pass = 0; pass < 2; pass++) {
+            uint32_t eff_op = pass ? 255U : 190U;
+            AimPixel col = aim_rgba(230, 85, 40, 255);
+            uint32_t col_rgba = ((uint32_t)col.r << 24) | ((uint32_t)col.g << 16) |
+                                ((uint32_t)col.b << 8) | 0xFFU;
+            for (int i = 0; i < N; i++) {
+                uint8_t da = alphas[(i / 7) % 7];
+                d_ref[i] = aim_rgba((uint8_t)((i * 41 + 19) & 255), (uint8_t)((i * 73 + 5) & 255),
+                                    (uint8_t)((i * 61 + 31) & 255), da);
+                d_asm[i] = d_ref[i];
+            }
+            aim_m68k_stamp_dab_row(d_asm, msk, N, col_rgba, eff_op);
+            for (int i = 0; i < N; i++) {
+                uint32_t ma = msk[i];
+                if (ma == 0U) continue;
+                uint32_t sa = (eff_op < 255U) ? ref_div255(ma * eff_op) : ma;
+                if (sa == 0U) continue;
+                if (sa == 255U) { d_ref[i] = col; continue; }
+                uint32_t da = d_ref[i].a;
+                if (da == 0U) {
+                    d_ref[i] = aim_rgba(col.r, col.g, col.b, (uint8_t)sa);
+                } else if (da == 255U) {
+                    uint32_t inv = 255U - sa;
+                    d_ref[i].r = (uint8_t)ref_div255((uint32_t)col.r * sa + (uint32_t)d_ref[i].r * inv);
+                    d_ref[i].g = (uint8_t)ref_div255((uint32_t)col.g * sa + (uint32_t)d_ref[i].g * inv);
+                    d_ref[i].b = (uint8_t)ref_div255((uint32_t)col.b * sa + (uint32_t)d_ref[i].b * inv);
+                } else {
+                    uint32_t inv = 255U - sa, wd = ref_div255(da * inv), oa = sa + wd;
+                    if (oa == 1U) {
+                        d_ref[i] = aim_rgba(col.r, col.g, col.b, (uint8_t)sa);
+                    } else if (oa > 1U) {
+                        uint32_t rec = aim_recip16_lut[oa > 255U ? 255U : oa];
+                        d_ref[i].r = (uint8_t)((((uint32_t)col.r * sa + (uint32_t)d_ref[i].r * wd) * rec + 32768U) >> 16);
+                        d_ref[i].g = (uint8_t)((((uint32_t)col.g * sa + (uint32_t)d_ref[i].g * wd) * rec + 32768U) >> 16);
+                        d_ref[i].b = (uint8_t)((((uint32_t)col.b * sa + (uint32_t)d_ref[i].b * wd) * rec + 32768U) >> 16);
+                        d_ref[i].a = oa > 255U ? 255U : (uint8_t)oa;
+                    }
+                }
+            }
+            if (memcmp(d_asm, d_ref, (size_t)N * sizeof(AimPixel)) != 0) {
+                printf("ERROR: aim_m68k_stamp_dab_row (pass=%d) mismatch!\n", pass);
+                free(msk); free(src); free(d_asm); free(d_ref); return false;
+            }
+        }
+        free(msk);
     }
 
     free(src); free(d_asm); free(d_ref);
