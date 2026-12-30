@@ -17,7 +17,7 @@
                 </a>
                 <div>
                     <h1>Amiga Image Manipulator</h1>
-                    <p class="subtitle">Multi-layer 32-bit RGBA image editor for AmigaOS 3.0+ RTG (v1.5.0)</p>
+                    <p class="subtitle">Multi-layer 32-bit RGBA image editor for AmigaOS 3.0+ RTG (v2.0.0)</p>
                 </div>
             </div>
 
@@ -59,7 +59,7 @@
                     <tbody>
                         <tr>
                             <th>Version</th>
-                            <td>1.5.0</td>
+                            <td>2.0.0</td>
                         </tr>
                         <tr>
                             <th>Requires</th>
@@ -71,11 +71,11 @@
                         </tr>
                         <tr>
                             <th>Formats</th>
-                            <td>.AIM v5 (v1-v4 compatible), 32-bit PNG, Baseline JPEG, IFF-ILBM (24-bit, HAM8, HAM6, EHB, 1-8 bit), TGA, BMP, PPM, DataTypes</td>
+                            <td>.AIM v5 (v1-v4 compatible), multi-layer .PSD, PNG (RGBA/RGB/Gray/PNG8), JPEG, TIFF (Uncomp/PackBits/Deflate), GIF89a, IFF-ILBM (24-bit, HAM8, HAM6, EHB, 2-256c Indexed + Palette Editor), TGA, BMP, PPM, DataTypes</td>
                         </tr>
                         <tr>
                             <th>Integration</th>
-                            <td>ARexx (<code>AIM.1</code>), Workbench ToolTypes, AppWindow drag-and-drop, <code>ENVARC:AIM.prefs</code>, Intuition TabletData</td>
+                            <td>ARexx (<code>AIM.1</code> + menu &amp; scripts), <code>clipboard.device</code> IFF-ILBM (<code>iffparse.library</code>), <code>locale.library</code> (<code>AIM.cd</code>), Workbench ToolTypes, AppWindow drag-and-drop, <code>ENVARC:AIM.prefs</code>, Intuition TabletData</td>
                         </tr>
                         <tr>
                             <th>License</th>
@@ -85,11 +85,14 @@
                 </table>
 
                 <h3>CLI and ToolTypes</h3>
-                <pre><code>AIM [filename] [SCREEN] [NOFPU | FPU]</code></pre>
+                <pre><code>AIM [filename] [SCREEN] [NOFPU | FPU] [NOTABLET] [NOAREXX] [DEBUG]</code></pre>
                 <ul class="compact-list">
                     <li><code>SCREEN</code>: open a dedicated 24-bit CyberGraphX public screen instead of reusing Workbench.</li>
                     <li><code>NOFPU</code>: force the integer math path even if an FPU is present.</li>
                     <li><code>FPU</code>: request the FPU path (falls back to integer if no FPU is found).</li>
+                    <li><code>NOTABLET</code>: disable Intuition <code>WA_TabletMessages</code> stylus pressure reporting.</li>
+                    <li><code>NOAREXX</code>: disable the public <code>AIM.1</code> ARexx port.</li>
+                    <li><code>DEBUG</code>: print startup and runtime diagnostic logs to the CLI console.</li>
                 </ul>
             </section>
 
@@ -102,7 +105,9 @@
                     </a>
                     <p class="shot-note">
                         Multi-document workspace (up to 8 open windows with drag-and-drop layer transfer),
-                        24-bit HSV color wheel, ASL file and font requesters, spacebar panning, mouse-wheel zoom.
+                        24-bit HSV color wheel, ASL file and font requesters, spacebar panning, mouse-wheel zoom (12%-800% + Zoom Fit <code>Amiga+0</code>),
+                        toggleable Rulers and draggable Snap Guides, 400%+ Pixel Grid, live canvas Status Bar (<code>X</code>/<code>Y</code> + RGBA/Hex swatch),
+                        bird's-eye Navigator minimap, Visual Undo History jump panel, and 3 runtime UI Themes (Dark Studio, Classic Workbench 3.x, Midnight Teal).
                     </p>
                 </div>
 
@@ -113,7 +118,7 @@
                     <div class="feature-body">
                         <h3>Tools, Brushes, and Selections</h3>
                         <ul>
-                            <li>23 tools: Move, Marquee, Ellipse Sel, Lasso, Polygon Sel, Magic Wand, Crop, Bezier Pen/Paths, Brush, Eraser, Flood Fill, Gradient, Eyedropper, Clone Stamp, Healing Brush, Smudge, Dodge, Burn, Sponge, Line, Rectangle, Ellipse, and Editable Text Layers.</li>
+                            <li>23 tools with single-key shortcuts (<code>V</code>/<code>M</code>/<code>L</code>/<code>W</code>/<code>C</code>/<code>B</code>/<code>E</code>/<code>G</code>/<code>I</code>/<code>S</code>/<code>T</code>/<code>P</code>/<code>J</code>/<code>H</code>/<code>O</code>/<code>U</code>): Move, Marquee, Ellipse Sel, Lasso, Polygon Sel, Magic Wand, Crop, Bezier Pen/Paths, Brush, Eraser, Flood Fill, Gradient, Eyedropper, Clone Stamp, Healing Brush, Smudge, Dodge, Burn, Sponge, Line, Rectangle, Ellipse, and Editable Text Layers.</li>
                             <li>Selections support Shift/Alt/Shift+Alt (add, subtract, intersect), Grow, Shrink, Border, Smooth, Feather, From Layer Alpha, marching ants, and Quick Mask mode (<code>Q</code>).</li>
                             <li>Built-in Round, Calligraphy, Square, Chalk, Star, and Splatter brush tips plus multi-tip Photoshop <code>.abr</code> (v1/v2) support, spacing/rotation/scatter/jitter dynamics, and soft airbrush falloff.</li>
                             <li>Multi-stop gradient editor with 6 presets, symmetry guides (Horizontal, Vertical, Quad, Radial 6/8), and <code>diskfont.library</code> text layers with live editing on canvas.</li>
@@ -128,7 +133,7 @@
                             <li>Up to 64 32-bit RGBA layers per document with 12 Photoshop blend modes, opacity, visibility, lock, and alpha lock.</li>
                             <li>Per-layer 8-bit alpha masks, collapsible Layer Groups (pass-through and isolated), Clipping Masks, and drag-and-drop reordering.</li>
                             <li>Non-destructive Adjustment Layers (Brightness/Contrast, HSL, Levels, Invert) saved in <code>.AIM</code> v5 files.</li>
-                            <li>Split-stack composite cache, 64x64 dirty tile compositor, 68020 assembly hot loops, and RLE-compressed Undo/Redo with configurable Fast RAM budget and optional <code>T:</code> disk swap.</li>
+                            <li>Split-stack composite cache, 64x64 dirty tile compositor, 68020 assembly hot loops, RLE-compressed Undo/Redo with Visual Undo History multi-step jump, configurable Fast RAM budget, and optional <code>T:</code> disk swap.</li>
                         </ul>
                     </div>
                     <a class="lightbox-trigger shot-side shot-side-layers" href="images/screen_layers.png">
@@ -143,10 +148,22 @@
                     <div class="feature-body">
                         <h3>Filters and Transforms</h3>
                         <ul>
-                            <li>Live-preview filter dialogs with automatic 2x/3x draft preview on large canvases.</li>
+                            <li>Live-preview filter dialogs with automatic 2x/3x draft preview on large canvases and clickable on-canvas Filter Pivot (<code>+Reset Pvt</code>) for all center-based effects.</li>
                             <li>Color adjustments: Curves (RGB/R/G/B/A + histogram), 3-pointer Levels, Brightness/Contrast, HSL, Color Balance, Channel Mixer (+Monochrome), Gradient Map, Threshold, Posterize, Auto Levels/Contrast/White Balance, Color to Alpha.</li>
-                            <li>Effects: Gaussian/Motion/Radial Blur, Sharpen, Unsharp Mask, Twirl, Wave, Pinch/Spherize, Concentric Ripple, Shear, Pixelate, Add Noise, Lens Flare, Drop Shadow, Bevel and Chamfer, Edge Detect, Emboss, Grayscale, Invert.</li>
-                            <li>Transforms: Flip H/V, Rotate 90/180, arbitrary rotate/scale, bilinear and bicubic resize, canvas and layer crop.</li>
+                            <li>Effects &amp; Generators: Gaussian/Lens Bokeh/Selective Gaussian/Motion/Radial Blur, Median Denoise, Sharpen, Unsharp Mask, Twirl, Wave, Pinch/Spherize, Concentric Ripple, Shear, Chromatic Aberration, Vignette, Halftone/Bayer Dither, Seamless Tile Offset (<code>+50%</code>), Perlin/Plasma/Marble Clouds, Oil Paint (Kuwahara), Pixelate, Add Noise, Lens Flare, Drop Shadow, Bevel and Chamfer, Edge Detect, Emboss, Grayscale, Invert.</li>
+                            <li>Transforms: Interactive 4-corner Free Transform / Perspective (<code>Amiga+T</code>), Flip H/V, Rotate 90/180, arbitrary rotate/scale, bilinear and bicubic resize, canvas and layer crop.</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="feature-row feature-row-single">
+                    <div class="feature-body">
+                        <h3>Export Options, Palette Editor, and AmigaOS Integration</h3>
+                        <ul>
+                            <li>Interactive Export Options dialog for JPEG (quality, 4:4:4/4:2:0, Grayscale, alpha matte), PNG (Fast/Balanced/Best, RGBA32/RGB24/Grayscale/Indexed PNG8+tRNS, 5 row filters), TIFF (Uncompressed/PackBits/Deflate, RGB24/RGBA32, MM/II), GIF89a (2-256 colors, transparency, 4-pass interlacing, 4 dithers), and Indexed IFF-ILBM.</li>
+                            <li>Built-in 16x16 RTG Indexed Palette Editor (2-256 colors with median-cut quantization, lockable palette slots, and Bayer/Floyd-Steinberg/Atkinson dithering) plus AGA HAM8, OCS/ECS HAM6, and EHB export.</li>
+                            <li>Multi-layer Adobe <code>.PSD</code> import and export (reads files with &gt;64 layer records by folding hidden/overflow layers into AIM's 64-layer cap, plus layer masks, group visibility/opacity, and ZIP/RLE compression) alongside native <code>.AIM</code> v5 and <code>datatypes.library</code> import fallback.</li>
+                            <li>Native AmigaOS workflow: <code>clipboard.device</code> IFF-ILBM Copy/Paste (<code>iffparse.library</code>), Unsaved-Changes guard and <code>Open Recent</code> menu, dedicated ARexx menu with bundled sample scripts (<code>BatchResize.rexx</code>, <code>ConvertToHAM8.rexx</code>, <code>ThumbnailSheet.rexx</code>), and <code>locale.library</code> catalog support (<code>AIM.catalog</code> / <code>AIM.cd</code>).</li>
                         </ul>
                     </div>
                 </div>
@@ -155,7 +172,7 @@
             <section id="propaganda">
                 <h2>Propaganda</h2>
                 <p class="section-lead">
-                    Made in AIM. Multi-layer <code>.AIM</code> sources are bundled in <code>AIM/Samples/</code>.
+                    Made in AIM. Multi-layer <code>.AIM</code> / <code>.PSD</code> sources and wallpaper are bundled in <code>AIM/Samples/</code>.
                 </p>
 
                 <div class="propaganda-grid">
@@ -170,6 +187,9 @@
                     </a>
                     <a class="lightbox-trigger" href="images/propaganda/aimToTheFuture.jpg">
                         <img src="images/propaganda/aimToTheFuture.jpg" alt="AiM to the future..." width="720" height="479" loading="lazy">
+                    </a>
+                    <a class="lightbox-trigger propaganda-wide" href="images/propaganda/WallpaperAim.jpg">
+                        <img src="images/propaganda/WallpaperAim.jpg" alt="AIM desktop wallpaper made in AIM" width="1280" height="720" loading="lazy">
                     </a>
                 </div>
             </section>
@@ -191,11 +211,12 @@
 AIM/AIM             AmigaOS 3 m68k RTG binary (68020+ / FPU)
 AIM/AIM.info        Workbench icon (Stack=65536, ToolTypes)
 AIM/AIM_Test        CLI self-test and EClock INT-vs-FPU benchmark
-AIM/AIM.guide       AmigaGuide manual
+AIM/AIM.guide       AmigaGuide manual (16-node reference)
 AIM/AIM.guide.info  MultiView guide icon
 AIM/AIM.readme      Aminet readme
+AIM/AIM.cd          CatComp catalog descriptor (locale.library)
 AIM/LICENSE         MIT License and sample image credits
-AIM/Samples/        .AIM project files and exports</code></pre>
+AIM/Samples/        Multi-layer .AIM/.PSD projects, wallpaper, exports, and ARexx scripts</code></pre>
             </section>
         </main>
 

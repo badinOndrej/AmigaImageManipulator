@@ -323,6 +323,10 @@ p {
 
 .feature-row-wide {
     grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+}
+
+.feature-row-single {
+    grid-template-columns: 1fr;
     padding-bottom: 0;
 }
 
@@ -363,6 +367,11 @@ p {
     align-items: center;
     justify-content: center;
     padding: 4px;
+}
+
+.propaganda-grid .propaganda-wide {
+    grid-column: 1 / -1;
+    aspect-ratio: 16 / 9;
 }
 
 .propaganda-grid img {
