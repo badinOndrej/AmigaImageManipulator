@@ -97,6 +97,7 @@ static unsigned long eclock_diff_us(const struct EClockVal *a, const struct EClo
 extern void aim_m68k_blend_normal_255_row(AimPixel *dst, const AimPixel *src, int32_t count);
 extern void aim_m68k_checker_row(AimPixel *dst, const AimPixel *src, int32_t count, int32_t x0, int32_t y);
 extern void aim_m68k_blend_multiply_row(AimPixel *dst, const AimPixel *src, int32_t count, uint32_t opacity);
+extern const uint16_t aim_recip16_lut[256];
 
 static inline uint32_t ref_div255(uint32_t x) {
     return (x + 1U + ((x + 1U) >> 8)) >> 8;
@@ -133,10 +134,13 @@ static bool verify_m68k_asm_bit_exact(void) {
             d_ref[i].b = (uint8_t)ref_div255((uint32_t)src[i].b * sa + (uint32_t)d_ref[i].b * inv);
         } else {
             uint32_t wd = ref_div255(da * inv), oa = sa + wd;
-            if (oa > 0U) {
-                d_ref[i].r = (uint8_t)(((uint32_t)src[i].r * sa + (uint32_t)d_ref[i].r * wd + (oa >> 1)) / oa);
-                d_ref[i].g = (uint8_t)(((uint32_t)src[i].g * sa + (uint32_t)d_ref[i].g * wd + (oa >> 1)) / oa);
-                d_ref[i].b = (uint8_t)(((uint32_t)src[i].b * sa + (uint32_t)d_ref[i].b * wd + (oa >> 1)) / oa);
+            if (oa == 1U) {
+                d_ref[i] = src[i];
+            } else if (oa > 1U) {
+                uint32_t rec = aim_recip16_lut[oa > 255U ? 255U : oa];
+                d_ref[i].r = (uint8_t)((((uint32_t)src[i].r * sa + (uint32_t)d_ref[i].r * wd) * rec + 32768U) >> 16);
+                d_ref[i].g = (uint8_t)((((uint32_t)src[i].g * sa + (uint32_t)d_ref[i].g * wd) * rec + 32768U) >> 16);
+                d_ref[i].b = (uint8_t)((((uint32_t)src[i].b * sa + (uint32_t)d_ref[i].b * wd) * rec + 32768U) >> 16);
                 d_ref[i].a = oa > 255U ? 255U : (uint8_t)oa;
             }
         }

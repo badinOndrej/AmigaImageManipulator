@@ -272,6 +272,7 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
     if (app->space_held || app->panning) {
         if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN && inside) {
             app->panning = TRUE;
+            amiga_canvas_update_overlay(app); /* Cleanly erase brush/text overlay before panning */
             app->pan_start_mx = mx;
             app->pan_start_my = my;
             app->pan_orig_x = app->editor.pan_x;
@@ -285,6 +286,13 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
         } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTUP && app->panning) {
             app->panning = FALSE;
             amiga_canvas_sync_scrollbars(app);
+            if (inside) {
+                amiga_canvas_win_to_doc(app, mx, my, &dx, &dy);
+                app->editor.hover_doc_x = dx;
+                app->editor.hover_doc_y = dy;
+                app->editor.hover_valid = true;
+            }
+            amiga_canvas_update_overlay(app);
             return;
         }
     }

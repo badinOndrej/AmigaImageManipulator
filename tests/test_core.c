@@ -2344,6 +2344,94 @@ static void test_module8_1_native_rtg_packing(void) {
     printf("  [PASS] Module 8.1: Screen-Native RTG Pixel Packers (13 formats), Live Tile Sync & Prefs\n");
 }
 
+static void test_module8_2_l1_tiles_sparse_and_group_cache(void) {
+    /* 1. Verify 32x32 sparse layer occupancy skip + invalidation */
+    AimLayer *sp = aim_layer_create("Sparse", 128, 128, aim_rgba(0, 0, 0, 0));
+    EXPECT(!aim_layer_rect_has_pixels(sp, aim_rect_make(0, 0, 32, 32)),
+           "Newly cleared layer reports empty 32x32 tile");
+    aim_layer_set_pixel(sp, 70, 72, aim_rgba(255, 80, 40, 255));
+    EXPECT(!aim_layer_rect_has_pixels(sp, aim_rect_make(0, 0, 32, 32)),
+           "Unpainted tile remains empty after distant pixel write");
+    EXPECT(aim_layer_rect_has_pixels(sp, aim_rect_make(64, 64, 32, 32)),
+           "Painted 32x32 tile immediately reports non-empty");
+    /* Direct raw write + invalidate_rect must re-scan and detect pixels */
+    sp->pixels[5 * 128 + 5] = aim_rgba(10, 20, 30, 128);
+    aim_layer_occ_invalidate_rect(sp, aim_rect_make(0, 0, 16, 16));
+    EXPECT(aim_layer_rect_has_pixels(sp, aim_rect_make(0, 0, 32, 32)),
+           "occ_invalidate_rect detects newly populated pixels");
+    aim_layer_destroy(sp);
+
+    /* 2. Split-stack cache stays active AND bit-exact when Groups + Clipping + Adjustment Layers exist! */
+    AimDocument *doc = aim_doc_create(96, 64, true);
+    int32_t g_idx = aim_doc_add_group(doc, "BG Group");
+    uint16_t gid = doc->layers[g_idx]->group_id;
+    int32_t l1 = aim_doc_add_layer(doc, "GroupFill", aim_rgba(40, 90, 180, 200));
+    aim_doc_set_layer_group(doc, l1, gid);
+    int32_t adj = aim_doc_add_adjustment_layer(doc, AIM_ADJ_BC, 20, 10, 0);
+    aim_doc_set_layer_group(doc, adj, gid);
+    /* Top paint layer above the group + adjustment layer */
+    int32_t top = aim_doc_add_layer(doc, "TopPaint", aim_rgba(0, 0, 0, 0));
+    doc->active_layer = top;
+
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+    uint32_t h0 = 0, m0 = 0;
+    aim_doc_get_cache_stats(doc, &h0, &m0);
+    EXPECT(m0 > 0, "Split-stack below_cache populated even with Group + Adjustment layers below active");
+
+    /* Paint a small dab on top layer -> must hit below_cache! */
+    aim_layer_set_pixel(doc->layers[top], 12, 12, aim_rgba(255, 220, 30, 180));
+    aim_doc_mark_dirty(doc, aim_rect_make(8, 8, 16, 16));
+    aim_doc_composite(doc);
+    uint32_t h1 = 0, m1 = 0;
+    aim_doc_get_cache_stats(doc, &h1, &m1);
+    EXPECT(h1 > h0, "Painting on top layer hit below_cache with Group + Adjustment below");
+
+    /* Verify cached composite matches uncached composite bit-for-bit! */
+    size_t sz = (size_t)96 * 64 * sizeof(AimPixel);
+    AimPixel *cached_copy = (AimPixel *)malloc(sz);
+    memcpy(cached_copy, doc->composite, sz);
+    doc->disable_cache = true;
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+    EXPECT(memcmp(cached_copy, doc->composite, sz) == 0,
+           "Generalized split-stack + L1 micro-tile composite matches uncached bit-for-bit");
+    free(cached_copy);
+
+    /* 3. Regression: hiding an Adjustment Layer inside a Group when an ungrouped op=255 layer sits above
+     *    must NEVER hide the grouped layers below it (clear_first must break on first visible layer!) */
+    {
+        AimDocument *gdoc = aim_doc_create(64, 64, true);
+        int32_t gg = aim_doc_add_group(gdoc, "G1");
+        uint16_t ggid = gdoc->layers[gg]->group_id;
+        int32_t red = aim_doc_add_layer(gdoc, "Red", aim_rgba(200, 40, 40, 255));
+        aim_doc_set_layer_group(gdoc, red, ggid);
+        int32_t gadj = aim_doc_add_adjustment_layer(gdoc, AIM_ADJ_INVERT, 0, 0, 0);
+        aim_doc_set_layer_group(gdoc, gadj, ggid);
+        gdoc->active_layer = gdoc->layer_count - 1;
+        aim_doc_add_layer(gdoc, "TopTransp", aim_rgba(0, 0, 0, 0));
+
+        int32_t aidx = -1;
+        for (int32_t i = 0; i < gdoc->layer_count; i++) {
+            if (gdoc->layers[i]->adj_kind != AIM_ADJ_NONE) aidx = i;
+        }
+        for (int32_t act = 0; act < gdoc->layer_count; act++) {
+            gdoc->active_layer = act;
+            aim_doc_set_layer_visible(gdoc, aidx, true);
+            aim_doc_composite(gdoc);
+            aim_doc_set_layer_visible(gdoc, aidx, false);
+            aim_doc_composite(gdoc);
+            EXPECT(gdoc->composite[0].r == 200 && gdoc->composite[0].g == 40 && gdoc->composite[0].b == 40,
+                   "Hiding adjustment layer in group preserves visibility of grouped layers below it");
+        }
+        aim_doc_destroy(gdoc);
+    }
+
+    aim_doc_destroy(doc);
+
+    printf("  [PASS] Module 8.2: 32x32 L1 Micro-Tiles, Sparse Occupancy Skip, Group Split-Cache & Recip LUT\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -2366,6 +2454,7 @@ int main(void) {
     test_module6_formats_clipboard_palette_psd();
     test_module7_studio_ui_ergonomics();
     test_module8_1_native_rtg_packing();
+    test_module8_2_l1_tiles_sparse_and_group_cache();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

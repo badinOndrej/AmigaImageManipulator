@@ -48,8 +48,8 @@ typedef struct AimDocSnapshot {
     AimCompressedLayer *layers[AIM_MAX_LAYERS];
 } AimDocSnapshot;
 
-#define AIM_TILE_SIZE  64
-#define AIM_TILE_SHIFT 6
+#define AIM_TILE_SIZE  32
+#define AIM_TILE_SHIFT 5
 #define AIM_MAX_GUIDES 32
 
 typedef struct AimGuide {
@@ -103,6 +103,8 @@ typedef struct AimDocument {
     AimPixel *above_cache;      /* Lazily populated composite of Normal layers [active+1 .. N-1] */
     uint8_t *above_tile_state;  /* 0=stale, 1=valid non-empty, 2=valid fully transparent */
     int32_t cache_active_layer;
+    int32_t cache_block_lo;
+    int32_t cache_block_hi;
     int32_t cache_layer_count;
     int32_t cache_w, cache_h;
     uint32_t below_sig;

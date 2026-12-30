@@ -134,6 +134,7 @@ _aim_m68k_blend_normal_255_row:
         rts
 
         /* --- Semi-transparent destination (1 <= da <= 254, 1 <= sa <= 254) --- */
+        /* Zero-division 16-bit reciprocal LUT path (Module 8.2): replaces 3x divu.w! */
 .bn_semi_dst:
         /* wd = div255(da * inv_sa); out_a = sa + wd */
         moveq   #0, %d4
@@ -149,9 +150,12 @@ _aim_m68k_blend_normal_255_row:
         beq.s   .bn_skip
 
         move.l  %d7, -(%sp)             /* Spill loop counter only on rare semi-dst */
-        moveq   #0, %d7
-        move.w  %d3, %d7
-        lsr.w   #1, %d7                 /* d7.l = out_a >> 1 (rounding bias) */
+        cmp.w   #1, %d3
+        beq.w   .bn_semi_a1             /* out_a == 1 -> sa==1, wd==0 -> direct copy */
+
+        lea     _aim_recip16_lut, %a2
+        move.w  0(%a2, %d3.w*2), %d7    /* d7.w = rec = aim_recip16_lut[out_a] */
+        move.l  #255, %a2               /* restore a2 = 255 */
 
         /* Blue */
         lsr.l   #8, %d0
@@ -162,9 +166,10 @@ _aim_m68k_blend_normal_255_row:
         moveq   #0, %d6
         move.b  %d1, %d6
         mulu.w  %d4, %d6                /* db * wd */
-        add.l   %d6, %d5
-        add.l   %d7, %d5
-        divu.w  %d3, %d5                /* d5.w = out_b */
+        add.w   %d6, %d5                /* d5.w = num (0..65025) */
+        mulu.w  %d7, %d5                /* d5.l = num * rec */
+        add.l   #32768, %d5
+        swap    %d5                     /* d5.w = out_b (0..255) */
         lsl.w   #8, %d5
         cmp.w   #255, %d3
         ble.s   .bn_oa_ok
@@ -184,18 +189,20 @@ _aim_m68k_blend_normal_255_row:
         moveq   #0, %d6
         move.b  %d1, %d6
         mulu.w  %d4, %d6
-        add.l   %d6, %d5
-        add.l   %d7, %d5
-        divu.w  %d3, %d5                /* d5.w = out_g */
+        add.w   %d6, %d5
+        mulu.w  %d7, %d5
+        add.l   #32768, %d5
+        swap    %d5                     /* d5.b = out_g */
 
         /* Red */
         lsr.w   #8, %d0
         lsr.w   #8, %d1
         mulu.w  %d2, %d0
         mulu.w  %d4, %d1
-        add.l   %d1, %d0
-        add.l   %d7, %d0
-        divu.w  %d3, %d0                /* d0.w = out_r */
+        add.w   %d1, %d0
+        mulu.w  %d7, %d0
+        add.l   #32768, %d0
+        swap    %d0                     /* d0.b = out_r */
         lsl.w   #8, %d0
         or.b    %d5, %d0                /* d0.w = 0xRRGG */
         swap    %d0
@@ -203,6 +210,15 @@ _aim_m68k_blend_normal_255_row:
         move.l  %d0, (%a0)+
 
         move.l  (%sp)+, %d7             /* restore loop counter */
+        dbf     %d7, .bn_loop
+        sub.l   #0x10000, %d7
+        bpl.w   .bn_loop
+        movem.l (%sp)+, %d2-%d7/%a2
+        rts
+
+.bn_semi_a1:
+        move.l  %d0, (%a0)+
+        move.l  (%sp)+, %d7
         dbf     %d7, .bn_loop
         sub.l   #0x10000, %d7
         bpl.w   .bn_loop

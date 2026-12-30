@@ -1033,12 +1033,15 @@ void aim_doc_rename_layer(AimDocument *doc, int32_t index, const char *new_name)
     if (rec) aim_doc_undo_commit(doc);
 }
 
+static void doc_mark_dirty_only(AimDocument *doc, AimRect rect);
+static void doc_mark_all_dirty_only(AimDocument *doc);
+
 void aim_doc_set_layer_visible(AimDocument *doc, int32_t index, bool visible) {
     if (!doc || index < 0 || index >= doc->layer_count) return;
     if (doc->layers[index]->visible == visible) return;
     doc->layers[index]->visible = visible;
     doc->modified = true;
-    aim_doc_mark_all_dirty(doc);
+    doc_mark_all_dirty_only(doc);
 }
 
 void aim_doc_set_layer_opacity(AimDocument *doc, int32_t index, uint8_t opacity) {
@@ -1046,7 +1049,7 @@ void aim_doc_set_layer_opacity(AimDocument *doc, int32_t index, uint8_t opacity)
     if (doc->layers[index]->opacity == opacity) return;
     doc->layers[index]->opacity = opacity;
     doc->modified = true;
-    aim_doc_mark_all_dirty(doc);
+    doc_mark_all_dirty_only(doc);
 }
 
 void aim_doc_set_layer_blend(AimDocument *doc, int32_t index, AimBlendMode mode) {
@@ -1055,7 +1058,7 @@ void aim_doc_set_layer_blend(AimDocument *doc, int32_t index, AimBlendMode mode)
     if (doc->layers[index]->blend_mode == mode) return;
     doc->layers[index]->blend_mode = mode;
     doc->modified = true;
-    aim_doc_mark_all_dirty(doc);
+    doc_mark_all_dirty_only(doc);
 }
 
 void aim_doc_set_layer_offset_tight(AimDocument *doc, int32_t index, int32_t ox, int32_t oy, AimRect local_bbox) {
@@ -1070,8 +1073,8 @@ void aim_doc_set_layer_offset_tight(AimDocument *doc, int32_t index, int32_t ox,
     AimRect new_r = aim_rect_make(l->offset_x + local_bbox.x, l->offset_y + local_bbox.y,
                                   local_bbox.w, local_bbox.h);
     doc->modified = true;
-    if (!aim_rect_empty(old_r)) aim_doc_mark_dirty(doc, old_r);
-    if (!aim_rect_empty(new_r)) aim_doc_mark_dirty(doc, new_r);
+    if (!aim_rect_empty(old_r)) doc_mark_dirty_only(doc, old_r);
+    if (!aim_rect_empty(new_r)) doc_mark_dirty_only(doc, new_r);
 }
 
 void aim_doc_set_layer_offset(AimDocument *doc, int32_t index, int32_t ox, int32_t oy) {
@@ -1314,7 +1317,7 @@ void aim_doc_get_cache_stats(const AimDocument *doc, uint32_t *hits, uint32_t *m
     if (misses) *misses = doc ? doc->cache_misses : 0;
 }
 
-void aim_doc_mark_dirty(AimDocument *doc, AimRect rect) {
+static void doc_mark_dirty_only(AimDocument *doc, AimRect rect) {
     if (!doc) return;
     AimRect clipped = aim_rect_clip(rect, doc->width, doc->height);
     if (aim_rect_empty(clipped)) return;
@@ -1335,11 +1338,28 @@ void aim_doc_mark_dirty(AimDocument *doc, AimRect rect) {
     }
 }
 
-void aim_doc_mark_all_dirty(AimDocument *doc) {
+static void doc_mark_all_dirty_only(AimDocument *doc) {
     if (!doc) return;
     doc->dirty = aim_rect_make(0, 0, doc->width, doc->height);
     if (doc->tile_dirty && doc->tile_cols > 0 && doc->tile_rows > 0) {
         memset(doc->tile_dirty, 1, (size_t)doc->tile_cols * (size_t)doc->tile_rows);
+    }
+}
+
+void aim_doc_mark_dirty(AimDocument *doc, AimRect rect) {
+    if (!doc) return;
+    doc_mark_dirty_only(doc, rect);
+    if (doc->active_layer >= 0 && doc->active_layer < doc->layer_count &&
+        doc->layers[doc->active_layer]) {
+        aim_layer_occ_invalidate_rect(doc->layers[doc->active_layer], rect);
+    }
+}
+
+void aim_doc_mark_all_dirty(AimDocument *doc) {
+    if (!doc) return;
+    doc_mark_all_dirty_only(doc);
+    for (int32_t i = 0; i < doc->layer_count; i++) {
+        if (doc->layers[i]) aim_layer_occ_invalidate_all(doc->layers[i]);
     }
 }
 
@@ -1491,15 +1511,90 @@ static void apply_adj_layer_row(AimPixel *dst_row, int32_t x0, int32_t y, int32_
     }
 }
 
-static bool doc_has_mod4_layers(const AimDocument *doc) {
-    for (int32_t i = 0; i < doc->layer_count; i++) {
-        const AimLayer *l = doc->layers[i];
-        if (!l) continue;
-        if (l->is_group || l->parent_group_id != 0U || l->clipped || l->adj_kind != AIM_ADJ_NONE) {
-            return true;
+/* Compute the minimal contiguous dependency block [block_lo, block_hi) around
+ * active layer `act` so split-stack caching (below_cache + above_cache) stays
+ * 100% exact even when Layer Groups, Clipping Masks, or Adjustment Layers exist! */
+static void compute_active_cache_block(const AimDocument *doc, int32_t act,
+                                       int32_t *out_lo, int32_t *out_hi) {
+    int32_t lo = act;
+    int32_t hi = act + 1;
+    if (!doc || act < 0 || act >= doc->layer_count) {
+        *out_lo = 0; *out_hi = doc ? doc->layer_count : 0;
+        return;
+    }
+
+    const AimLayer *al = doc->layers[act];
+    if (al) {
+        /* 1. If active layer is a group header or belongs to an isolated group, include whole group */
+        uint16_t gid = al->is_group ? al->group_id : al->parent_group_id;
+        if (gid != 0U) {
+            const AimLayer *grp = find_group_header(doc, gid);
+            bool need_grp = al->is_group;
+            if (!need_grp && grp) {
+                need_grp = (grp->opacity < 255U) || (grp->blend_mode != AIM_BLEND_NORMAL) ||
+                           (grp->mask != NULL && grp->mask_enabled);
+                if (!need_grp) {
+                    for (int32_t i = 0; i < doc->layer_count; i++) {
+                        const AimLayer *cl = doc->layers[i];
+                        if (cl && !cl->is_group && cl->parent_group_id == gid &&
+                            cl->adj_kind != AIM_ADJ_NONE && layer_is_eff_visible(doc, i)) {
+                            need_grp = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (need_grp) {
+                for (int32_t i = 0; i < doc->layer_count; i++) {
+                    const AimLayer *cl = doc->layers[i];
+                    if (!cl) continue;
+                    if ((cl->is_group && cl->group_id == gid) || cl->parent_group_id == gid) {
+                        if (i < lo) lo = i;
+                        if (i + 1 > hi) hi = i + 1;
+                    }
+                }
+            }
+        }
+
+        /* 2. If block starts on a clipped layer, expand down to its unclipped clip base */
+        while (lo > 0 && doc->layers[lo] && doc->layers[lo]->clipped) {
+            lo--;
+        }
+        /* 3. If layers immediately above block are clipped to it, include them too */
+        while (hi < doc->layer_count && doc->layers[hi] && doc->layers[hi]->clipped) {
+            hi++;
         }
     }
-    return false;
+
+    *out_lo = lo;
+    *out_hi = hi;
+}
+
+/* Check whether [above_lo .. layer_count) can be pre-flattened into above_cache */
+static bool can_cache_above_range(const AimDocument *doc, int32_t above_lo) {
+    int32_t vis_above = 0;
+    for (int32_t li = above_lo; li < doc->layer_count; li++) {
+        const AimLayer *l = doc->layers[li];
+        if (!l) continue;
+        if (l->is_group) {
+            /* Group headers are fine only if pass-through normal without mask/opacity; skip complex groups */
+            if (l->opacity < 255U || l->blend_mode != AIM_BLEND_NORMAL ||
+                (l->mask != NULL && l->mask_enabled)) return false;
+            continue;
+        }
+        if (!layer_is_eff_visible(doc, li)) continue;
+        if (l->adj_kind != AIM_ADJ_NONE || l->clipped || l->blend_mode != AIM_BLEND_NORMAL) {
+            return false;
+        }
+        if (l->parent_group_id != 0U) {
+            /* Ensure this layer's group doesn't straddle above_lo */
+            const AimLayer *grp = find_group_header(doc, l->parent_group_id);
+            if (!grp || grp->opacity < 255U || grp->blend_mode != AIM_BLEND_NORMAL ||
+                (grp->mask != NULL && grp->mask_enabled)) return false;
+        }
+        vis_above++;
+    }
+    return (vis_above >= 2);
 }
 
 static void composite_single_layer_ex(AimPixel *dst_buf, int32_t dst_stride,
@@ -1527,6 +1622,33 @@ static void composite_single_layer_ex(AimPixel *dst_buf, int32_t dst_stride,
     AimRect isect = aim_rect_intersect(r, lrect);
     if (aim_rect_empty(isect)) return;
 
+    /* Sparse 32x32 occupancy skip:
+     * - For non-active layers, lazily scan unknown tiles once so empty regions skip forever.
+     * - For the active layer being painted, skip immediately if already known empty (0),
+     *   but don't pay a redundant pre-scan pass on freshly dirtied (2) tiles. */
+    if (li != doc->active_layer) {
+        if (!aim_layer_rect_has_pixels((AimLayer *)layer, isect)) return;
+    } else if (layer->occ_tiles && layer->occ_cols > 0 && layer->occ_rows > 0) {
+        AimRect loc = aim_rect_clip(aim_rect_make(isect.x - layer->offset_x,
+                                                  isect.y - layer->offset_y,
+                                                  isect.w, isect.h),
+                                    layer->width, layer->height);
+        if (!aim_rect_empty(loc)) {
+            int32_t ltx0 = loc.x >> AIM_OCC_TILE_SHIFT;
+            int32_t lty0 = loc.y >> AIM_OCC_TILE_SHIFT;
+            int32_t ltx1 = (loc.x + loc.w - 1) >> AIM_OCC_TILE_SHIFT;
+            int32_t lty1 = (loc.y + loc.h - 1) >> AIM_OCC_TILE_SHIFT;
+            bool all_zero = true;
+            for (int32_t lty = lty0; lty <= lty1 && all_zero; lty++) {
+                const uint8_t *orow = layer->occ_tiles + (size_t)lty * (size_t)layer->occ_cols;
+                for (int32_t ltx = ltx0; ltx <= ltx1; ltx++) {
+                    if (orow[ltx] != 0) { all_zero = false; break; }
+                }
+            }
+            if (all_zero) return;
+        }
+    }
+
     bool use_mask = (layer->mask != NULL) && layer->mask_enabled;
     int32_t y_start = isect.y;
     if (y_step == 2 && ((y_start - r.y) & 1)) y_start++;
@@ -1545,6 +1667,7 @@ static void composite_single_layer_ex(AimPixel *dst_buf, int32_t dst_stride,
 }
 
 static void composite_layer_range_ex(AimPixel *dst_buf, int32_t dst_stride,
+                                     int32_t buf_ox, int32_t buf_oy,
                                      const AimDocument *doc, int32_t lo, int32_t hi,
                                      AimRect r, const AimMathOps *ops, bool clear_first,
                                      int32_t y_step) {
@@ -1554,16 +1677,18 @@ static void composite_layer_range_ex(AimPixel *dst_buf, int32_t dst_stride,
     if (clear_first) {
         for (int32_t li = lo; li < hi; li++) {
             const AimLayer *layer = doc->layers[li];
-            if (!layer || layer->is_group || layer->adj_kind != AIM_ADJ_NONE ||
-                layer->clipped || layer->parent_group_id != 0U ||
-                !layer->visible || layer->opacity == 0) continue;
+            if (!layer || layer->is_group || !layer_is_eff_visible(doc, li)) continue;
+            /* This is the FIRST visible layer in [lo..hi). Only fast-seed via memcpy if it
+             * is an ungrouped, unclipped, unmasked, full-rect opaque pixel layer; otherwise
+             * break immediately so we NEVER skip past a visible grouped/clipped layer! */
             bool use_mask = (layer->mask != NULL) && layer->mask_enabled;
-            if (!use_mask && layer->opacity == 255U &&
+            if (layer->adj_kind == AIM_ADJ_NONE && !layer->clipped && layer->parent_group_id == 0U &&
+                !use_mask && layer->opacity == 255U &&
                 layer->offset_x <= r.x && layer->offset_y <= r.y &&
                 layer->offset_x + layer->width  >= r.x + r.w &&
                 layer->offset_y + layer->height >= r.y + r.h) {
                 for (int32_t y = r.y; y < r.y + r.h; y += y_step) {
-                    AimPixel *dst_row = dst_buf + (size_t)y * (size_t)dst_stride + (size_t)r.x;
+                    AimPixel *dst_row = dst_buf + (size_t)(y - buf_oy) * (size_t)dst_stride + (size_t)(r.x - buf_ox);
                     const AimPixel *src_row = layer->pixels + (size_t)(y - layer->offset_y) * (size_t)layer->width
                                             + (size_t)(r.x - layer->offset_x);
                     memcpy(dst_row, src_row, (size_t)r.w * sizeof(AimPixel));
@@ -1575,7 +1700,7 @@ static void composite_layer_range_ex(AimPixel *dst_buf, int32_t dst_stride,
         }
         if (!seeded) {
             for (int32_t y = r.y; y < r.y + r.h; y += y_step) {
-                AimPixel *row = dst_buf + (size_t)y * (size_t)dst_stride + (size_t)r.x;
+                AimPixel *row = dst_buf + (size_t)(y - buf_oy) * (size_t)dst_stride + (size_t)(r.x - buf_ox);
                 memset(row, 0, (size_t)r.w * sizeof(AimPixel));
             }
         }
@@ -1613,7 +1738,7 @@ static void composite_layer_range_ex(AimPixel *dst_buf, int32_t dst_stride,
                     }
                     bool gmask = (grp->mask != NULL) && grp->mask_enabled;
                     for (int32_t y = r.y; y < r.y + r.h; y += y_step) {
-                        AimPixel *dst_row = dst_buf + (size_t)y * (size_t)dst_stride + (size_t)r.x;
+                        AimPixel *dst_row = dst_buf + (size_t)(y - buf_oy) * (size_t)dst_stride + (size_t)(r.x - buf_ox);
                         const AimPixel *src_row = g_group_tile_buf + (size_t)(y - r.y) * (size_t)r.w;
                         const uint8_t *m_row = NULL;
                         if (gmask && y >= grp->offset_y && y < grp->offset_y + grp->height &&
@@ -1629,7 +1754,7 @@ static void composite_layer_range_ex(AimPixel *dst_buf, int32_t dst_stride,
             }
         }
 
-        composite_single_layer_ex(dst_buf, dst_stride, 0, 0, doc, li, r, ops, y_step);
+        composite_single_layer_ex(dst_buf, dst_stride, buf_ox, buf_oy, doc, li, r, ops, y_step);
         li++;
     }
 }
@@ -1637,7 +1762,7 @@ static void composite_layer_range_ex(AimPixel *dst_buf, int32_t dst_stride,
 static void composite_layer_range(AimPixel *dst_buf, int32_t dst_stride,
                                   const AimDocument *doc, int32_t lo, int32_t hi,
                                   AimRect r, const AimMathOps *ops, bool clear_first) {
-    composite_layer_range_ex(dst_buf, dst_stride, doc, lo, hi, r, ops, clear_first, 1);
+    composite_layer_range_ex(dst_buf, dst_stride, 0, 0, doc, lo, hi, r, ops, clear_first, 1);
 }
 
 static bool rect_is_transparent(const AimPixel *buf, int32_t stride, AimRect r) {
@@ -1649,6 +1774,8 @@ static bool rect_is_transparent(const AimPixel *buf, int32_t stride, AimRect r) 
     }
     return true;
 }
+
+#define AIM_L1_BAND_H 16
 
 AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool half_y) {
     if (!doc) return aim_rect_make(0, 0, 0, 0);
@@ -1666,38 +1793,38 @@ AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool hal
     size_t tcnt = (size_t)doc->tile_cols * (size_t)doc->tile_rows;
     bool use_split = (!doc->disable_cache && doc->layer_count >= 2 &&
                       act >= 0 && act < doc->layer_count &&
-                      doc->tile_dirty != NULL && tcnt > 0 &&
-                      !doc_has_mod4_layers(doc));
+                      doc->tile_dirty != NULL && tcnt > 0);
 
+    int32_t block_lo = 0, block_hi = doc->layer_count;
     bool use_below = false;
     bool use_above = false;
 
     if (use_split) {
+        compute_active_cache_block(doc, act, &block_lo, &block_hi);
+        if (block_lo == 0 && block_hi >= doc->layer_count) {
+            use_split = false;
+        }
+    }
+
+    if (use_split) {
         size_t px_cnt = (size_t)doc->width * (size_t)doc->height;
-        uint32_t bsig = (act > 0) ? hash_layer_range(doc, 0, act) : 0U;
-        uint32_t asig = (act + 1 < doc->layer_count) ? hash_layer_range(doc, act + 1, doc->layer_count) : 0U;
+        uint32_t bsig = (block_lo > 0) ? hash_layer_range(doc, 0, block_lo) : 0U;
+        uint32_t asig = (block_hi < doc->layer_count) ? hash_layer_range(doc, block_hi, doc->layer_count) : 0U;
 
         if (doc->cache_w != doc->width || doc->cache_h != doc->height ||
-            doc->cache_active_layer != act || doc->cache_layer_count != doc->layer_count) {
+            doc->cache_active_layer != act || doc->cache_layer_count != doc->layer_count ||
+            doc->cache_block_lo != block_lo || doc->cache_block_hi != block_hi) {
             if (doc->below_tile_valid) memset(doc->below_tile_valid, 0, tcnt);
             if (doc->above_tile_state) memset(doc->above_tile_state, 0, tcnt);
             doc->cache_w = doc->width;
             doc->cache_h = doc->height;
             doc->cache_active_layer = act;
+            doc->cache_block_lo = block_lo;
+            doc->cache_block_hi = block_hi;
             doc->cache_layer_count = doc->layer_count;
             doc->below_sig = bsig;
             doc->above_sig = asig;
-
-            /* Above-cache is exact & beneficial when >= 2 visible Normal layers sit above active */
-            int32_t vis_above = 0;
-            bool all_normal = true;
-            for (int32_t li = act + 1; li < doc->layer_count; li++) {
-                const AimLayer *l = doc->layers[li];
-                if (!l || !l->visible || l->opacity == 0) continue;
-                vis_above++;
-                if (l->blend_mode != AIM_BLEND_NORMAL) { all_normal = false; break; }
-            }
-            doc->above_can_cache = (vis_above >= 2 && all_normal);
+            doc->above_can_cache = can_cache_above_range(doc, block_hi);
         } else {
             if (bsig != doc->below_sig) {
                 if (doc->below_tile_valid) memset(doc->below_tile_valid, 0, tcnt);
@@ -1706,19 +1833,11 @@ AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool hal
             if (asig != doc->above_sig) {
                 if (doc->above_tile_state) memset(doc->above_tile_state, 0, tcnt);
                 doc->above_sig = asig;
-                int32_t vis_above = 0;
-                bool all_normal = true;
-                for (int32_t li = act + 1; li < doc->layer_count; li++) {
-                    const AimLayer *l = doc->layers[li];
-                    if (!l || !l->visible || l->opacity == 0) continue;
-                    vis_above++;
-                    if (l->blend_mode != AIM_BLEND_NORMAL) { all_normal = false; break; }
-                }
-                doc->above_can_cache = (vis_above >= 2 && all_normal);
+                doc->above_can_cache = can_cache_above_range(doc, block_hi);
             }
         }
 
-        if (act > 0) {
+        if (block_lo > 0) {
             if (!doc->below_cache) {
                 doc->below_cache = (AimPixel *)malloc(px_cnt * sizeof(AimPixel));
             }
@@ -1742,6 +1861,9 @@ AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool hal
     int32_t ty0 = r.y >> AIM_TILE_SHIFT;
     int32_t tx1 = (r.x + r.w - 1) >> AIM_TILE_SHIFT;
     int32_t ty1 = (r.y + r.h - 1) >> AIM_TILE_SHIFT;
+
+    /* 2 KB L1-cache-resident micro-tile buffer (32x16 RGBA) for multi-layer blending */
+    AimPixel l1_scratch[AIM_TILE_SIZE * AIM_L1_BAND_H];
 
     for (int32_t ty = ty0; ty <= ty1; ty++) {
         int32_t tile_y = ty << AIM_TILE_SHIFT;
@@ -1777,94 +1899,172 @@ AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool hal
                 }
             }
 
+            /* Lazily populate split-stack caches for this 32x32 tile once */
             if (use_split) {
-                /* 1. Seed tile from below_cache [0 .. act - 1] (or clear if act == 0) */
                 if (use_below) {
                     if (!doc->below_tile_valid[ti]) {
-                        composite_layer_range(doc->below_cache, doc->width, doc, 0, act,
+                        composite_layer_range(doc->below_cache, doc->width, doc, 0, block_lo,
                                               tr_full, ops, true);
                         doc->below_tile_valid[ti] = 1;
                         doc->cache_misses++;
                     } else {
                         doc->cache_hits++;
                     }
-                    for (int32_t y = tr.y; y < tr.y + tr.h; y += y_step) {
-                        AimPixel *dst_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)tr.x;
-                        const AimPixel *src_row = doc->below_cache + (size_t)y * (size_t)doc->width + (size_t)tr.x;
-                        memcpy(dst_row, src_row, (size_t)tr.w * sizeof(AimPixel));
-                    }
-                } else {
-                    composite_layer_range_ex(doc->composite, doc->width, doc, 0, act,
-                                             tr, ops, true, y_step);
                 }
-
-                /* 2. Blend active layer */
-                composite_layer_range_ex(doc->composite, doc->width, doc, act, act + 1,
-                                         tr, ops, false, y_step);
-
-                /* 3. Blend layers above active (using above_cache when >=2 Normal layers) */
-                if (act + 1 < doc->layer_count) {
-                    if (use_above) {
-                        if (doc->above_tile_state[ti] == 0) {
-                            composite_layer_range(doc->above_cache, doc->width, doc,
-                                                  act + 1, doc->layer_count, tr_full, ops, true);
-                            doc->above_tile_state[ti] =
-                                rect_is_transparent(doc->above_cache, doc->width, tr_full) ? 2 : 1;
-                        }
-                        if (doc->above_tile_state[ti] == 1) {
-                            for (int32_t y = tr.y; y < tr.y + tr.h; y += y_step) {
-                                AimPixel *dst_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)tr.x;
-                                const AimPixel *src_row = doc->above_cache + (size_t)y * (size_t)doc->width + (size_t)tr.x;
-                                ops->blend_row(dst_row, src_row, NULL, tr.w, AIM_BLEND_NORMAL, 255);
-                            }
-                        }
-                    } else {
-                        composite_layer_range_ex(doc->composite, doc->width, doc,
-                                                 act + 1, doc->layer_count, tr, ops, false, y_step);
-                    }
+                if (use_above && block_hi < doc->layer_count && doc->above_tile_state[ti] == 0) {
+                    composite_layer_range(doc->above_cache, doc->width, doc,
+                                          block_hi, doc->layer_count, tr_full, ops, true);
+                    doc->above_tile_state[ti] =
+                        rect_is_transparent(doc->above_cache, doc->width, tr_full) ? 2 : 1;
                 }
-            } else {
-                composite_layer_range_ex(doc->composite, doc->width, doc, 0, doc->layer_count,
-                                         tr, ops, true, y_step);
             }
 
-            /* 4. Update display buffer for this tile only (+ Quick Mask rubylith tint) */
-            for (int32_t y = tr.y; y < tr.y + tr.h; y += y_step) {
-                const AimPixel *comp_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)tr.x;
-                AimPixel *disp_row = doc->display + (size_t)y * (size_t)doc->width + (size_t)tr.x;
-                if (doc->show_checkerboard) {
-                    ops->composite_checker_row(disp_row, comp_row, tr.w, tr.x, y);
-                } else {
-                    for (int32_t x = 0; x < tr.w; x++) disp_row[x] = doc->backdrop_color;
-                    ops->blend_row(disp_row, comp_row, NULL, tr.w, AIM_BLEND_NORMAL, 255);
+            /* Fast direct path when split-cache reduces this tile to 1 active layer
+             * (avoids extra scratch->composite copy), else use 2 KB L1 micro-bands
+             * so multi-layer blending never thrashes Fast RAM. */
+            bool has_above_work = (block_hi < doc->layer_count) &&
+                                  (!use_above || doc->above_tile_state[ti] == 1);
+            bool direct_fast = use_split && use_below &&
+                               (block_hi - block_lo == 1) && !has_above_work;
+
+            if (direct_fast) {
+                for (int32_t y = tr.y; y < tr.y + tr.h; y += y_step) {
+                    AimPixel *dst_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)tr.x;
+                    const AimPixel *src_row = doc->below_cache + (size_t)y * (size_t)doc->width + (size_t)tr.x;
+                    memcpy(dst_row, src_row, (size_t)tr.w * sizeof(AimPixel));
                 }
-                if (doc->quick_mask && doc->sel_mask) {
-                    const uint8_t *qm = doc->sel_mask + (size_t)y * (size_t)doc->width + (size_t)tr.x;
-                    for (int32_t x = 0; x < tr.w; x++) {
-                        uint32_t masked = 255U - (uint32_t)qm[x];
-                        if (masked > 0U) {
-                            uint32_t ta = div255_doc(masked * 140U);
-                            uint32_t inv = 255U - ta;
-                            disp_row[x].r = (uint8_t)div255_doc(220U * ta + disp_row[x].r * inv);
-                            disp_row[x].g = (uint8_t)div255_doc( 28U * ta + disp_row[x].g * inv);
-                            disp_row[x].b = (uint8_t)div255_doc( 36U * ta + disp_row[x].b * inv);
+                composite_single_layer_ex(doc->composite, doc->width, 0, 0,
+                                          doc, block_lo, tr, ops, y_step);
+
+                for (int32_t y = tr.y; y < tr.y + tr.h; y += y_step) {
+                    const AimPixel *comp_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)tr.x;
+                    AimPixel *disp_row = doc->display + (size_t)y * (size_t)doc->width + (size_t)tr.x;
+                    if (doc->show_checkerboard) {
+                        ops->composite_checker_row(disp_row, comp_row, tr.w, tr.x, y);
+                    } else {
+                        for (int32_t x = 0; x < tr.w; x++) disp_row[x] = doc->backdrop_color;
+                        ops->blend_row(disp_row, comp_row, NULL, tr.w, AIM_BLEND_NORMAL, 255);
+                    }
+                    if (doc->quick_mask && doc->sel_mask) {
+                        const uint8_t *qm = doc->sel_mask + (size_t)y * (size_t)doc->width + (size_t)tr.x;
+                        for (int32_t x = 0; x < tr.w; x++) {
+                            uint32_t masked = 255U - (uint32_t)qm[x];
+                            if (masked > 0U) {
+                                uint32_t ta = div255_doc(masked * 140U);
+                                uint32_t inv = 255U - ta;
+                                disp_row[x].r = (uint8_t)div255_doc(220U * ta + disp_row[x].r * inv);
+                                disp_row[x].g = (uint8_t)div255_doc( 28U * ta + disp_row[x].g * inv);
+                                disp_row[x].b = (uint8_t)div255_doc( 36U * ta + disp_row[x].b * inv);
+                            }
                         }
                     }
-                }
-                if (doc->native_display) {
-                    uint8_t *nrow = doc->native_display + (size_t)y * (size_t)doc->native_stride
-                                  + (size_t)tr.x * (size_t)doc->native_bpp;
-                    aim_pack_rgba_row(nrow, disp_row, tr.w, doc->native_fmt);
-                }
-                if (y_step == 2 && y + 1 < tr.y + tr.h) {
-                    AimPixel *next_disp = doc->display + (size_t)(y + 1) * (size_t)doc->width + (size_t)tr.x;
-                    memcpy(next_disp, disp_row, (size_t)tr.w * sizeof(AimPixel));
                     if (doc->native_display) {
                         uint8_t *nrow = doc->native_display + (size_t)y * (size_t)doc->native_stride
                                       + (size_t)tr.x * (size_t)doc->native_bpp;
-                        uint8_t *next_nrow = doc->native_display + (size_t)(y + 1) * (size_t)doc->native_stride
-                                           + (size_t)tr.x * (size_t)doc->native_bpp;
-                        memcpy(next_nrow, nrow, (size_t)tr.w * (size_t)doc->native_bpp);
+                        aim_pack_rgba_row(nrow, disp_row, tr.w, doc->native_fmt);
+                    }
+                    if (y_step == 2 && y + 1 < tr.y + tr.h) {
+                        AimPixel *next_comp = doc->composite + (size_t)(y + 1) * (size_t)doc->width + (size_t)tr.x;
+                        AimPixel *next_disp = doc->display + (size_t)(y + 1) * (size_t)doc->width + (size_t)tr.x;
+                        memcpy(next_comp, comp_row, (size_t)tr.w * sizeof(AimPixel));
+                        memcpy(next_disp, disp_row, (size_t)tr.w * sizeof(AimPixel));
+                        if (doc->native_display) {
+                            uint8_t *nrow = doc->native_display + (size_t)y * (size_t)doc->native_stride
+                                          + (size_t)tr.x * (size_t)doc->native_bpp;
+                            uint8_t *next_nrow = doc->native_display + (size_t)(y + 1) * (size_t)doc->native_stride
+                                               + (size_t)tr.x * (size_t)doc->native_bpp;
+                            memcpy(next_nrow, nrow, (size_t)tr.w * (size_t)doc->native_bpp);
+                        }
+                    }
+                }
+            } else {
+                /* Composite in 32x16 (2 KB) L1-resident bands so intermediate blends never touch Fast RAM */
+                for (int32_t by = tr.y; by < tr.y + tr.h; by += AIM_L1_BAND_H) {
+                    int32_t bh = (tr.y + tr.h) - by;
+                    if (bh > AIM_L1_BAND_H) bh = AIM_L1_BAND_H;
+                    AimRect sub = aim_rect_make(tr.x, by, tr.w, bh);
+                    int32_t sw = sub.w;
+
+                    if (use_split) {
+                        if (use_below) {
+                            for (int32_t y = sub.y; y < sub.y + sub.h; y += y_step) {
+                                AimPixel *drow = l1_scratch + (size_t)(y - sub.y) * (size_t)sw;
+                                const AimPixel *srow = doc->below_cache + (size_t)y * (size_t)doc->width + (size_t)sub.x;
+                                memcpy(drow, srow, (size_t)sw * sizeof(AimPixel));
+                            }
+                        } else {
+                            composite_layer_range_ex(l1_scratch, sw, sub.x, sub.y, doc,
+                                                     0, block_lo, sub, ops, true, y_step);
+                        }
+
+                        /* Active dependency block [block_lo .. block_hi) */
+                        composite_layer_range_ex(l1_scratch, sw, sub.x, sub.y, doc,
+                                                 block_lo, block_hi, sub, ops, false, y_step);
+
+                        /* Layers above active block [block_hi .. layer_count) */
+                        if (block_hi < doc->layer_count) {
+                            if (use_above) {
+                                if (doc->above_tile_state[ti] == 1) {
+                                    for (int32_t y = sub.y; y < sub.y + sub.h; y += y_step) {
+                                        AimPixel *drow = l1_scratch + (size_t)(y - sub.y) * (size_t)sw;
+                                        const AimPixel *srow = doc->above_cache + (size_t)y * (size_t)doc->width + (size_t)sub.x;
+                                        ops->blend_row(drow, srow, NULL, sw, AIM_BLEND_NORMAL, 255);
+                                    }
+                                }
+                            } else {
+                                composite_layer_range_ex(l1_scratch, sw, sub.x, sub.y, doc,
+                                                         block_hi, doc->layer_count, sub, ops, false, y_step);
+                            }
+                        }
+                    } else {
+                        composite_layer_range_ex(l1_scratch, sw, sub.x, sub.y, doc,
+                                                 0, doc->layer_count, sub, ops, true, y_step);
+                    }
+
+                    /* Flush L1 micro-band once to composite, display, and native_display */
+                    for (int32_t y = sub.y; y < sub.y + sub.h; y += y_step) {
+                        const AimPixel *src_row = l1_scratch + (size_t)(y - sub.y) * (size_t)sw;
+                        AimPixel *comp_row = doc->composite + (size_t)y * (size_t)doc->width + (size_t)sub.x;
+                        memcpy(comp_row, src_row, (size_t)sw * sizeof(AimPixel));
+
+                        AimPixel *disp_row = doc->display + (size_t)y * (size_t)doc->width + (size_t)sub.x;
+                        if (doc->show_checkerboard) {
+                            ops->composite_checker_row(disp_row, src_row, sw, sub.x, y);
+                        } else {
+                            for (int32_t x = 0; x < sw; x++) disp_row[x] = doc->backdrop_color;
+                            ops->blend_row(disp_row, src_row, NULL, sw, AIM_BLEND_NORMAL, 255);
+                        }
+                        if (doc->quick_mask && doc->sel_mask) {
+                            const uint8_t *qm = doc->sel_mask + (size_t)y * (size_t)doc->width + (size_t)sub.x;
+                            for (int32_t x = 0; x < sw; x++) {
+                                uint32_t masked = 255U - (uint32_t)qm[x];
+                                if (masked > 0U) {
+                                    uint32_t ta = div255_doc(masked * 140U);
+                                    uint32_t inv = 255U - ta;
+                                    disp_row[x].r = (uint8_t)div255_doc(220U * ta + disp_row[x].r * inv);
+                                    disp_row[x].g = (uint8_t)div255_doc( 28U * ta + disp_row[x].g * inv);
+                                    disp_row[x].b = (uint8_t)div255_doc( 36U * ta + disp_row[x].b * inv);
+                                }
+                            }
+                        }
+                        if (doc->native_display) {
+                            uint8_t *nrow = doc->native_display + (size_t)y * (size_t)doc->native_stride
+                                          + (size_t)sub.x * (size_t)doc->native_bpp;
+                            aim_pack_rgba_row(nrow, disp_row, sw, doc->native_fmt);
+                        }
+                        if (y_step == 2 && y + 1 < sub.y + sub.h) {
+                            AimPixel *next_comp = doc->composite + (size_t)(y + 1) * (size_t)doc->width + (size_t)sub.x;
+                            AimPixel *next_disp = doc->display + (size_t)(y + 1) * (size_t)doc->width + (size_t)sub.x;
+                            memcpy(next_comp, src_row, (size_t)sw * sizeof(AimPixel));
+                            memcpy(next_disp, disp_row, (size_t)sw * sizeof(AimPixel));
+                            if (doc->native_display) {
+                                uint8_t *nrow = doc->native_display + (size_t)y * (size_t)doc->native_stride
+                                              + (size_t)sub.x * (size_t)doc->native_bpp;
+                                uint8_t *next_nrow = doc->native_display + (size_t)(y + 1) * (size_t)doc->native_stride
+                                                   + (size_t)sub.x * (size_t)doc->native_bpp;
+                                memcpy(next_nrow, nrow, (size_t)sw * (size_t)doc->native_bpp);
+                            }
+                        }
                     }
                 }
             }
@@ -2715,6 +2915,7 @@ bool aim_doc_undo(AimDocument *doc) {
         bool ok = rle_decompress(&e->before_rle, (uint8_t *)tmp, sizeof(AimPixel));
         if (ok) {
             restore_layer_rect(doc->layers[e->layer_index], e->rect, tmp);
+            aim_layer_occ_invalidate_rect(doc->layers[e->layer_index], e->rect);
             if (e->layer_index != doc->active_layer) aim_doc_invalidate_caches(doc);
             aim_doc_mark_dirty(doc, e->rect);
         }

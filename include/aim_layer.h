@@ -3,6 +3,9 @@
 
 #include "aim_types.h"
 
+#define AIM_OCC_TILE_SIZE  32
+#define AIM_OCC_TILE_SHIFT 5
+
 typedef struct AimLayer {
     char name[AIM_LAYER_NAME_LEN];
     int32_t width;
@@ -42,6 +45,11 @@ typedef struct AimLayer {
     int32_t adj_p0;          /* BC: brightness | HSL: hue | Levels: in_black */
     int32_t adj_p1;          /* BC: contrast   | HSL: sat | Levels: in_white */
     int32_t adj_p2;          /* HSL: light     | Levels: gamma_x100 */
+
+    /* Sparse 32x32 local tile occupancy map (0=empty, 1=non-empty, 2=unknown) */
+    int32_t occ_cols;
+    int32_t occ_rows;
+    uint8_t *occ_tiles;
 } AimLayer;
 
 AimLayer *aim_layer_create(const char *name, int32_t w, int32_t h, AimPixel fill);
@@ -63,5 +71,10 @@ bool aim_layer_apply_mask(AimLayer *layer);
 void aim_layer_invert_mask(AimLayer *layer);
 bool aim_layer_get_mask(const AimLayer *layer, int32_t doc_x, int32_t doc_y, uint8_t *out);
 void aim_layer_set_mask(AimLayer *layer, int32_t doc_x, int32_t doc_y, uint8_t val);
+
+/* Sparse 32x32 tile occupancy helpers (Module 8.2) */
+void aim_layer_occ_invalidate_all(AimLayer *layer);
+void aim_layer_occ_invalidate_rect(AimLayer *layer, AimRect doc_rect);
+bool aim_layer_rect_has_pixels(AimLayer *layer, AimRect doc_rect);
 
 #endif /* AIM_LAYER_H */

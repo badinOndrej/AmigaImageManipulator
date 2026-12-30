@@ -33,6 +33,11 @@ AimLayer *aim_layer_create(const char *name, int32_t w, int32_t h, AimPixel fill
     layer->mask_enabled = false;
     layer->editing_mask = false;
 
+    layer->occ_cols = (w + AIM_OCC_TILE_SIZE - 1) >> AIM_OCC_TILE_SHIFT;
+    layer->occ_rows = (h + AIM_OCC_TILE_SIZE - 1) >> AIM_OCC_TILE_SHIFT;
+    size_t occ_cnt = (size_t)layer->occ_cols * (size_t)layer->occ_rows;
+    layer->occ_tiles = (uint8_t *)malloc(occ_cnt > 0 ? occ_cnt : 1U);
+
     aim_layer_fill(layer, fill);
     return layer;
 }
@@ -70,6 +75,14 @@ AimLayer *aim_layer_clone(const AimLayer *src, const char *new_name) {
     copy->adj_p2          = src->adj_p2;
     size_t count = (size_t)src->width * (size_t)src->height;
     memcpy(copy->pixels, src->pixels, count * sizeof(AimPixel));
+    if (copy->occ_tiles) {
+        size_t occ_cnt = (size_t)copy->occ_cols * (size_t)copy->occ_rows;
+        if (src->occ_tiles && src->occ_cols == copy->occ_cols && src->occ_rows == copy->occ_rows) {
+            memcpy(copy->occ_tiles, src->occ_tiles, occ_cnt);
+        } else {
+            memset(copy->occ_tiles, 2, occ_cnt);
+        }
+    }
     if (src->mask) {
         copy->mask = (uint8_t *)malloc(count);
         if (!copy->mask) {
@@ -85,6 +98,7 @@ void aim_layer_destroy(AimLayer *layer) {
     if (!layer) return;
     free(layer->pixels);
     free(layer->mask);
+    free(layer->occ_tiles);
     free(layer);
 }
 
@@ -102,6 +116,10 @@ void aim_layer_fill(AimLayer *layer, AimPixel color) {
         for (size_t i = 0; i < count; i++) {
             layer->pixels[i] = color;
         }
+    }
+    if (layer->occ_tiles && layer->occ_cols > 0 && layer->occ_rows > 0) {
+        memset(layer->occ_tiles, color.a == 0 ? 0 : 1,
+               (size_t)layer->occ_cols * (size_t)layer->occ_rows);
     }
 }
 
@@ -124,6 +142,7 @@ void aim_layer_fill_rect(AimLayer *layer, AimRect rect, AimPixel color) {
             }
         }
     }
+    aim_layer_occ_invalidate_rect(layer, rect);
 }
 
 void aim_layer_clear(AimLayer *layer) {
@@ -152,6 +171,14 @@ void aim_layer_set_pixel(AimLayer *layer, int32_t doc_x, int32_t doc_y, AimPixel
         dst->b = color.b;
     } else {
         *dst = color;
+        if (layer->occ_tiles) {
+            int32_t tx = lx >> AIM_OCC_TILE_SHIFT;
+            int32_t ty = ly >> AIM_OCC_TILE_SHIFT;
+            if (tx >= 0 && tx < layer->occ_cols && ty >= 0 && ty < layer->occ_rows) {
+                layer->occ_tiles[(size_t)ty * (size_t)layer->occ_cols + (size_t)tx] =
+                    (color.a > 0) ? 1 : 2;
+            }
+        }
     }
 }
 
@@ -185,6 +212,7 @@ bool aim_layer_apply_mask(AimLayer *layer) {
         }
     }
     aim_layer_remove_mask(layer);
+    aim_layer_occ_invalidate_all(layer);
     return true;
 }
 
@@ -211,4 +239,98 @@ void aim_layer_set_mask(AimLayer *layer, int32_t doc_x, int32_t doc_y, uint8_t v
     int32_t ly = doc_y - layer->offset_y;
     if (lx < 0 || ly < 0 || lx >= layer->width || ly >= layer->height) return;
     layer->mask[(size_t)ly * (size_t)layer->width + (size_t)lx] = val;
+}
+
+/* ---------- Sparse 32x32 Local Tile Occupancy Map (Module 8.2) ---------- */
+
+void aim_layer_occ_invalidate_all(AimLayer *layer) {
+    if (!layer) return;
+    int32_t cols = (layer->width  + AIM_OCC_TILE_SIZE - 1) >> AIM_OCC_TILE_SHIFT;
+    int32_t rows = (layer->height + AIM_OCC_TILE_SIZE - 1) >> AIM_OCC_TILE_SHIFT;
+    if (cols <= 0 || rows <= 0) return;
+    size_t cnt = (size_t)cols * (size_t)rows;
+    if (!layer->occ_tiles || layer->occ_cols != cols || layer->occ_rows != rows) {
+        free(layer->occ_tiles);
+        layer->occ_tiles = (uint8_t *)malloc(cnt);
+        layer->occ_cols  = layer->occ_tiles ? cols : 0;
+        layer->occ_rows  = layer->occ_tiles ? rows : 0;
+    }
+    if (layer->occ_tiles) {
+        memset(layer->occ_tiles, 2, cnt);
+    }
+}
+
+void aim_layer_occ_invalidate_rect(AimLayer *layer, AimRect doc_rect) {
+    if (!layer || !layer->occ_tiles || layer->occ_cols <= 0 || layer->occ_rows <= 0) return;
+    int32_t cols = (layer->width  + AIM_OCC_TILE_SIZE - 1) >> AIM_OCC_TILE_SHIFT;
+    int32_t rows = (layer->height + AIM_OCC_TILE_SIZE - 1) >> AIM_OCC_TILE_SHIFT;
+    if (cols != layer->occ_cols || rows != layer->occ_rows) {
+        aim_layer_occ_invalidate_all(layer);
+        return;
+    }
+    AimRect loc = aim_rect_clip(aim_rect_make(doc_rect.x - layer->offset_x,
+                                              doc_rect.y - layer->offset_y,
+                                              doc_rect.w, doc_rect.h),
+                                layer->width, layer->height);
+    if (aim_rect_empty(loc)) return;
+    int32_t tx0 = loc.x >> AIM_OCC_TILE_SHIFT;
+    int32_t ty0 = loc.y >> AIM_OCC_TILE_SHIFT;
+    int32_t tx1 = (loc.x + loc.w - 1) >> AIM_OCC_TILE_SHIFT;
+    int32_t ty1 = (loc.y + loc.h - 1) >> AIM_OCC_TILE_SHIFT;
+    for (int32_t ty = ty0; ty <= ty1; ty++) {
+        memset(layer->occ_tiles + (size_t)ty * (size_t)layer->occ_cols + (size_t)tx0,
+               2, (size_t)(tx1 - tx0 + 1));
+    }
+}
+
+static bool scan_local_tile_non_empty(const AimLayer *layer, int32_t tx, int32_t ty) {
+    int32_t x0 = tx << AIM_OCC_TILE_SHIFT;
+    int32_t y0 = ty << AIM_OCC_TILE_SHIFT;
+    int32_t x1 = x0 + AIM_OCC_TILE_SIZE;
+    int32_t y1 = y0 + AIM_OCC_TILE_SIZE;
+    if (x1 > layer->width)  x1 = layer->width;
+    if (y1 > layer->height) y1 = layer->height;
+    for (int32_t y = y0; y < y1; y++) {
+        const AimPixel *row = layer->pixels + (size_t)y * (size_t)layer->width;
+        for (int32_t x = x0; x < x1; x++) {
+            if (row[x].a != 0U) return true;
+        }
+    }
+    return false;
+}
+
+bool aim_layer_rect_has_pixels(AimLayer *layer, AimRect doc_rect) {
+    if (!layer || !layer->pixels) return false;
+    if (!layer->occ_tiles || layer->occ_cols <= 0 || layer->occ_rows <= 0) return true;
+    int32_t cols = (layer->width  + AIM_OCC_TILE_SIZE - 1) >> AIM_OCC_TILE_SHIFT;
+    int32_t rows = (layer->height + AIM_OCC_TILE_SIZE - 1) >> AIM_OCC_TILE_SHIFT;
+    if (cols != layer->occ_cols || rows != layer->occ_rows) {
+        aim_layer_occ_invalidate_all(layer);
+        if (!layer->occ_tiles) return true;
+    }
+
+    AimRect loc = aim_rect_clip(aim_rect_make(doc_rect.x - layer->offset_x,
+                                              doc_rect.y - layer->offset_y,
+                                              doc_rect.w, doc_rect.h),
+                                layer->width, layer->height);
+    if (aim_rect_empty(loc)) return false;
+
+    int32_t tx0 = loc.x >> AIM_OCC_TILE_SHIFT;
+    int32_t ty0 = loc.y >> AIM_OCC_TILE_SHIFT;
+    int32_t tx1 = (loc.x + loc.w - 1) >> AIM_OCC_TILE_SHIFT;
+    int32_t ty1 = (loc.y + loc.h - 1) >> AIM_OCC_TILE_SHIFT;
+
+    for (int32_t ty = ty0; ty <= ty1; ty++) {
+        uint8_t *orow = layer->occ_tiles + (size_t)ty * (size_t)layer->occ_cols;
+        for (int32_t tx = tx0; tx <= tx1; tx++) {
+            uint8_t st = orow[tx];
+            if (st == 1) return true;
+            if (st == 2) {
+                bool has = scan_local_tile_non_empty(layer, tx, ty);
+                orow[tx] = has ? 1 : 0;
+                if (has) return true;
+            }
+        }
+    }
+    return false;
 }

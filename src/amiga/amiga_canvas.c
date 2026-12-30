@@ -1792,6 +1792,7 @@ void amiga_canvas_update_overlay(AmigaApp *app) {
     struct Window *win = app->win_canvas;
     if (!win) return;
     erase_overlay(app);
+    if (app->panning) return;
 
     int32_t ox, oy, vw, vh;
     amiga_canvas_viewport_rect(app, win, &ox, &oy, &vw, &vh);
