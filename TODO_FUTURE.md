@@ -1,6 +1,6 @@
-# AIM — Feature Roadmap (v2.0.0 & Post-v2.0.0)
+# AIM — Feature Roadmap (v2.1.0)
 
-Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM v1.1.0** (see [TODO.md](TODO.md)), Modules 1–4 shipped in **AIM v1.5.0**, Modules 5–7 shipped in **AIM v2.0.0**, and Module 8 tracks post-v2.0.0 deep performance work targeting smoother usability on real 68040/68060 + RTG hardware.
+Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM v1.1.0** (see [TODO.md](TODO.md)), Modules 1–4 shipped in **AIM v1.5.0**, Modules 5–7 shipped in **AIM v2.0.0**, and Module 8 shipped in **AIM v2.1.0** targeting smoother usability on real 68040/68060 + RTG hardware.
 
 ---
 
@@ -105,4 +105,5 @@ Target: substantially lower Fast RAM and Zorro/RTG bus pressure to improve inter
 - [x] **`IDCMP_MOUSEMOVE` Event Coalescing**: Drain queued mouse-move events across the canvas port (coalescing Pan/Move/Crop/Hover to the latest coordinate while recording every intermediate brush stroke segment and flushing once per burst), floating studio panels (`shared_port`: Layer Opacity, Navigator drag, Color Wheel, Tool sliders), and interactive Filter / Levels / Curves dialogs so slow CPUs never accumulate input lag.
 - [x] **Half-Resolution Working Proxy When Zoomed Out (≤ 50%)**: Added a true 2×2 half-resolution compositor path (`aim_doc_composite_viewport_ex`, ~4× fewer pixels blended/checkerboarded/RTG-packed per tile) active during interactive drags, Layer Opacity scrubs, and brush strokes when zoomed out ≤ 50%, automatically refined to crisp full-resolution on mouse-up (`amiga_canvas_refine_draft`).
 - [x] **Viewport-Clipped Lazy Compositing**: Switched document open (`amiga_mdi_open_doc`), `aim_doc_set_native_format`, and `amiga_canvas_flush_dirty` to strictly composite/pack only dirty 32×32 tiles intersecting the visible window viewport, deferring off-screen dirty tiles in `tile_dirty[]` until scrolled into view, displayed in Navigator, or saved/exported.
-- [x] **Deferred Layer & Navigator Thumbnail Updates**: Debounced layer-list and Navigator thumbnail refreshes (`amiga_defer_thumbs`) to an idle `IDCMP_INTUITICKS` tick (~200 ms after mouse-up) so consecutive edits never stall waiting for thumbnail regeneration.
+- [x] **Deferred Layer & Navigator Thumbnail Updates**: Debounced single-row layer thumbnail (`amiga_panels_refresh_active_thumb`) and Navigator refreshes (`amiga_defer_thumbs`) to idle `IDCMP_INTUITICKS` ticks (~800 ms after mouse-up, pushed out on new `SELECTDOWN`) so consecutive strokes never stall waiting for thumbnail regeneration.
+- [x] **Lazy 32×32 Tile-Backed Brush Undo, Smooth Curve Interpolation & Live Drag Preview Toggle**: Brush strokes snapshot only touched 32×32 tiles (`aim_doc_undo_begin_lazy_region`), interpolate fast mouse moves with C1 quadratic Bézier midpoints (`stroke_smooth_to`), draw the brush cursor via 8-way symmetric 16-segment hardware lines (also avoiding Amiberry-Lite's AArch64 JIT negative-index wraparound bug), and provide a persistent `Live Drag Preview` toggle (`Engine -> Toggle Live Drag Preview` + checkbox in all filter/Levels/Curves dialogs).

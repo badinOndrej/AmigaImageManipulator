@@ -27,7 +27,7 @@
 #include <string.h>
 #include <ctype.h>
 
-const char g_amiga_ver[] = "$VER: AIM " AIM_VERSION_STR " (30.12.2026) Amiga Image Manipulator RTG";
+const char g_amiga_ver[] = "$VER: AIM " AIM_VERSION_STR " (31.12.2026) Amiga Image Manipulator RTG";
 
 /* Request automatic 64 KB stack via libnix swapstack so launching from a
  * default 4 KB Workbench icon or Shell never overflows the stack! */

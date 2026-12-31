@@ -1,14 +1,14 @@
 @database AIM.guide
 @master AIM.guide
-@$VER: AIM.guide 2.0 (30.12.2026)
+@$VER: AIM.guide 2.1 (31.12.2026)
 @author "AIM Contributors"
-@remark "Complete AmigaGuide User Manual for AIM -- Amiga Image Manipulator v2.0.0"
+@remark "Complete AmigaGuide User Manual for AIM -- Amiga Image Manipulator v2.1.0"
 
-@node Main "AIM -- Amiga Image Manipulator v2.0.0"
+@node Main "AIM -- Amiga Image Manipulator v2.1.0"
 @next Overview
 
                   @{b}=========================================@{ub}
-                  @{b}   AIM -- Amiga Image Manipulator 2.0.0  @{ub}
+                  @{b}   AIM -- Amiga Image Manipulator 2.1.0  @{ub}
                   @{b}=========================================@{ub}
          Photoshop-Class Multi-Layer 32-Bit RGBA RTG Paint & Compositor
                    for AmigaOS 3.0+ with Optional 68881+ FPU
@@ -51,7 +51,7 @@ editor engineered specifically for @{b}AmigaOS 3.0+ RTG systems@{ub} using
 CyberGraphX or Picasso96, with zero external GUI library dependencies (pure
 Intuition + GadTools + CyberGraphX).
 
-@{b}What Makes AIM 2.0.0 Special:@{ub}
+@{b}What Makes AIM 2.1.0 Special:@{ub}
  * True 32-bit RGBA compositing (up to 64 layers, 12 Photoshop blend modes,
    8-bit alpha masks, collapsible Layer Groups, Clipping Masks, and live
    Non-Destructive Adjustment Layers).
@@ -729,22 +729,35 @@ multiple instances run). Ensure @{b}SYS:System/RexxMast@{ub} is running first.
 @{b}13. 68020/FPU MATH ENGINE & PERFORMANCE TUNING@{ub}
 ===========================================================================
 
-@{b}Strict Dual-Backend Architecture (AimMathOps):@{ub}
- * All core and Amiga UI code compiles with @{i}-m68020 -msoft-float@{ui} so
-   FPU-less 68020/030/040LC/060LC machines NEVER hit an Line-F FPU trap.
- * Only @{i}aim_math_fpu.c@{ui} compiles with @{i}-m68020 -m68881@{ui}, emitting strictly
-   hardware-native instructions (@{i}fadd/fsub/fmul/fdiv/fsqrt@{ui}) with zero
-   emulated 68040/060 FPSP transcendental traps!
+@{b}Strict Dual-Backend Architecture (AimMathOps, -m68020-60):@{ub}
+ * All core and Amiga UI code compiles with @{i}-m68020-60 -msoft-float@{ui} so
+   FPU-less 68020/030/040LC/060LC machines NEVER hit a Line-F FPU trap,
+   and 68060 CPUs hit zero 64-bit integer ISP traps.
+ * Only @{i}aim_math_fpu.c@{ui} compiles with @{i}-m68020-60 -m68881@{ui}, emitting
+   strictly hardware-native FPU instructions with zero 68040/060 FPSP
+   emulated traps!
  * Hand-tuned pure @{b}68020 Assembly@{ub} (@{i}aim_math_m68k.S@{ui}) accelerates Normal
-   blending, Multiply blending, and checkerboard compositing with 0-LSB
-   bit-exact accuracy.
+   blending (opaque, variable-opacity & masked), brush dab stamping,
+   Multiply blending, checkerboard compositing, and RTG pixel packing with
+   zero divisions and 0-LSB bit-exact accuracy.
 
-@{b}Split-Stack Composite Cache & 64x64 Tiled Dirty Compositor:@{ub}
- * Editing one layer inside a 10-layer document caches flattened 64x64
-   tiles below and above the active layer, so brush strokes and moves only
-   re-blend the touched tiles (typically 5x-10x faster!).
- * View live cache hits/misses, FPU status, and Undo RAM usage anytime in
-   @{i}Engine -> CPU / FPU / RAM Info...@{ui}.
+@{b}Native RTG Blitting, L1 Micro-Tiles & Interactive Tuning:@{ub}
+ * @{b}32x32 L1 Micro-Tile Compositor@{ub}: Uses 2 KB L1-resident scratch bands,
+   per-layer 32x32 sparse occupancy skip, and split-stack caching (even
+   with Layer Groups, Clipping Masks, and Adjustment Layers), plus
+   viewport-clipped lazy compositing and 2x2 half-res proxy (<=50% zoom).
+ * @{i}Engine -> Toggle Native RTG Blit@{ui}: Packs tiles directly into the
+   screen's native CGX/P96 pixel format (13 formats) and enables hardware
+   VRAM @{i}ClipBlit@{ui} panning.
+ * @{i}Engine -> Toggle Live Drag Preview@{ui} (also a checkbox inside every
+   filter/Levels/Curves dialog): Off by default for smooth slider drags on
+   slower 68040/060 CPUs (snaps to preview on release); toggle ON on fast
+   PiStorm/JIT setups for continuous real-time drag updates.
+ * @{b}Lazy 32x32 Tile Brush Undo & Smooth Curves@{ub}: Brush strokes snapshot
+   only touched 32x32 tiles and use C1 quadratic Bezier midpoint smoothing
+   with deferred idle thumbnail refreshes.
+ * View live cache hits/misses, RTG format, FPU status, and Undo RAM usage
+   anytime in @{i}Engine -> CPU / FPU / RAM Info...@{ui}.
 
 @{b}Undo Fast RAM Budget & T: Disk Swap:@{ub}
  * All Undo steps use PackBits RLE compression (typically 5x-50x smaller
@@ -822,6 +835,27 @@ multiple instances run). Ensure @{b}SYS:System/RexxMast@{ub} is running first.
 
 @{b}15. RELEASE HISTORY, CREDITS & LICENSE@{ub}
 ===========================================================================
+
+@{b}AIM v2.1.0 (31.12.2026) -- Deep 68040/060 & RTG Performance Release:@{ub}
+ * RTG Blitter & Native Pixel Format: Screen-native RTG pixel packing
+   across 13 CGX/P96 formats + hardware VRAM ClipBlit panning (toggleable
+   via Engine -> Toggle Native RTG Blit).
+ * L1 Cache & Compositor Bandwidth: 32x32 L1 micro-tile compositor with
+   2 KB scratch bands, per-layer 32x32 sparse occupancy skipping, split-
+   stack caching across Layer Groups/Clipping/Adjustment layers, and
+   zero-division 16-bit reciprocal LUT in semi-transparent SrcOver.
+ * 68040/060 CPU & ASM Tuning: Single -m68020-60 build with 0 FPSP/ISP
+   traps (eliminated 176 040/060 FPU traps), expanded 68020 ASM kernels
+   (variable-opacity/masked Normal blend, brush dab stamper, RTG packers),
+   symmetric pure-32-bit true Gaussian blur (~5.7x faster), and hybrid
+   FPU/INT dispatch.
+ * Interactive Responsiveness: Native WA_BusyPointer wait indicators +
+   status/title progress banners, IDCMP_MOUSEMOVE coalescing, true 2x2
+   half-res proxy (<=50% zoom), viewport-clipped lazy compositing, lazy
+   32x32 tile-backed brush undo, deferred idle thumbnails, C1 quadratic
+   Bezier brush curve smoothing, and persistent Live Drag Preview toggle.
+ * Compatibility: Rewrote brush cursor circle via 8-way symmetry to avoid
+   a negative-indexed AArch64 JIT wraparound bug in Amiberry-Lite.
 
 @{b}AIM v2.0.0 (30.12.2026) -- Major Feature Release:@{ub}
  * Transforms & Filters: Interactive 4-corner Free Transform/Perspective
