@@ -1433,26 +1433,26 @@ static void blit_doc_rect(AmigaApp *app, AimRect r) {
 static void draw_circle_outline(struct RastPort *rp, int32_t cx, int32_t cy, int32_t r,
                                 int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y) {
     if (r < 1) return;
-    /* Fast 16-segment polygon using RTG 2D hardware Move()/Draw() lines instead of 80+ WritePixel() locks! */
-    static const int16_t C16[17] = {
-         256,  237,  181,   98,    0,  -98, -181, -237,
-        -256, -237, -181,  -98,    0,   98,  181,  237,  256
+    /* Fast 16-segment polygon using RTG 2D hardware Move()/Draw() lines instead of 80+ WritePixel() locks.
+     * Uses 8-way symmetry (only 3 multiplies total, zero static LUTs -> also avoids GCC emitting
+     * negative-indexed 32-bit displacement @(end, -i*2) that trips Amiberry-Lite's AArch64 JIT). */
+    int32_t a = (r * 237 + 128) >> 8; /* r * cos(22.5 deg) */
+    int32_t b = (r * 181 + 128) >> 8; /* r * cos(45.0 deg) */
+    int32_t c = (r *  98 + 128) >> 8; /* r * cos(67.5 deg) */
+    const int32_t pts[17][2] = {
+        { cx + r, cy     }, { cx + a, cy + c }, { cx + b, cy + b }, { cx + c, cy + a },
+        { cx,     cy + r }, { cx - c, cy + a }, { cx - b, cy + b }, { cx - a, cy + c },
+        { cx - r, cy     }, { cx - a, cy - c }, { cx - b, cy - b }, { cx - c, cy - a },
+        { cx,     cy - r }, { cx + c, cy - a }, { cx + b, cy - b }, { cx + a, cy - c },
+        { cx + r, cy     }
     };
-    static const int16_t S16[17] = {
-           0,   98,  181,  237,  256,  237,  181,   98,
-           0,  -98, -181, -237, -256, -237, -181,  -98,    0
-    };
-    int32_t px0 = cx + ((r * C16[0] + 128) >> 8);
-    int32_t py0 = cy + ((r * S16[0] + 128) >> 8);
-    for (int i = 1; i <= 16; i++) {
-        int32_t px1 = cx + ((r * C16[i] + 128) >> 8);
-        int32_t py1 = cy + ((r * S16[i] + 128) >> 8);
+    for (int i = 0; i < 16; i++) {
+        int32_t px0 = pts[i][0],     py0 = pts[i][1];
+        int32_t px1 = pts[i + 1][0], py1 = pts[i + 1][1];
         if ((px0 >= min_x || px1 >= min_x) && (px0 <= max_x || px1 <= max_x) &&
             (py0 >= min_y || py1 >= min_y) && (py0 <= max_y || py1 <= max_y)) {
             draw_clipped_line(rp, px0, py0, px1, py1, min_x, min_y, max_x, max_y);
         }
-        px0 = px1;
-        py0 = py1;
     }
 }
 
