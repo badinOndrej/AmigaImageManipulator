@@ -35,6 +35,7 @@ typedef struct AimPrefs {
     bool show_pixel_grid;
     bool show_status_bar;
     bool native_rtg_blit;     /* Use screen-native RTG pixel format + hardware ClipBlit panning */
+    bool live_drag_preview;   /* Live-update canvas while dragging sliders/pivots (false=on release) */
     char recent_files[AIM_MAX_RECENT][256];
     int32_t recent_count;
     bool valid;

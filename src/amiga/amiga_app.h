@@ -278,6 +278,7 @@ enum {
     MID_ENG_INT,
     MID_ENG_FPU,
     MID_ENG_NATIVE_RTG,
+    MID_ENG_LIVE_PREVIEW,
     MID_ENG_TABLET,
     MID_ENG_UNDO_BUDGET,
     MID_ENG_UNDO_SWAP,
@@ -411,9 +412,13 @@ typedef struct AmigaApp {
     int32_t layers_drag_to;
     BOOL layers_drag_moved;
 
-    /* Animated marching ants phase (0..3) & tick divider */
+    /* Animated marching ants phase (0..3) & tick divider + deferred thumbnails (8.4) */
     int32_t ants_phase;
     int32_t ants_tick;
+    BOOL defer_layers_thumb;
+    BOOL defer_nav_thumb;
+    UBYTE defer_ticks;
+    UBYTE defer_pad;
 
     /* Color wheel window state */
     AimPixel *wheel_buf;
@@ -501,7 +506,9 @@ BOOL amiga_mdi_transfer_layer(AmigaApp *app, int32_t src_slot, int32_t dst_slot,
 void amiga_canvas_redraw_slot(AmigaApp *app, int32_t slot);
 void amiga_canvas_redraw_all(AmigaApp *app);
 void amiga_canvas_flush_dirty(AmigaApp *app);
-void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_half_y);
+void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_draft);
+void amiga_canvas_refine_draft(AmigaApp *app);
+void amiga_defer_thumbs(AmigaApp *app, BOOL layers, BOOL nav);
 void amiga_canvas_update_title(AmigaApp *app);
 void amiga_canvas_update_overlay(AmigaApp *app);
 void amiga_canvas_step_ants(AmigaApp *app);
@@ -531,6 +538,7 @@ void amiga_panels_sync_layers(AmigaApp *app);
 void amiga_panels_sync_tools(AmigaApp *app);
 void amiga_panels_draw_tools(AmigaApp *app);
 void amiga_panels_draw_layers(AmigaApp *app);
+void amiga_panels_refresh_active_thumb(AmigaApp *app);
 void amiga_panels_handle_gadget(AmigaApp *app, struct Gadget *gad, UWORD code);
 void amiga_panels_commit_strings(AmigaApp *app);
 void amiga_panels_live_update_text(AmigaApp *app);

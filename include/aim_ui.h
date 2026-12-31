@@ -81,6 +81,9 @@ typedef struct AimEditorState {
     int32_t drag_start_y;
     int32_t last_doc_x;
     int32_t last_doc_y;
+    bool stroke_has_mid;
+    int32_t stroke_mid_x;
+    int32_t stroke_mid_y;
     int32_t move_orig_ox;
     int32_t move_orig_oy;
     AimRect move_content_bbox; /* Tight non-transparent local bbox of layer being moved */

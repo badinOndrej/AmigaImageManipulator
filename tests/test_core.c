@@ -2432,6 +2432,158 @@ static void test_module8_2_l1_tiles_sparse_and_group_cache(void) {
     printf("  [PASS] Module 8.2: 32x32 L1 Micro-Tiles, Sparse Occupancy Skip, Group Split-Cache & Recip LUT\n");
 }
 
+static void test_module8_4_lazy_viewport_and_half_res_proxy(void) {
+    /* 1. 2x2 Half-Resolution Proxy (aim_doc_composite_viewport_ex(..., true, true))
+     *    must match full-res at every even (2x, 2y), replicate cleanly to 2x2 blocks in
+     *    composite/display/native_display, and refine bit-exact to full-res! */
+    AimDocument *ref = aim_doc_create(96, 64, false);
+    AimDocument *doc = aim_doc_create(96, 64, false);
+    EXPECT(ref && doc, "Created 8.4 test docs");
+    aim_editor_create_demo_artwork(ref);
+    aim_editor_create_demo_artwork(doc);
+    aim_doc_set_native_format(ref, AIM_PIXFMT_RGB16);
+    aim_doc_set_native_format(doc, AIM_PIXFMT_RGB16);
+    aim_doc_mark_all_dirty(ref);
+    aim_doc_composite(ref);
+
+    aim_doc_mark_all_dirty(doc);
+    AimRect vp = aim_rect_make(0, 0, 96, 64);
+    AimRect dr = aim_doc_composite_viewport_ex(doc, vp, true, true);
+    EXPECT(dr.w == 96 && dr.h == 64, "2x2 proxy composited full viewport");
+
+    int even_mismatches = 0, block_mismatches = 0, nat_mismatches = 0;
+    for (int32_t y = 0; y < 64; y += 2) {
+        for (int32_t x = 0; x < 96; x += 2) {
+            size_t i00 = (size_t)y * 96U + (size_t)x;
+            size_t i10 = i00 + 1U;
+            size_t i01 = i00 + 96U;
+            size_t i11 = i01 + 1U;
+            if (memcmp(&doc->composite[i00], &ref->composite[i00], sizeof(AimPixel)) != 0 ||
+                memcmp(&doc->display[i00], &ref->display[i00], sizeof(AimPixel)) != 0) {
+                even_mismatches++;
+            }
+            if (memcmp(&doc->display[i00], &doc->display[i10], sizeof(AimPixel)) != 0 ||
+                memcmp(&doc->display[i00], &doc->display[i01], sizeof(AimPixel)) != 0 ||
+                memcmp(&doc->display[i00], &doc->display[i11], sizeof(AimPixel)) != 0) {
+                block_mismatches++;
+            }
+            if (memcmp(doc->native_display + i00 * 2U, ref->native_display + i00 * 2U, 2U) != 0 ||
+                memcmp(doc->native_display + i00 * 2U, doc->native_display + i10 * 2U, 2U) != 0 ||
+                memcmp(doc->native_display + i00 * 2U, doc->native_display + i01 * 2U, 2U) != 0 ||
+                memcmp(doc->native_display + i00 * 2U, doc->native_display + i11 * 2U, 2U) != 0) {
+                nat_mismatches++;
+            }
+        }
+    }
+    EXPECT(even_mismatches == 0, "2x2 proxy matches full-res bit-for-bit on all even pixels");
+    EXPECT(block_mismatches == 0, "2x2 proxy replicates cleanly across every 2x2 block");
+    EXPECT(nat_mismatches == 0, "2x2 proxy syncs native_display RGB16 bit-for-bit");
+
+    /* Refine draft back to full resolution */
+    aim_doc_mark_dirty(doc, dr);
+    aim_doc_composite_viewport(doc, vp, false);
+    EXPECT(memcmp(doc->display, ref->display, 96U * 64U * sizeof(AimPixel)) == 0,
+           "Draft refine restores bit-exact full-res display");
+    EXPECT(memcmp(doc->native_display, ref->native_display, 96U * 64U * 2U) == 0,
+           "Draft refine restores bit-exact full-res native_display");
+
+    /* 2. Viewport-Clipped Lazy Compositing & Lazy Native Packing:
+     *    Off-screen tiles must stay tile_dirty=1 until scrolled into view, then match full-res! */
+    AimDocument *lazy = aim_doc_create(160, 128, false);
+    AimDocument *full = aim_doc_create(160, 128, false);
+    aim_editor_create_demo_artwork(lazy);
+    aim_editor_create_demo_artwork(full);
+    aim_doc_mark_all_dirty(lazy);
+    aim_doc_mark_all_dirty(full);
+    aim_doc_set_native_format(lazy, AIM_PIXFMT_ARGB32);
+    aim_doc_set_native_format(full, AIM_PIXFMT_ARGB32);
+    aim_doc_composite(full);
+
+    /* Composite ONLY top-left 64x64 viewport */
+    aim_doc_composite_viewport(lazy, aim_rect_make(0, 0, 64, 64), false);
+    EXPECT(!aim_rect_empty(lazy->dirty), "Off-screen dirty tiles remain pending after partial viewport composite");
+    EXPECT(lazy->tile_dirty[0] == 0, "Visible tile (0,0) cleared after viewport composite");
+    size_t offscreen_ti = (size_t)(lazy->tile_rows - 1) * (size_t)lazy->tile_cols + (size_t)(lazy->tile_cols - 1);
+    EXPECT(lazy->tile_dirty[offscreen_ti] == 1, "Off-screen bottom-right tile stays lazily dirty");
+
+    /* Pan/expose remaining quadrants lazily */
+    aim_doc_composite_viewport(lazy, aim_rect_make(64, 0, 96, 128), false);
+    aim_doc_composite_viewport(lazy, aim_rect_make(0, 64, 64, 64), false);
+    EXPECT(aim_rect_empty(lazy->dirty), "All lazy tiles resolved once entire canvas scrolled into view");
+    EXPECT(memcmp(lazy->display, full->display, 160U * 128U * sizeof(AimPixel)) == 0,
+           "Lazy multi-viewport composite matches full-doc composite bit-for-bit");
+    EXPECT(memcmp(lazy->native_display, full->native_display, 160U * 128U * 4U) == 0,
+           "Lazy native_display ARGB32 matches full-doc composite bit-for-bit");
+
+    aim_doc_destroy(ref);
+    aim_doc_destroy(doc);
+    aim_doc_destroy(lazy);
+    aim_doc_destroy(full);
+
+    /* 3. Lazy Tile-Backed Brush Undo: verify zero-full-copy brush stroke undo/redo is bit-exact! */
+    {
+        AimEditorState ed;
+        aim_editor_init(&ed, 128, 96);
+        aim_editor_create_demo_artwork(ed.doc);
+        aim_doc_flatten(ed.doc);
+        size_t pbytes = 128U * 96U * sizeof(AimPixel);
+        AimPixel *before = (AimPixel *)malloc(pbytes);
+        AimPixel *after  = (AimPixel *)malloc(pbytes);
+        memcpy(before, ed.doc->layers[0]->pixels, pbytes);
+
+        ed.active_tool = AIM_TOOL_BRUSH;
+        ed.brush.diameter = 14;
+        ed.fg_color = aim_rgba(255, 220, 40, 255);
+        aim_editor_pointer_down(&ed, 20, 20);
+        aim_editor_pointer_move(&ed, 55, 42);
+        aim_editor_pointer_move(&ed, 90, 70);
+        aim_editor_pointer_up(&ed, 90, 70);
+        memcpy(after, ed.doc->layers[0]->pixels, pbytes);
+
+        EXPECT(memcmp(before, after, pbytes) != 0, "Lazy-undo brush stroke modified pixels");
+        EXPECT(aim_doc_undo(ed.doc), "Lazy-undo reverted brush stroke");
+        EXPECT(memcmp(ed.doc->layers[0]->pixels, before, pbytes) == 0,
+               "Lazy-undo restored pre-stroke pixels bit-for-bit");
+        EXPECT(aim_doc_redo(ed.doc), "Lazy-undo redid brush stroke");
+        EXPECT(memcmp(ed.doc->layers[0]->pixels, after, pbytes) == 0,
+               "Lazy-redo restored post-stroke pixels bit-for-bit");
+
+        free(before);
+        free(after);
+        aim_editor_shutdown(&ed);
+    }
+
+    /* 4. Quadratic Bezier stroke smoothing & Live Drag Preview prefs roundtrip */
+    {
+        AimEditorState ed;
+        aim_editor_init(&ed, 128, 128);
+        ed.active_tool = AIM_TOOL_BRUSH;
+        ed.brush.diameter = 6;
+        ed.fg_color = aim_rgba(0, 0, 0, 255);
+        /* Sharp 90-degree 3-point bend: quadratic midpoint smoothing curves INSIDE the corner! */
+        aim_editor_pointer_down(&ed, 20, 20);
+        aim_editor_pointer_move(&ed, 80, 20);
+        aim_editor_pointer_move(&ed, 80, 80);
+        aim_editor_pointer_up(&ed, 80, 80);
+        /* Midpoint of Bezier from (50,20) to (80,50) with ctrl (80,20) is at (72,27) -> must be painted! */
+        AimPixel mid_p = ed.doc->layers[0]->pixels[27 * 128 + 72];
+        EXPECT(mid_p.r < 32 && mid_p.g < 32 && mid_p.b < 32,
+               "Quadratic midpoint smoothing curves smoothly through sparse corners");
+        aim_editor_shutdown(&ed);
+
+        AimPrefs pw, pr;
+        aim_prefs_defaults(&pw);
+        EXPECT(pw.live_drag_preview == false, "Live Drag Preview defaults to false for 68040 speed");
+        pw.live_drag_preview = true;
+        EXPECT(aim_prefs_save(&pw, "/tmp/aim_test_84_prefs.txt"), "Saved 8.4 prefs");
+        EXPECT(aim_prefs_load(&pr, "/tmp/aim_test_84_prefs.txt"), "Loaded 8.4 prefs");
+        EXPECT(pr.live_drag_preview == true, "Live Drag Preview preference roundtrips cleanly");
+        remove("/tmp/aim_test_84_prefs.txt");
+    }
+
+    printf("  [PASS] Module 8.4: 2x2 Half-Res Proxy, Lazy Viewport, Tile-Backed Undo, Curve Smoothing & Live Preview Toggle\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -2455,6 +2607,7 @@ int main(void) {
     test_module7_studio_ui_ergonomics();
     test_module8_1_native_rtg_packing();
     test_module8_2_l1_tiles_sparse_and_group_cache();
+    test_module8_4_lazy_viewport_and_half_res_proxy();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

@@ -472,8 +472,9 @@ void aim_prefs_defaults(AimPrefs *p) {
     p->show_guides     = true;
     p->snap_guides     = true;
     p->show_pixel_grid = true;
-    p->show_status_bar = true;
-    p->native_rtg_blit = true;
+    p->show_status_bar   = true;
+    p->native_rtg_blit   = true;
+    p->live_drag_preview = false;
     p->valid = true;
 }
 
@@ -509,6 +510,7 @@ bool aim_prefs_save(const AimPrefs *p, const char *path) {
             p->snap_guides ? 1 : 0, p->show_pixel_grid ? 1 : 0,
             p->show_status_bar ? 1 : 0);
     fprintf(fp, "NATIVE_RTG %d\n", p->native_rtg_blit ? 1 : 0);
+    fprintf(fp, "LIVE_PREVIEW %d\n", p->live_drag_preview ? 1 : 0);
     for (int i = 0; i < AIM_SWATCH_COUNT; i++) {
         fprintf(fp, "SWATCH %d %u %u %u\n", i, p->swatches[i].r, p->swatches[i].g, p->swatches[i].b);
     }
@@ -556,6 +558,8 @@ bool aim_prefs_load(AimPrefs *p, const char *path) {
             }
         } else if (sscanf(line, "NATIVE_RTG %d", &a) == 1) {
             p->native_rtg_blit = (a != 0);
+        } else if (sscanf(line, "LIVE_PREVIEW %d", &a) == 1) {
+            p->live_drag_preview = (a != 0);
         } else if (sscanf(line, "SWATCH %d %d %d %d", &a, &b, &c, &d) == 4) {
             if (a >= 0 && a < AIM_SWATCH_COUNT) {
                 p->swatches[a] = aim_rgba(aim_clamp_u8(b), aim_clamp_u8(c), aim_clamp_u8(d), 255);

@@ -157,6 +157,10 @@ static void nav_rebuild_base(AmigaApp *app) {
 
     AimDocument *doc = app ? app->editor.doc : NULL;
     if (doc && doc->display && doc->width > 0 && doc->height > 0) {
+        /* If off-screen tiles were lazily deferred, resolve them now for the full bird's-eye map */
+        if (!aim_rect_empty(doc->dirty)) {
+            aim_doc_composite(doc);
+        }
         int32_t lx, ly, tw, th;
         nav_calc_thumb_rect(doc, 0, 0, &lx, &ly, &tw, &th);
         for (int32_t y = 0; y < th; y++) {

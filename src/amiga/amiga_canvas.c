@@ -262,9 +262,6 @@ int32_t amiga_mdi_open_doc(AmigaApp *app, AimDocument *doc) {
                             app->prefs.undo_budget_mb > 0
                                 ? ((size_t)app->prefs.undo_budget_mb * 1024U * 1024U) : 0U,
                             app->prefs.undo_disk_swap);
-    if (!aim_rect_empty(doc->dirty)) {
-        aim_doc_composite(doc);
-    }
     if (app->prefs.native_rtg_blit && app->rtg_native_fmt != AIM_PIXFMT_NONE) {
         aim_doc_set_native_format(doc, app->rtg_native_fmt);
     }
@@ -1436,39 +1433,26 @@ static void blit_doc_rect(AmigaApp *app, AimRect r) {
 static void draw_circle_outline(struct RastPort *rp, int32_t cx, int32_t cy, int32_t r,
                                 int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y) {
     if (r < 1) return;
-    int32_t x = r, y = 0, err = 1 - r;
-    while (x >= y) {
-        int32_t pts[8][2];
-        int n = 0;
-        if (y == 0) {
-            pts[n][0] = cx + x; pts[n++][1] = cy;
-            pts[n][0] = cx - x; pts[n++][1] = cy;
-            pts[n][0] = cx;     pts[n++][1] = cy + x;
-            pts[n][0] = cx;     pts[n++][1] = cy - x;
-        } else if (x == y) {
-            pts[n][0] = cx + x; pts[n++][1] = cy + y;
-            pts[n][0] = cx - x; pts[n++][1] = cy + y;
-            pts[n][0] = cx - x; pts[n++][1] = cy - y;
-            pts[n][0] = cx + x; pts[n++][1] = cy - y;
-        } else {
-            pts[n][0] = cx + x; pts[n++][1] = cy + y;
-            pts[n][0] = cx + y; pts[n++][1] = cy + x;
-            pts[n][0] = cx - y; pts[n++][1] = cy + x;
-            pts[n][0] = cx - x; pts[n++][1] = cy + y;
-            pts[n][0] = cx - x; pts[n++][1] = cy - y;
-            pts[n][0] = cx - y; pts[n++][1] = cy - x;
-            pts[n][0] = cx + y; pts[n++][1] = cy - x;
-            pts[n][0] = cx + x; pts[n++][1] = cy - y;
+    /* Fast 16-segment polygon using RTG 2D hardware Move()/Draw() lines instead of 80+ WritePixel() locks! */
+    static const int16_t C16[17] = {
+         256,  237,  181,   98,    0,  -98, -181, -237,
+        -256, -237, -181,  -98,    0,   98,  181,  237,  256
+    };
+    static const int16_t S16[17] = {
+           0,   98,  181,  237,  256,  237,  181,   98,
+           0,  -98, -181, -237, -256, -237, -181,  -98,    0
+    };
+    int32_t px0 = cx + ((r * C16[0] + 128) >> 8);
+    int32_t py0 = cy + ((r * S16[0] + 128) >> 8);
+    for (int i = 1; i <= 16; i++) {
+        int32_t px1 = cx + ((r * C16[i] + 128) >> 8);
+        int32_t py1 = cy + ((r * S16[i] + 128) >> 8);
+        if ((px0 >= min_x || px1 >= min_x) && (px0 <= max_x || px1 <= max_x) &&
+            (py0 >= min_y || py1 >= min_y) && (py0 <= max_y || py1 <= max_y)) {
+            draw_clipped_line(rp, px0, py0, px1, py1, min_x, min_y, max_x, max_y);
         }
-        for (int i = 0; i < n; i++) {
-            int32_t px = pts[i][0], py = pts[i][1];
-            if (px >= min_x && py >= min_y && px <= max_x && py <= max_y) {
-                WritePixel(rp, (WORD)px, (WORD)py);
-            }
-        }
-        y++;
-        if (err < 0) err += 2 * y + 1;
-        else { x--; err += 2 * (y - x) + 1; }
+        px0 = px1;
+        py0 = py1;
     }
 }
 
@@ -1770,7 +1754,9 @@ static void erase_overlay(AmigaApp *app) {
     if (!app->overlay_drawn) return;
     BOOL has_guides = (app->prefs.show_guides && app->editor.doc && app->editor.doc->guide_count > 0);
     BOOL has_grid   = (app->prefs.show_pixel_grid && app->editor.zoom_pct >= 400);
-    if (!app->ov_has_rb && app->editor.doc && !app->editor.doc->has_selection &&
+    /* During an active stroke/drag, ALWAYS use instant XOR erase instead of restore_win_patch()
+     * so brush moves never pay an extra VRAM blit just to erase the cursor circle! */
+    if (!app->editor.dragging && !app->ov_has_rb && app->editor.doc && !app->editor.doc->has_selection &&
         app->editor.sym_mode == AIM_SYM_NONE && app->editor.path_count == 0 &&
         !has_guides && !has_grid) {
         if (app->ov_rad > 0) {
@@ -1814,7 +1800,10 @@ void amiga_canvas_update_overlay(AmigaApp *app) {
         return;
     }
 
-    if (app->editor.hover_valid && aim_tool_uses_brush_cursor(app->editor.active_tool)) {
+    /* Suppress brush circle outline while actively painting a stroke (hardware cursor + live ink
+     * already show position; avoids XOR erase+redraw overhead on every brush move!). */
+    if (app->editor.hover_valid && !app->editor.dragging &&
+        aim_tool_uses_brush_cursor(app->editor.active_tool)) {
         int32_t vx, vy;
         aim_editor_doc_to_view(&app->editor, app->editor.hover_doc_x, app->editor.hover_doc_y, &vx, &vy);
         app->ov_cx = ox + vx;
@@ -1972,8 +1961,10 @@ void amiga_canvas_redraw_slot(AmigaApp *app, int32_t slot_idx) {
         if (!need_busy) amiga_canvas_draw_status_bar(app);
         amiga_canvas_update_overlay(app);
         if (app->win_nav) {
-            if (app->nav_dragging || app->panning) amiga_navigator_redraw_viewport(app);
-            else                                   amiga_navigator_redraw(app);
+            amiga_navigator_redraw_viewport(app);
+            if (!app->nav_dragging && !app->panning) {
+                amiga_defer_thumbs(app, FALSE, TRUE);
+            }
         }
         if (app->win_history) amiga_history_redraw(app);
     }
@@ -2146,12 +2137,22 @@ void amiga_canvas_set_pan(AmigaApp *app, int32_t new_pan_x, int32_t new_pan_y) {
     amiga_canvas_draw_rulers(app);
     amiga_canvas_update_overlay(app);
     if (app->win_nav) {
-        if (did_comp) amiga_navigator_redraw(app);
-        else          amiga_navigator_redraw_viewport(app);
+        amiga_navigator_redraw_viewport(app);
+        if (did_comp) amiga_defer_thumbs(app, FALSE, TRUE);
     }
 }
 
-void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_half_y) {
+void amiga_defer_thumbs(AmigaApp *app, BOOL layers, BOOL nav) {
+    if (!app) return;
+    if (layers) app->defer_layers_thumb = TRUE;
+    if (nav && app->win_nav) app->defer_nav_thumb = TRUE;
+    if (app->defer_layers_thumb || app->defer_nav_thumb) {
+        /* 8 Intuiticks (~800 ms idle debounce) so consecutive brush strokes are never interrupted */
+        app->defer_ticks = 8;
+    }
+}
+
+void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_draft) {
     AimDocument *doc = app->editor.doc;
     struct Window *win = app->win_canvas;
     if (!app || !doc || !win) return;
@@ -2165,11 +2166,14 @@ void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_half_y) {
     if (aim_rect_empty(vis_dirty)) return;
 
     int64_t area = (int64_t)vis_dirty.w * (int64_t)vis_dirty.h;
-    BOOL need_busy = (area > 32768);
-    bool half_y = allow_half_y && (area > 48000);
+    /* True 2x2 half-res proxy (~4x fewer pixels) when zoomed out <= 50% on large layer ops;
+     * 1x2 scanline draft (~2x fewer pixels) on large 100%+ drags. */
+    bool half_xy = allow_draft && (app->editor.zoom_pct <= 50) && (area > 8192);
+    bool half_y  = half_xy || (allow_draft && (area > 48000));
+    BOOL need_busy = (!half_xy && area > 48000) || (half_xy && area > 196608);
     if (need_busy) amiga_busy_begin(app, win, half_y ? "Updating preview..." : "Rendering...");
 
-    AimRect done = aim_doc_composite_viewport(doc, vis, half_y);
+    AimRect done = aim_doc_composite_viewport_ex(doc, vis, half_xy, half_y);
     if (!aim_rect_empty(done)) {
         if (half_y) {
             app->move_used_draft = TRUE;
@@ -2177,22 +2181,50 @@ void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_half_y) {
         }
         erase_overlay(app);
         blit_doc_rect(app, done);
-        draw_selection_overlay(app);
+        BOOL need_sel_ov = doc->has_selection || app->editor.poly_active || app->editor.crop_has_rect ||
+                           (app->prefs.show_guides && doc->guide_count > 0) ||
+                           (app->prefs.show_pixel_grid && app->editor.zoom_pct >= 400) ||
+                           app->editor.sym_mode != AIM_SYM_NONE || app->editor.path_count > 0 ||
+                           app->editor.active_tool == AIM_TOOL_TEXT;
+        if (need_sel_ov) {
+            draw_selection_overlay(app);
+        }
         amiga_canvas_update_overlay(app);
     }
     if (need_busy) amiga_busy_end(app, win);
 }
 
+void amiga_canvas_refine_draft(AmigaApp *app) {
+    if (!app || !app->move_used_draft || !app->editor.doc) return;
+    AimRect dr = app->move_draft_dirty;
+    app->move_used_draft = FALSE;
+    app->move_draft_dirty = aim_rect_make(0, 0, 0, 0);
+    if (!aim_rect_empty(dr)) {
+        aim_doc_mark_dirty(app->editor.doc, dr);
+        amiga_canvas_flush_dirty(app);
+    }
+}
+
 void amiga_canvas_flush_dirty(AmigaApp *app) {
     AimDocument *doc = app->editor.doc;
-    if (!app || !doc) return;
+    struct Window *win = app->win_canvas;
+    if (!app || !doc || !win) return;
     if (aim_rect_empty(doc->dirty)) return;
 
-    int64_t area = (int64_t)doc->dirty.w * (int64_t)doc->dirty.h;
-    BOOL need_busy = (area > 32768);
-    if (need_busy) amiga_busy_begin(app, app->win_canvas, "Rendering...");
+    /* Viewport-clipped lazy compositing: composite ONLY dirty tiles visible in the window;
+     * off-screen dirty tiles remain flagged in doc->tile_dirty[] until scrolled into view or saved! */
+    AimRect vis = calc_visible_doc_rect(app, win, doc, app->editor.zoom_pct,
+                                        app->editor.pan_x, app->editor.pan_y);
+    if (aim_rect_empty(vis)) return;
 
-    AimRect dirty = aim_doc_composite(doc);
+    AimRect vis_dirty = aim_rect_intersect(doc->dirty, vis);
+    if (aim_rect_empty(vis_dirty)) return;
+
+    int64_t area = (int64_t)vis_dirty.w * (int64_t)vis_dirty.h;
+    BOOL need_busy = (area > 32768);
+    if (need_busy) amiga_busy_begin(app, win, "Rendering...");
+
+    AimRect dirty = aim_doc_composite_viewport(doc, vis, false);
     if (!aim_rect_empty(dirty)) {
         erase_overlay(app);
         blit_doc_rect(app, dirty);
@@ -2200,11 +2232,11 @@ void amiga_canvas_flush_dirty(AmigaApp *app) {
         amiga_canvas_update_overlay(app);
         if (app->win_nav) {
             if (app->nav_dragging || app->panning) amiga_navigator_redraw_viewport(app);
-            else                                   amiga_navigator_redraw(app);
+            else                                   amiga_defer_thumbs(app, FALSE, TRUE);
         }
         if (app->win_history) amiga_history_redraw(app);
     }
-    if (need_busy) amiga_busy_end(app, app->win_canvas);
+    if (need_busy) amiga_busy_end(app, win);
 }
 
 void amiga_canvas_win_to_doc(const AmigaApp *app, WORD mx, WORD my, int32_t *doc_x, int32_t *doc_y) {

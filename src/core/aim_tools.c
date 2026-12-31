@@ -543,6 +543,7 @@ static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
         return aim_rect_make(0, 0, 0, 0);
     }
     if (!edit_qmask && !edit_mask && layer->is_text_layer) aim_layer_rasterize(layer);
+    if (!edit_qmask) aim_doc_undo_touch_rect(doc, target);
     uint8_t mask_target = edit_qmask ? (erase ? 255 : color_luma(color))
                                      : (erase ? 0 : color_luma(color));
     bool do_rot = (angle_deg != 0 && brush->shape != AIM_BRUSH_ROUND);
@@ -1087,6 +1088,7 @@ AimRect aim_tool_clone_dab(AimDocument *doc, AimBrush *brush,
     AimRect clip = aim_doc_effective_clip(doc);
     AimRect target = aim_rect_intersect(aim_rect_make(dx0, dy0, d, d), clip);
     if (aim_rect_empty(target)) return aim_rect_make(0, 0, 0, 0);
+    aim_doc_undo_touch_rect(doc, target);
 
     /* Snapshot source patch first so overlapping clone strokes don't feedback-smear */
     AimPixel *patch = (AimPixel *)calloc((size_t)d * (size_t)d, sizeof(AimPixel));
@@ -1220,6 +1222,7 @@ static AimRect smudge_step_dab(AimDocument *doc, AimBrush *brush, AimSmudgeState
     AimRect clip = aim_doc_effective_clip(doc);
     AimRect target = aim_rect_intersect(aim_rect_make(x0, y0, d, d), clip);
     if (aim_rect_empty(target)) return aim_rect_make(0, 0, 0, 0);
+    aim_doc_undo_touch_rect(doc, target);
 
     for (int32_t y = target.y; y < target.y + target.h; y++) {
         int32_t ly = y - layer->offset_y;
@@ -1524,6 +1527,7 @@ AimRect aim_tool_heal_dab(AimDocument *doc, AimBrush *brush,
     AimRect clip = aim_doc_effective_clip(doc);
     AimRect target = aim_rect_intersect(aim_rect_make(dx0, dy0, d, d), clip);
     if (aim_rect_empty(target)) return aim_rect_make(0, 0, 0, 0);
+    aim_doc_undo_touch_rect(doc, target);
 
     size_t d2 = (size_t)d * (size_t)d;
     AimPixel *spatch = (AimPixel *)calloc(d2, sizeof(AimPixel));
@@ -1666,6 +1670,7 @@ AimRect aim_tool_tone_dab(AimDocument *doc, AimBrush *brush,
     AimRect clip = aim_doc_effective_clip(doc);
     AimRect target = aim_rect_intersect(aim_rect_make(x0, y0, d, d), clip);
     if (aim_rect_empty(target)) return aim_rect_make(0, 0, 0, 0);
+    aim_doc_undo_touch_rect(doc, target);
 
     for (int32_t y = target.y; y < target.y + target.h; y++) {
         int32_t ly = y - layer->offset_y;

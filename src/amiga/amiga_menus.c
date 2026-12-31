@@ -243,6 +243,7 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Force Hardware FPU",    NULL, 0, 0, (APTR)MID_ENG_FPU },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Toggle Native RTG Blit",NULL, 0, 0, (APTR)MID_ENG_NATIVE_RTG },
+    { NM_ITEM,  (STRPTR)"Toggle Live Drag Preview",NULL, 0, 0, (APTR)MID_ENG_LIVE_PREVIEW },
     { NM_ITEM,  (STRPTR)"Toggle Tablet Pressure",NULL, 0, 0, (APTR)MID_ENG_TABLET },
     { NM_ITEM,  (STRPTR)"Undo RAM Budget (Cycle)",NULL,0, 0, (APTR)MID_ENG_UNDO_BUDGET },
     { NM_ITEM,  (STRPTR)"Toggle Undo Disk Swap (T:)",NULL,0,0,(APTR)MID_ENG_UNDO_SWAP },
@@ -1565,6 +1566,18 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             amiga_show_message(app, "RTG Display Engine", rmsg);
             break;
         }
+        case MID_ENG_LIVE_PREVIEW:
+            app->prefs.live_drag_preview = !app->prefs.live_drag_preview;
+            amiga_save_prefs(app);
+            amiga_show_message(app, "Live Drag Preview",
+                               app->prefs.live_drag_preview
+                                   ? "Live Drag Preview: ENABLED\n"
+                                     "Canvas updates continuously while dragging\n"
+                                     "sliders, Levels, Curves, and filter pivots."
+                                   : "Live Drag Preview: DISABLED (Recommended for 68040)\n"
+                                     "Sliders, Curves, and filter pivots track at full\n"
+                                     "speed and render preview on mouse release.");
+            break;
         case MID_ENG_TABLET:
             app->editor.tablet_pressure_enabled = !app->editor.tablet_pressure_enabled;
             amiga_show_message(app, "Tablet Pressure",

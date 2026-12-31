@@ -567,12 +567,15 @@ static BOOL filter_has_mode_row(FilterDlgKind kind) {
            kind == FDLG_HALFTONE || kind == FDLG_TILE_OFFSET || kind == FDLG_CLOUDS;
 }
 
+static void dlg_checkbox(struct RastPort *rp, int32_t x, int32_t y,
+                         const char *label, BOOL checked);
+
 static void draw_filter_dialog(struct Window *dlg, FilterDlgKind kind,
                                int32_t lx, int32_t sy, int32_t nsliders,
                                const int32_t smin[3], const int32_t smax[3],
                                const int32_t vals[3], int32_t mode_y, int32_t mode_flag,
                                BOOL has_pivot, int32_t pvt_y, int32_t pivot_x, int32_t pivot_y,
-                               int32_t by) {
+                               int32_t live_y, BOOL live_drag, int32_t by) {
     dlg_fill_bg(dlg);
 
     if (kind == FDLG_RADIAL_BLUR) {
@@ -619,6 +622,8 @@ static void draw_filter_dialog(struct Window *dlg, FilterDlgKind kind,
         dlg_label(dlg->RPort, lx, pvt_y + 13, plbl);
         dlg_button(dlg->RPort, lx + 158, pvt_y, 82, 20, "Reset Pvt", FALSE);
     }
+
+    dlg_checkbox(dlg->RPort, lx, live_y, "Live Drag Preview", live_drag);
 
     dlg_button(dlg->RPort, lx,       by, 114, 22, "Apply",  TRUE);
     dlg_button(dlg->RPort, lx + 126, by, 114, 22, "Cancel", FALSE);
@@ -818,7 +823,8 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
     int32_t mode_y = top_off + 12;
     int32_t sy = filter_has_mode_row(kind) ? (mode_y + 42) : (top_off + 18);
     int32_t pvt_y = sy + nsliders * 36 + 2;
-    int32_t by = has_pivot ? (pvt_y + 28) : (sy + nsliders * 36 + 6);
+    int32_t live_y = has_pivot ? (pvt_y + 26) : (sy + nsliders * 36 + 4);
+    int32_t by = live_y + 22;
     int32_t ww = lx + 240 + app->screen->WBorRight + 12;
     int32_t wh = by + 34;
 
@@ -832,12 +838,12 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
         WA_Flags,        WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
                          WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
         WA_IDCMP,        IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE |
-                         IDCMP_REFRESHWINDOW | IDCMP_RAWKEY,
+                         IDCMP_REFRESHWINDOW | IDCMP_RAWKEY | IDCMP_INTUITICKS,
         TAG_DONE);
     if (!dlg) { free(backup); return; }
 
     draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals, mode_y, mode_flag,
-                       has_pivot, pvt_y, pivot_x, pivot_y, by);
+                       has_pivot, pvt_y, pivot_x, pivot_y, live_y, app->prefs.live_drag_preview, by);
 
     FilterDraftPreview dp;
     draft_preview_init(&dp, doc, backup);
@@ -847,6 +853,7 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
     BOOL pivot_drawn = FALSE;
     BOOL apply_preview = TRUE;
     BOOL apply_draft = FALSE;
+    BOOL draft_pending = FALSE;
     BOOL ok = FALSE, done = FALSE;
 
     ULONG dlg_mask = 1UL << dlg->UserPort->mp_SigBit;
@@ -868,6 +875,8 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                 doc->undo_count = saved_cnt;
             }
             amiga_canvas_flush_dirty(app);
+            app->move_used_draft = FALSE;
+            app->move_draft_dirty = aim_rect_make(0, 0, 0, 0);
             if (has_pivot) {
                 amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
                 pivot_drawn = TRUE;
@@ -875,6 +884,7 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
             amiga_busy_end(app, dlg);
             apply_preview = FALSE;
             apply_draft = FALSE;
+            draft_pending = FALSE;
         } else if (apply_draft && dp.active) {
             if (pivot_drawn) {
                 amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
@@ -910,12 +920,13 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
             dp.draft_doc->undo_pos = 0;
             dp.draft_doc->undo_count = 0;
             draft_preview_upscale_to_layer(&dp, doc, backup);
-            amiga_canvas_flush_dirty(app);
+            amiga_canvas_flush_dirty_interactive(app, TRUE);
             if (has_pivot) {
                 amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
                 pivot_drawn = TRUE;
             }
             apply_draft = FALSE;
+            draft_pending = FALSE;
         }
 
         ULONG sigs = Wait(dlg_mask | cvs_mask);
@@ -955,9 +966,12 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                             amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
                             pivot_drawn = TRUE;
                             draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals,
-                                               mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y, by);
-                            if (dp.active) apply_draft = TRUE;
-                            else           apply_preview = TRUE;
+                                               mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y,
+                                               live_y, app->prefs.live_drag_preview, by);
+                            if (app->prefs.live_drag_preview) {
+                                if (dp.active) apply_draft = TRUE;
+                                else           apply_preview = TRUE;
+                            }
                         }
                     } else if (code == SELECTUP && dragging_pivot) {
                         dragging_pivot = FALSE;
@@ -976,14 +990,19 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                     amiga_canvas_xor_pivot(app, pivot_x, pivot_y);
                     pivot_drawn = TRUE;
                     draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals,
-                                       mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y, by);
-                    if (dp.active) apply_draft = TRUE;
-                    else if (fast_live) apply_preview = TRUE;
+                                       mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y,
+                                       live_y, app->prefs.live_drag_preview, by);
+                    if (app->prefs.live_drag_preview) {
+                        draft_pending = TRUE;
+                    }
                 }
             }
         }
 
         if (sigs & dlg_mask) {
+            BOOL got_smove = FALSE;
+            BOOL got_dtick = FALSE;
+            WORD smx = 0;
             struct IntuiMessage *imsg;
             while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
                 ULONG cl   = imsg->Class;
@@ -991,6 +1010,28 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                 WORD  mx   = imsg->MouseX;
                 WORD  my   = imsg->MouseY;
                 ReplyMsg((struct Message *)imsg);
+
+                if (cl == IDCMP_MOUSEMOVE && drag_idx >= 0) {
+                    got_smove = TRUE;
+                    smx = mx;
+                    continue;
+                }
+                if (cl == IDCMP_INTUITICKS) {
+                    got_dtick = TRUE;
+                    continue;
+                }
+                if (got_smove && drag_idx >= 0) {
+                    int32_t nv = dlg_slider_at(smx, lx, 240, smin[drag_idx], smax[drag_idx]);
+                    if (nv != vals[drag_idx]) {
+                        vals[drag_idx] = nv;
+                        char lbl[48];
+                        format_filter_slider_label(kind, drag_idx, nv, lbl, sizeof(lbl));
+                        dlg_slider(dlg->RPort, lx, sy + drag_idx * 36, 240, lbl, nv,
+                                   smin[drag_idx], smax[drag_idx]);
+                        if (app->prefs.live_drag_preview) draft_pending = TRUE;
+                    }
+                    got_smove = FALSE;
+                }
 
                 if (cl == IDCMP_CLOSEWINDOW) {
                     done = TRUE;
@@ -1000,7 +1041,8 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                 } else if (cl == IDCMP_REFRESHWINDOW) {
                     BeginRefresh(dlg); EndRefresh(dlg, TRUE);
                     draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals,
-                                       mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y, by);
+                                       mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y,
+                                       live_y, app->prefs.live_drag_preview, by);
                 } else if (cl == IDCMP_MOUSEBUTTONS) {
                     if (code == SELECTDOWN) {
                         if (filter_has_mode_row(kind) && my >= mode_y && my < mode_y + 20) {
@@ -1033,7 +1075,8 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                             if (changed) {
                                 mode_flag = new_mode;
                                 draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals,
-                                                   mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y, by);
+                                                   mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y,
+                                                   live_y, app->prefs.live_drag_preview, by);
                                 apply_preview = TRUE;
                             }
                         }
@@ -1042,8 +1085,15 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                             pivot_x = def_px;
                             pivot_y = def_py;
                             draw_filter_dialog(dlg, kind, lx, sy, nsliders, smin, smax, vals,
-                                               mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y, by);
+                                               mode_y, mode_flag, has_pivot, pvt_y, pivot_x, pivot_y,
+                                               live_y, app->prefs.live_drag_preview, by);
                             apply_preview = TRUE;
+                        }
+                        if (mx >= lx && mx < lx + 200 && my >= live_y - 2 && my < live_y + 18) {
+                            app->prefs.live_drag_preview = !app->prefs.live_drag_preview;
+                            FillPixelArray(dlg->RPort, (UWORD)lx, (UWORD)live_y, 200, 16, AIM_UI_BG);
+                            dlg_checkbox(dlg->RPort, lx, live_y, "Live Drag Preview",
+                                         app->prefs.live_drag_preview);
                         }
                         for (int i = 0; i < nsliders; i++) {
                             int32_t y0 = sy + i * 36;
@@ -1054,8 +1104,10 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                                 char lbl[48];
                                 format_filter_slider_label(kind, i, nv, lbl, sizeof(lbl));
                                 dlg_slider(dlg->RPort, lx, y0, 240, lbl, nv, smin[i], smax[i]);
-                                if (dp.active) apply_draft = TRUE;
-                                else if (fast_live) apply_preview = TRUE;
+                                if (app->prefs.live_drag_preview) {
+                                    if (dp.active) apply_draft = TRUE;
+                                    else if (fast_live) apply_preview = TRUE;
+                                }
                                 break;
                             }
                         }
@@ -1065,20 +1117,27 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
                         }
                     } else if (code == SELECTUP && drag_idx >= 0) {
                         drag_idx = -1;
+                        draft_pending = FALSE;
                         apply_preview = TRUE;
                     }
-                } else if (cl == IDCMP_MOUSEMOVE && drag_idx >= 0) {
-                    int32_t nv = dlg_slider_at(mx, lx, 240, smin[drag_idx], smax[drag_idx]);
-                    if (nv != vals[drag_idx]) {
-                        vals[drag_idx] = nv;
-                        char lbl[48];
-                        format_filter_slider_label(kind, drag_idx, nv, lbl, sizeof(lbl));
-                        dlg_slider(dlg->RPort, lx, sy + drag_idx * 36, 240, lbl, nv,
-                                   smin[drag_idx], smax[drag_idx]);
-                        if (dp.active) apply_draft = TRUE;
-                        else if (fast_live) apply_preview = TRUE;
-                    }
                 }
+            }
+            if (got_smove && drag_idx >= 0) {
+                int32_t nv = dlg_slider_at(smx, lx, 240, smin[drag_idx], smax[drag_idx]);
+                if (nv != vals[drag_idx]) {
+                    vals[drag_idx] = nv;
+                    char lbl[48];
+                    format_filter_slider_label(kind, drag_idx, nv, lbl, sizeof(lbl));
+                    dlg_slider(dlg->RPort, lx, sy + drag_idx * 36, 240, lbl, nv,
+                               smin[drag_idx], smax[drag_idx]);
+                    if (app->prefs.live_drag_preview) draft_pending = TRUE;
+                }
+            }
+            /* Pace live canvas preview to Intuiticks when Live Drag Preview is enabled */
+            if (app->prefs.live_drag_preview && got_dtick && draft_pending && !got_smove && !apply_preview) {
+                if (dp.active) apply_draft = TRUE;
+                else if (fast_live) apply_preview = TRUE;
+                draft_pending = FALSE;
             }
         }
     }
@@ -1250,7 +1309,8 @@ void amiga_dialog_levels(AmigaApp *app) {
     int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
     int32_t hx = app->screen->WBorLeft + 14;
     int32_t hy = top_off + 2;
-    int32_t by = hy + LVL_HIST_H + LVL_RAMP_H + LVL_PTR_H + 24;
+    int32_t live_y = hy + LVL_HIST_H + LVL_RAMP_H + LVL_PTR_H + 22;
+    int32_t by = live_y + 22;
     int32_t ww = hx + LVL_W + app->screen->WBorRight + 14;
     int32_t wh = by + 34;
 
@@ -1264,7 +1324,7 @@ void amiga_dialog_levels(AmigaApp *app) {
         WA_Flags,        WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
                          WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
         WA_IDCMP,        IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE |
-                         IDCMP_REFRESHWINDOW | IDCMP_RAWKEY,
+                         IDCMP_REFRESHWINDOW | IDCMP_RAWKEY | IDCMP_INTUITICKS,
         TAG_DONE);
     if (!dlg) { free(backup); return; }
 
@@ -1272,12 +1332,14 @@ void amiga_dialog_levels(AmigaApp *app) {
     int32_t drag_handle = 0;
 
     draw_levels_widget(dlg, g_dlg_hist, hx, hy, by, in_b, in_w, gamma_x100, 0, TRUE);
+    dlg_checkbox(dlg->RPort, hx, live_y, "Live Drag Preview", app->prefs.live_drag_preview);
 
     FilterDraftPreview dp;
     draft_preview_init(&dp, doc, backup);
 
     BOOL apply_preview = FALSE;
     BOOL apply_draft = FALSE;
+    BOOL draft_pending = FALSE;
     BOOL ok = FALSE, done = FALSE;
 
     while (!done) {
@@ -1300,11 +1362,15 @@ void amiga_dialog_levels(AmigaApp *app) {
             dp.draft_doc->undo_pos = 0;
             dp.draft_doc->undo_count = 0;
             draft_preview_upscale_to_layer(&dp, doc, backup);
-            amiga_canvas_flush_dirty(app);
+            amiga_canvas_flush_dirty_interactive(app, TRUE);
             apply_draft = FALSE;
+            draft_pending = FALSE;
         }
 
         WaitPort(dlg->UserPort);
+        BOOL got_lmove = FALSE;
+        BOOL got_ltick = FALSE;
+        WORD lmx = 0;
         struct IntuiMessage *imsg;
         while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
             ULONG cl   = imsg->Class;
@@ -1313,6 +1379,15 @@ void amiga_dialog_levels(AmigaApp *app) {
             WORD  my   = imsg->MouseY;
             ReplyMsg((struct Message *)imsg);
 
+            if (cl == IDCMP_MOUSEMOVE && drag_handle != 0) {
+                got_lmove = TRUE;
+                lmx = mx;
+                continue;
+            }
+            if (cl == IDCMP_INTUITICKS) {
+                got_ltick = TRUE;
+                continue;
+            }
             if (cl == IDCMP_CLOSEWINDOW) {
                 done = TRUE;
             } else if (cl == IDCMP_RAWKEY) {
@@ -1321,11 +1396,17 @@ void amiga_dialog_levels(AmigaApp *app) {
             } else if (cl == IDCMP_REFRESHWINDOW) {
                 BeginRefresh(dlg); EndRefresh(dlg, TRUE);
                 draw_levels_widget(dlg, g_dlg_hist, hx, hy, by, in_b, in_w, gamma_x100, drag_handle, TRUE);
+                dlg_checkbox(dlg->RPort, hx, live_y, "Live Drag Preview", app->prefs.live_drag_preview);
             } else if (cl == IDCMP_MOUSEBUTTONS) {
                 int32_t ptr_top = hy + LVL_HIST_H;
                 int32_t ptr_bot = ptr_top + LVL_RAMP_H + LVL_PTR_H + 8;
                 if (code == SELECTDOWN) {
-                    if (my >= by && my < by + 22) {
+                    if (mx >= hx && mx < hx + 200 && my >= live_y - 2 && my < live_y + 18) {
+                        app->prefs.live_drag_preview = !app->prefs.live_drag_preview;
+                        FillPixelArray(dlg->RPort, (UWORD)hx, (UWORD)live_y, 200, 16, AIM_UI_BG);
+                        dlg_checkbox(dlg->RPort, hx, live_y, "Live Drag Preview",
+                                     app->prefs.live_drag_preview);
+                    } else if (my >= by && my < by + 22) {
                         if (mx >= hx && mx < hx + 80) { ok = TRUE; done = TRUE; }
                         else if (mx >= hx + 88 && mx < hx + 168) {
                             in_b = 0; in_w = 255; gamma_x100 = 100;
@@ -1348,40 +1429,63 @@ void amiga_dialog_levels(AmigaApp *app) {
                         draw_levels_widget(dlg, g_dlg_hist, hx, hy, by, in_b, in_w, gamma_x100, drag_handle, FALSE);
                     }
                 } else if (code == SELECTUP && drag_handle != 0) {
+                    if (got_lmove) {
+                        int32_t rel = lmx - hx;
+                        if (rel < 0) rel = 0;
+                        if (rel > 255) rel = 255;
+                        if (drag_handle == 1) {
+                            if (rel > in_w - 4) rel = in_w - 4;
+                            if (rel < 0) rel = 0;
+                            in_b = rel;
+                        } else if (drag_handle == 3) {
+                            if (rel < in_b + 4) rel = in_b + 4;
+                            if (rel > 255) rel = 255;
+                            in_w = rel;
+                        } else if (drag_handle == 2 && (in_w - in_b) > 2) {
+                            int32_t pm = ((rel - in_b) * 1000) / (in_w - in_b);
+                            gamma_x100 = permille_to_gamma(pm);
+                        }
+                        got_lmove = FALSE;
+                    }
                     drag_handle = 0;
                     draw_levels_widget(dlg, g_dlg_hist, hx, hy, by, in_b, in_w, gamma_x100, 0, FALSE);
                     apply_preview = TRUE;
                 }
-            } else if (cl == IDCMP_MOUSEMOVE && drag_handle != 0) {
-                int32_t rel = mx - hx;
+            }
+        }
+        if (got_lmove && drag_handle != 0) {
+            int32_t rel = lmx - hx;
+            if (rel < 0) rel = 0;
+            if (rel > 255) rel = 255;
+            BOOL changed = FALSE;
+            if (drag_handle == 1) {
+                if (rel > in_w - 4) rel = in_w - 4;
                 if (rel < 0) rel = 0;
+                if (rel != in_b) { in_b = rel; changed = TRUE; }
+            } else if (drag_handle == 3) {
+                if (rel < in_b + 4) rel = in_b + 4;
                 if (rel > 255) rel = 255;
-                BOOL changed = FALSE;
-                if (drag_handle == 1) {
-                    if (rel > in_w - 4) rel = in_w - 4;
-                    if (rel < 0) rel = 0;
-                    if (rel != in_b) { in_b = rel; changed = TRUE; }
-                } else if (drag_handle == 3) {
-                    if (rel < in_b + 4) rel = in_b + 4;
-                    if (rel > 255) rel = 255;
-                    if (rel != in_w) { in_w = rel; changed = TRUE; }
-                } else if (drag_handle == 2) {
-                    int32_t span = in_w - in_b;
-                    if (span > 2) {
-                        int32_t pm = ((rel - in_b) * 1000) / span;
-                        int32_t ng_val = permille_to_gamma(pm);
-                        if (ng_val != gamma_x100) {
-                            gamma_x100 = ng_val;
-                            changed = TRUE;
-                        }
+                if (rel != in_w) { in_w = rel; changed = TRUE; }
+            } else if (drag_handle == 2) {
+                int32_t span = in_w - in_b;
+                if (span > 2) {
+                    int32_t pm = ((rel - in_b) * 1000) / span;
+                    int32_t ng_val = permille_to_gamma(pm);
+                    if (ng_val != gamma_x100) {
+                        gamma_x100 = ng_val;
+                        changed = TRUE;
                     }
                 }
-                if (changed) {
-                    draw_levels_widget(dlg, g_dlg_hist, hx, hy, by, in_b, in_w, gamma_x100, drag_handle, FALSE);
-                    if (dp.active) apply_draft = TRUE;
-                    else apply_preview = TRUE;
-                }
             }
+            if (changed) {
+                draw_levels_widget(dlg, g_dlg_hist, hx, hy, by, in_b, in_w, gamma_x100, drag_handle, FALSE);
+                if (app->prefs.live_drag_preview) draft_pending = TRUE;
+            }
+        }
+        if (app->prefs.live_drag_preview && got_ltick && draft_pending && !got_lmove && !apply_preview) {
+            if (dp.active) apply_draft = TRUE;
+            else apply_preview = TRUE;
+            draft_pending = FALSE;
         }
     }
 
@@ -2245,15 +2349,19 @@ void amiga_dialog_color_to_alpha(AmigaApp *app) {
                         trans_t = dlg_slider_at(mx, lx, 240, 0, 254);
                         if (trans_t >= opaq_t) opaq_t = trans_t + 1;
                         draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
-                        if (dp.active) apply_draft = TRUE;
-                        else apply_preview = TRUE;
+                        if (app->prefs.live_drag_preview) {
+                            if (dp.active) apply_draft = TRUE;
+                            else apply_preview = TRUE;
+                        }
                     } else if (mx >= lx && mx < lx + 240 && my >= sy + 32 && my <= sy + 54) {
                         drag_idx = 1;
                         opaq_t = dlg_slider_at(mx, lx, 240, 1, 255);
                         if (opaq_t <= trans_t) trans_t = opaq_t - 1;
                         draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
-                        if (dp.active) apply_draft = TRUE;
-                        else apply_preview = TRUE;
+                        if (app->prefs.live_drag_preview) {
+                            if (dp.active) apply_draft = TRUE;
+                            else apply_preview = TRUE;
+                        }
                     } else if (my >= by && my < by + 22) {
                         if (mx >= lx && mx < lx + 114) { ok = TRUE; done = TRUE; }
                         else if (mx >= lx + 126 && mx < lx + 240) { done = TRUE; }
@@ -2269,8 +2377,10 @@ void amiga_dialog_color_to_alpha(AmigaApp *app) {
                         trans_t = nv;
                         if (trans_t >= opaq_t) opaq_t = trans_t + 1;
                         draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
-                        if (dp.active) apply_draft = TRUE;
-                        else apply_preview = TRUE;
+                        if (app->prefs.live_drag_preview) {
+                            if (dp.active) apply_draft = TRUE;
+                            else apply_preview = TRUE;
+                        }
                     }
                 } else if (drag_idx == 1) {
                     int32_t nv = dlg_slider_at(mx, lx, 240, 1, 255);
@@ -2278,8 +2388,10 @@ void amiga_dialog_color_to_alpha(AmigaApp *app) {
                         opaq_t = nv;
                         if (opaq_t <= trans_t) trans_t = opaq_t - 1;
                         draw_c2a_dialog(dlg, lx, col_y, sy, by, key_col, col_preset, trans_t, opaq_t);
-                        if (dp.active) apply_draft = TRUE;
-                        else apply_preview = TRUE;
+                        if (app->prefs.live_drag_preview) {
+                            if (dp.active) apply_draft = TRUE;
+                            else apply_preview = TRUE;
+                        }
                     }
                 }
             }
@@ -3068,7 +3180,8 @@ void amiga_dialog_curves(AmigaApp *app) {
     int32_t ch_y  = top_off + 2;
     int32_t gy    = ch_y + 26;
     int32_t act_y = gy + CRV_SZ + 22;
-    int32_t by    = act_y + 26;
+    int32_t live_y = act_y + 24;
+    int32_t by    = live_y + 22;
     int32_t ww    = gx + CRV_SZ + app->screen->WBorRight + 14;
     int32_t wh    = by + 34;
 
@@ -3082,7 +3195,7 @@ void amiga_dialog_curves(AmigaApp *app) {
         WA_Flags,  WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
                    WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
         WA_IDCMP,  IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE |
-                   IDCMP_REFRESHWINDOW | IDCMP_RAWKEY,
+                   IDCMP_REFRESHWINDOW | IDCMP_RAWKEY | IDCMP_INTUITICKS,
         TAG_DONE);
     if (!dlg) { free(backup); return; }
 
@@ -3091,10 +3204,11 @@ void amiga_dialog_curves(AmigaApp *app) {
     AimCurveChannel cur_ch = AIM_CURVE_RGB;
     int32_t sel_pt = -1;
     BOOL dragging = FALSE;
-    BOOL apply_preview = FALSE, apply_draft = FALSE;
+    BOOL apply_preview = FALSE, apply_draft = FALSE, draft_pending = FALSE;
     BOOL ok = FALSE, done = FALSE;
 
     draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, TRUE);
+    dlg_checkbox(dlg->RPort, gx, live_y, "Live Drag Preview", app->prefs.live_drag_preview);
 
     FilterDraftPreview dp;
     draft_preview_init(&dp, doc, backup);
@@ -3114,11 +3228,15 @@ void amiga_dialog_curves(AmigaApp *app) {
             aim_filter_curves(dp.draft_doc, &cp);
             dp.draft_doc->undo_pos = 0; dp.draft_doc->undo_count = 0;
             draft_preview_upscale_to_layer(&dp, doc, backup);
-            amiga_canvas_flush_dirty(app);
+            amiga_canvas_flush_dirty_interactive(app, TRUE);
             apply_draft = FALSE;
+            draft_pending = FALSE;
         }
 
         WaitPort(dlg->UserPort);
+        BOOL got_cmove = FALSE;
+        BOOL got_ctick = FALSE;
+        WORD cmx = 0, cmy = 0;
         struct IntuiMessage *imsg;
         while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
             ULONG cl   = imsg->Class;
@@ -3127,6 +3245,15 @@ void amiga_dialog_curves(AmigaApp *app) {
             WORD  my   = imsg->MouseY;
             ReplyMsg((struct Message *)imsg);
 
+            if (cl == IDCMP_MOUSEMOVE && dragging && sel_pt >= 0) {
+                got_cmove = TRUE;
+                cmx = mx; cmy = my;
+                continue;
+            }
+            if (cl == IDCMP_INTUITICKS) {
+                got_ctick = TRUE;
+                continue;
+            }
             if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
             else if (cl == IDCMP_RAWKEY) {
                 if (code == 0x45) done = TRUE;
@@ -3145,9 +3272,15 @@ void amiga_dialog_curves(AmigaApp *app) {
             } else if (cl == IDCMP_REFRESHWINDOW) {
                 BeginRefresh(dlg); EndRefresh(dlg, TRUE);
                 draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, TRUE);
+                dlg_checkbox(dlg->RPort, gx, live_y, "Live Drag Preview", app->prefs.live_drag_preview);
             } else if (cl == IDCMP_MOUSEBUTTONS) {
                 if (code == SELECTDOWN) {
-                    if (mx >= gx && mx < gx + CRV_SZ && my >= ch_y && my < ch_y + 20) {
+                    if (mx >= gx && mx < gx + CRV_SZ && my >= live_y - 2 && my < live_y + 18) {
+                        app->prefs.live_drag_preview = !app->prefs.live_drag_preview;
+                        FillPixelArray(dlg->RPort, (UWORD)gx, (UWORD)live_y, CRV_SZ, 16, AIM_UI_BG);
+                        dlg_checkbox(dlg->RPort, gx, live_y, "Live Drag Preview",
+                                     app->prefs.live_drag_preview);
+                    } else if (mx >= gx && mx < gx + CRV_SZ && my >= ch_y && my < ch_y + 20) {
                         static const char *ch_names[AIM_CURVE_CHANNEL_COUNT] = {
                             "Master (RGB)", "Red", "Green", "Blue", "Alpha"
                         };
@@ -3194,7 +3327,9 @@ void amiga_dialog_curves(AmigaApp *app) {
                             dragging = TRUE;
                         }
                         draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, FALSE);
-                        if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                        if (app->prefs.live_drag_preview) {
+                            if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                        }
                     } else if (my >= act_y && my < act_y + 18) {
                         AimCurveChannelData *cd = &cp.ch[cur_ch];
                         if (mx >= gx && mx < gx + 96) {
@@ -3225,28 +3360,47 @@ void amiga_dialog_curves(AmigaApp *app) {
                         }
                     }
                 } else if (code == SELECTUP && dragging) {
-                    dragging = FALSE;
-                    apply_preview = TRUE;
-                }
-            } else if (cl == IDCMP_MOUSEMOVE && dragging && sel_pt >= 0) {
-                AimCurveChannelData *cd = &cp.ch[cur_ch];
-                if (sel_pt < cd->count) {
-                    int32_t cx = ((mx - gx) * 255) / (CRV_SZ - 1);
-                    int32_t cy = 255 - (((my - gy) * 255) / (CRV_SZ - 1));
-                    if (cy < 0) cy = 0;
-                    if (cy > 255) cy = 255;
-                    int32_t min_x = (sel_pt == 0) ? 0 : ((int32_t)cd->pts[sel_pt - 1].x + 2);
-                    int32_t max_x = (sel_pt == cd->count - 1) ? 255 : ((int32_t)cd->pts[sel_pt + 1].x - 2);
-                    if (cx < min_x) cx = min_x;
-                    if (cx > max_x) cx = max_x;
-                    if (cd->pts[sel_pt].x != (uint8_t)cx || cd->pts[sel_pt].y != (uint8_t)cy) {
+                    if (got_cmove && sel_pt >= 0 && sel_pt < cp.ch[cur_ch].count) {
+                        AimCurveChannelData *cd = &cp.ch[cur_ch];
+                        int32_t cx = ((cmx - gx) * 255) / (CRV_SZ - 1);
+                        int32_t cy = 255 - (((cmy - gy) * 255) / (CRV_SZ - 1));
+                        if (cy < 0) cy = 0; else if (cy > 255) cy = 255;
+                        int32_t min_x = (sel_pt == 0) ? 0 : ((int32_t)cd->pts[sel_pt - 1].x + 2);
+                        int32_t max_x = (sel_pt == cd->count - 1) ? 255 : ((int32_t)cd->pts[sel_pt + 1].x - 2);
+                        if (cx < min_x) cx = min_x; else if (cx > max_x) cx = max_x;
                         cd->pts[sel_pt].x = (uint8_t)cx;
                         cd->pts[sel_pt].y = (uint8_t)cy;
                         draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, FALSE);
-                        if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                        got_cmove = FALSE;
                     }
+                    dragging = FALSE;
+                    apply_preview = TRUE;
                 }
             }
+        }
+        if (got_cmove && dragging && sel_pt >= 0) {
+            AimCurveChannelData *cd = &cp.ch[cur_ch];
+            if (sel_pt < cd->count) {
+                int32_t cx = ((cmx - gx) * 255) / (CRV_SZ - 1);
+                int32_t cy = 255 - (((cmy - gy) * 255) / (CRV_SZ - 1));
+                if (cy < 0) cy = 0;
+                if (cy > 255) cy = 255;
+                int32_t min_x = (sel_pt == 0) ? 0 : ((int32_t)cd->pts[sel_pt - 1].x + 2);
+                int32_t max_x = (sel_pt == cd->count - 1) ? 255 : ((int32_t)cd->pts[sel_pt + 1].x - 2);
+                if (cx < min_x) cx = min_x;
+                if (cx > max_x) cx = max_x;
+                if (cd->pts[sel_pt].x != (uint8_t)cx || cd->pts[sel_pt].y != (uint8_t)cy) {
+                    cd->pts[sel_pt].x = (uint8_t)cx;
+                    cd->pts[sel_pt].y = (uint8_t)cy;
+                    draw_curves_dlg(dlg, &cp, g_dlg_hist, cur_ch, sel_pt, gx, gy, ch_y, act_y, by, FALSE);
+                    if (app->prefs.live_drag_preview) draft_pending = TRUE;
+                }
+            }
+        }
+        if (app->prefs.live_drag_preview && got_ctick && draft_pending && !got_cmove && !apply_preview) {
+            if (dp.active) apply_draft = TRUE;
+            else apply_preview = TRUE;
+            draft_pending = FALSE;
         }
     }
 
@@ -3402,7 +3556,9 @@ void amiga_dialog_color_balance(AmigaApp *app) {
                                 drag_idx = i;
                                 v[i] = dlg_slider_at(mx, lx, 240, -100, 100);
                                 draw_color_bal_dlg(dlg, &cb, range_tab, lx, tab_y, sy, chk_y, by);
-                                if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                                if (app->prefs.live_drag_preview) {
+                                    if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                                }
                                 break;
                             }
                         }
@@ -3418,7 +3574,9 @@ void amiga_dialog_color_balance(AmigaApp *app) {
                 if (nv != v[drag_idx]) {
                     v[drag_idx] = nv;
                     draw_color_bal_dlg(dlg, &cb, range_tab, lx, tab_y, sy, chk_y, by);
-                    if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                    if (app->prefs.live_drag_preview) {
+                        if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                    }
                 }
             }
         }
@@ -3584,7 +3742,9 @@ void amiga_dialog_channel_mixer(AmigaApp *app) {
                                 int32_t lim = (i == 3) ? 100 : 200;
                                 cur[i] = dlg_slider_at(mx, lx, 240, -lim, lim);
                                 draw_ch_mixer_dlg(dlg, out_ch, mono, mix, lx, tab_y, sy, chk_y, by);
-                                if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                                if (app->prefs.live_drag_preview) {
+                                    if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                                }
                                 break;
                             }
                         }
@@ -3600,7 +3760,9 @@ void amiga_dialog_channel_mixer(AmigaApp *app) {
                 if (nv != cur[drag_idx]) {
                     cur[drag_idx] = nv;
                     draw_ch_mixer_dlg(dlg, out_ch, mono, mix, lx, tab_y, sy, chk_y, by);
-                    if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                    if (app->prefs.live_drag_preview) {
+                        if (dp.active) apply_draft = TRUE; else apply_preview = TRUE;
+                    }
                 }
             }
         }
@@ -3910,7 +4072,7 @@ void amiga_dialog_edit_adjustment(AmigaApp *app) {
                                 else        vals[0] = vals[1] - 1;
                             }
                             draw_adj_edit_dlg(dlg, kind, vals, lx, sy, by);
-                            need_preview = TRUE;
+                            if (app->prefs.live_drag_preview) need_preview = TRUE;
                             break;
                         }
                     }
@@ -3926,8 +4088,9 @@ void amiga_dialog_edit_adjustment(AmigaApp *app) {
                             done = TRUE;
                         }
                     }
-                } else if (code == SELECTUP) {
+                } else if (code == SELECTUP && drag_idx >= 0) {
                     drag_idx = -1;
+                    need_preview = TRUE;
                 }
             } else if (cl == IDCMP_MOUSEMOVE && drag_idx >= 0) {
                 int32_t nv = dlg_slider_at(mx, lx, 240, smin[drag_idx], smax[drag_idx]);
@@ -3938,7 +4101,7 @@ void amiga_dialog_edit_adjustment(AmigaApp *app) {
                         else               vals[0] = vals[1] - 1;
                     }
                     draw_adj_edit_dlg(dlg, kind, vals, lx, sy, by);
-                    need_preview = TRUE;
+                    if (app->prefs.live_drag_preview) need_preview = TRUE;
                 }
             }
         }

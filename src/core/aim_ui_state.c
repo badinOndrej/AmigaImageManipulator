@@ -344,6 +344,9 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
     ed->drag_start_y = doc_y;
     ed->last_doc_x = doc_x;
     ed->last_doc_y = doc_y;
+    ed->stroke_has_mid = false;
+    ed->stroke_mid_x = doc_x;
+    ed->stroke_mid_y = doc_y;
     ed->hover_valid = true;
     ed->hover_doc_x = doc_x;
     ed->hover_doc_y = doc_y;
@@ -356,9 +359,8 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
     switch (ed->active_tool) {
     case AIM_TOOL_BRUSH:
     case AIM_TOOL_ERASER:
-        aim_doc_undo_begin_region(ed->doc, ed->doc->active_layer,
-                                  aim_doc_effective_clip(ed->doc),
-                                  ed->active_tool == AIM_TOOL_ERASER ? "Eraser" : "Brush");
+        aim_doc_undo_begin_lazy_region(ed->doc, ed->doc->active_layer,
+                                       ed->active_tool == AIM_TOOL_ERASER ? "Eraser" : "Brush");
         apply_pressure_dab(ed, doc_x, doc_y, ed->active_tool == AIM_TOOL_ERASER);
         break;
     case AIM_TOOL_CLONE:
@@ -375,9 +377,8 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
         } else {
             ed->clone_offset_x = ed->clone_src_x - doc_x;
             ed->clone_offset_y = ed->clone_src_y - doc_y;
-            aim_doc_undo_begin_region(ed->doc, ed->doc->active_layer,
-                                      aim_doc_effective_clip(ed->doc),
-                                      ed->active_tool == AIM_TOOL_HEAL ? "Healing Brush" : "Clone Stamp");
+            aim_doc_undo_begin_lazy_region(ed->doc, ed->doc->active_layer,
+                                           ed->active_tool == AIM_TOOL_HEAL ? "Healing Brush" : "Clone Stamp");
             if (ed->active_tool == AIM_TOOL_HEAL) {
                 aim_tool_heal_dab(ed->doc, &ed->brush, doc_x, doc_y,
                                   ed->clone_src_x, ed->clone_src_y);
@@ -390,9 +391,8 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
     case AIM_TOOL_DODGE:
     case AIM_TOOL_BURN:
     case AIM_TOOL_SPONGE:
-        aim_doc_undo_begin_region(ed->doc, ed->doc->active_layer,
-                                  aim_doc_effective_clip(ed->doc),
-                                  aim_tool_name(ed->active_tool));
+        aim_doc_undo_begin_lazy_region(ed->doc, ed->doc->active_layer,
+                                       aim_tool_name(ed->active_tool));
         apply_tone_dab_sym(ed, doc_x, doc_y);
         break;
     case AIM_TOOL_PEN:
@@ -422,8 +422,7 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
         }
         break;
     case AIM_TOOL_SMUDGE:
-        aim_doc_undo_begin_region(ed->doc, ed->doc->active_layer,
-                                  aim_doc_effective_clip(ed->doc), "Smudge");
+        aim_doc_undo_begin_lazy_region(ed->doc, ed->doc->active_layer, "Smudge");
         aim_tool_smudge_begin(ed->doc, &ed->brush, &ed->smudge, doc_x, doc_y);
         break;
     case AIM_TOOL_TEXT:
@@ -534,6 +533,82 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
     }
 }
 
+static void stroke_active_segment(AimEditorState *ed, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+    if (x0 == x1 && y0 == y1) return;
+    switch (ed->active_tool) {
+    case AIM_TOOL_BRUSH:
+    case AIM_TOOL_ERASER:
+        apply_pressure_stroke(ed, x0, y0, x1, y1, ed->active_tool == AIM_TOOL_ERASER);
+        break;
+    case AIM_TOOL_CLONE:
+        aim_tool_clone_stroke(ed->doc, &ed->brush, x0, y0, x1, y1,
+                              ed->clone_offset_x, ed->clone_offset_y);
+        break;
+    case AIM_TOOL_HEAL:
+        aim_tool_heal_stroke(ed->doc, &ed->brush, x0, y0, x1, y1,
+                             ed->clone_offset_x, ed->clone_offset_y);
+        break;
+    case AIM_TOOL_DODGE:
+    case AIM_TOOL_BURN:
+    case AIM_TOOL_SPONGE:
+        apply_tone_stroke_sym(ed, x0, y0, x1, y1);
+        break;
+    case AIM_TOOL_SMUDGE:
+        aim_tool_smudge_stroke(ed->doc, &ed->brush, &ed->smudge, x0, y0, x1, y1,
+                               ed->smudge_strength);
+        break;
+    default:
+        break;
+    }
+}
+
+/* Smooth C1-continuous quadratic Bezier midpoint interpolation for freehand strokes:
+ * turns sparse fast-mouse reports into smooth curves instead of angular polylines! */
+static void stroke_smooth_to(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
+    int32_t p1x = ed->last_doc_x;
+    int32_t p1y = ed->last_doc_y;
+    int32_t mx  = (p1x + doc_x) / 2;
+    int32_t my  = (p1y + doc_y) / 2;
+
+    if (!ed->stroke_has_mid) {
+        stroke_active_segment(ed, p1x, p1y, mx, my);
+        ed->stroke_has_mid = true;
+        ed->stroke_mid_x = mx;
+        ed->stroke_mid_y = my;
+        return;
+    }
+
+    int32_t p0x = ed->stroke_mid_x;
+    int32_t p0y = ed->stroke_mid_y;
+    int32_t dx = mx - p0x; if (dx < 0) dx = -dx;
+    int32_t dy = my - p0y; if (dy < 0) dy = -dy;
+    int32_t span = dx + dy;
+
+    if (span <= 6) {
+        stroke_active_segment(ed, p0x, p0y, mx, my);
+    } else {
+        int32_t steps = span / 6;
+        if (steps < 3)  steps = 3;
+        if (steps > 12) steps = 12;
+        int32_t den = steps * steps;
+        int32_t half_den = den / 2;
+        int32_t prev_x = p0x, prev_y = p0y;
+        for (int32_t s = 1; s <= steps; s++) {
+            int32_t u = steps - s;
+            int32_t w0 = u * u;
+            int32_t w1 = 2 * u * s;
+            int32_t w2 = s * s;
+            int32_t nx = (w0 * p0x + w1 * p1x + w2 * mx + half_den) / den;
+            int32_t ny = (w0 * p0y + w1 * p1y + w2 * my + half_den) / den;
+            stroke_active_segment(ed, prev_x, prev_y, nx, ny);
+            prev_x = nx;
+            prev_y = ny;
+        }
+    }
+    ed->stroke_mid_x = mx;
+    ed->stroke_mid_y = my;
+}
+
 void aim_editor_pointer_move(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
     if (!ed || !ed->doc || !ed->dragging) return;
 
@@ -544,23 +619,13 @@ void aim_editor_pointer_move(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
     switch (ed->active_tool) {
     case AIM_TOOL_BRUSH:
     case AIM_TOOL_ERASER:
-        apply_pressure_stroke(ed, ed->last_doc_x, ed->last_doc_y, doc_x, doc_y,
-                              ed->active_tool == AIM_TOOL_ERASER);
-        break;
     case AIM_TOOL_CLONE:
-        aim_tool_clone_stroke(ed->doc, &ed->brush,
-                              ed->last_doc_x, ed->last_doc_y, doc_x, doc_y,
-                              ed->clone_offset_x, ed->clone_offset_y);
-        break;
     case AIM_TOOL_HEAL:
-        aim_tool_heal_stroke(ed->doc, &ed->brush,
-                             ed->last_doc_x, ed->last_doc_y, doc_x, doc_y,
-                             ed->clone_offset_x, ed->clone_offset_y);
-        break;
     case AIM_TOOL_DODGE:
     case AIM_TOOL_BURN:
     case AIM_TOOL_SPONGE:
-        apply_tone_stroke_sym(ed, ed->last_doc_x, ed->last_doc_y, doc_x, doc_y);
+    case AIM_TOOL_SMUDGE:
+        stroke_smooth_to(ed, doc_x, doc_y);
         break;
     case AIM_TOOL_PEN:
         if (ed->path_active_node >= 0 && ed->path_active_node < ed->path_count) {
@@ -575,11 +640,6 @@ void aim_editor_pointer_move(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
                 nd->has_handles = true;
             }
         }
-        break;
-    case AIM_TOOL_SMUDGE:
-        aim_tool_smudge_stroke(ed->doc, &ed->brush, &ed->smudge,
-                               ed->last_doc_x, ed->last_doc_y, doc_x, doc_y,
-                               ed->smudge_strength);
         break;
     case AIM_TOOL_MARQUEE: {
         int32_t x0 = ed->drag_start_x < doc_x ? ed->drag_start_x : doc_x;
@@ -653,12 +713,22 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
     case AIM_TOOL_DODGE:
     case AIM_TOOL_BURN:
     case AIM_TOOL_SPONGE:
+        if (ed->stroke_has_mid) {
+            stroke_active_segment(ed, ed->stroke_mid_x, ed->stroke_mid_y,
+                                  ed->last_doc_x, ed->last_doc_y);
+            ed->stroke_has_mid = false;
+        }
         aim_doc_undo_commit(ed->doc);
         break;
     case AIM_TOOL_PEN:
         ed->path_active_node = -1;
         break;
     case AIM_TOOL_SMUDGE:
+        if (ed->stroke_has_mid) {
+            stroke_active_segment(ed, ed->stroke_mid_x, ed->stroke_mid_y,
+                                  ed->last_doc_x, ed->last_doc_y);
+            ed->stroke_has_mid = false;
+        }
         ed->smudge.active = false;
         aim_doc_undo_commit(ed->doc);
         break;

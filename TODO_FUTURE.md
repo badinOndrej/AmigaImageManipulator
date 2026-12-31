@@ -82,7 +82,7 @@ Everything from Milestones 1–7 and the original Nice-to-Haves shipped in **AIM
 
 ---
 
-## 8. Deep 68040 / 68060 & RTG Performance Optimization (Planned)
+## 8. Deep 68040 / 68060 & RTG Performance Optimization (Completed)
 Target: substantially lower Fast RAM and Zorro/RTG bus pressure to improve interactive responsiveness on real 25 MHz 68040 and 50 MHz 68060 RTG systems.
 
 ### 8.1 RTG Blitter & Native Pixel Format (Completed)
@@ -100,9 +100,9 @@ Target: substantially lower Fast RAM and Zorro/RTG bus pressure to improve inter
 - [x] **Expand `aim_math_m68k.S` Assembly Hot Loops & Hybrid FPU/INT Dispatch**: Added 0-LSB verified pure-68020 zero-division assembly kernels for variable-opacity/masked `Normal` blending (`aim_m68k_blend_normal_op_row`) and brush dab stamping (`aim_m68k_stamp_dab_row`) alongside the 8.1 native RTG packers; delegated 8-bit pixel loops in `aim_math_fpu.c` (`blend_row`, `composite_checker_row`, `gaussian_blur_h/v`, `adjust_hsl`, `convolve_3x3`) to the ASM/integer hot loops so FPU mode is never slower than Integer mode on compositing while retaining trap-free Hardware FPU for geometric/bicubic/radial/gradient math.
 - [x] **Symmetric-Folded Pure-32-bit True Gaussian Blur**: Kept 100% true mathematical Gaussian blur (preserving exact Gaussian appearance instead of Box Blur) while eliminating 64-bit `__muldi3`/`__udivdi3` via Q14 32-bit weights (`sum = 16384`), symmetric kernel folding (`w[i] * (left + right)`, halving multiplies), branch-free interior scanlines, and an opaque zero-division fast path (**~5.7× speedup** in `vamos`).
 
-### 8.4 Interactive Responsiveness & Perceived Speed
+### 8.4 Interactive Responsiveness & Perceived Speed (Completed)
 - [x] **Native AmigaOS Wait Indicators (Busy Pointer + Status Bar/Title Feedback)**: Display the native AmigaOS 3.0+ `WA_BusyPointer` stopwatch cursor across all AIM windows plus a live `"Working: ..."` status bar/title-bar banner during file Open/Save/Export, heavy filters, transforms, flatten/merge, and Undo/Redo.
-- [ ] **`IDCMP_MOUSEMOVE` Event Coalescing**: Drain queued mouse-move events before compositing/blitting during layer drags, panning, and filter slider scrubs (still recording intermediate stroke segments for brushes) so slow CPUs never accumulate input lag.
-- [ ] **Half-Resolution Working Proxy When Zoomed Out (≤ 50%)**: Composite at half resolution (stride 2) during interactive drags/strokes when viewing large canvases at ≤ 50% zoom, then refine full-res on mouse-up (~4× speedup on large images).
-- [ ] **Viewport-Clipped Lazy Compositing**: Strictly clip interactive dirty compositing to tiles intersecting the visible window viewport, deferring off-screen dirty tiles until scrolled into view or saved/exported.
-- [ ] **Deferred Layer & Navigator Thumbnail Updates**: Throttle/debounce layer-list and Navigator thumbnail refreshes to an idle tick after mouse-up instead of regenerating them synchronously on every edit.
+- [x] **`IDCMP_MOUSEMOVE` Event Coalescing**: Drain queued mouse-move events across the canvas port (coalescing Pan/Move/Crop/Hover to the latest coordinate while recording every intermediate brush stroke segment and flushing once per burst), floating studio panels (`shared_port`: Layer Opacity, Navigator drag, Color Wheel, Tool sliders), and interactive Filter / Levels / Curves dialogs so slow CPUs never accumulate input lag.
+- [x] **Half-Resolution Working Proxy When Zoomed Out (≤ 50%)**: Added a true 2×2 half-resolution compositor path (`aim_doc_composite_viewport_ex`, ~4× fewer pixels blended/checkerboarded/RTG-packed per tile) active during interactive drags, Layer Opacity scrubs, and brush strokes when zoomed out ≤ 50%, automatically refined to crisp full-resolution on mouse-up (`amiga_canvas_refine_draft`).
+- [x] **Viewport-Clipped Lazy Compositing**: Switched document open (`amiga_mdi_open_doc`), `aim_doc_set_native_format`, and `amiga_canvas_flush_dirty` to strictly composite/pack only dirty 32×32 tiles intersecting the visible window viewport, deferring off-screen dirty tiles in `tile_dirty[]` until scrolled into view, displayed in Navigator, or saved/exported.
+- [x] **Deferred Layer & Navigator Thumbnail Updates**: Debounced layer-list and Navigator thumbnail refreshes (`amiga_defer_thumbs`) to an idle `IDCMP_INTUITICKS` tick (~200 ms after mouse-up) so consecutive edits never stall waiting for thumbnail regeneration.

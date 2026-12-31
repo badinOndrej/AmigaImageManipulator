@@ -715,6 +715,38 @@ static int32_t build_visible_layer_rows(const AimDocument *doc, int32_t out_lidx
     return count;
 }
 
+/* Fast targeted refresh: re-renders ONLY the active layer's 22x16 thumbnail (< 1 ms)
+ * without redrawing the entire Layers window or re-sampling untouched layers! */
+void amiga_panels_refresh_active_thumb(AmigaApp *app) {
+    if (!app || !app->win_layers || !app->editor.doc) return;
+    struct Window *win = app->win_layers;
+    AimDocument *doc = app->editor.doc;
+    struct RastPort *rp = win->RPort;
+
+    int32_t lx, bt, dd_y, opac_y, chk_y, list_y, vis_rows, btn_y;
+    layers_layout(app, &lx, &bt, &dd_y, &opac_y, &chk_y, &list_y, &vis_rows, &btn_y);
+    (void)bt; (void)dd_y; (void)opac_y; (void)chk_y; (void)btn_y;
+
+    int32_t vis_lidx[AIM_MAX_LAYERS];
+    int32_t vis_count = build_visible_layer_rows(doc, vis_lidx);
+    for (int32_t row = 0; row < vis_rows; row++) {
+        int32_t vpos = app->layer_scroll + row;
+        if (vpos >= vis_count) break;
+        int32_t lidx = vis_lidx[vpos];
+        if (lidx != doc->active_layer) continue;
+        const AimLayer *l = doc->layers[lidx];
+        if (!l || l->is_group || l->adj_kind != AIM_ADJ_NONE) return;
+        int32_t ry = list_y + row * LAYER_ROW_H;
+        int32_t indent = (l->parent_group_id != 0) ? 8 : 0;
+        if (l->clipped) indent += 7;
+        int32_t tx = lx + 20 + indent;
+        aim_widget_render_layer_thumb(l, g_thumb_buf, THUMB_W, THUMB_H);
+        WritePixelArray((APTR)g_thumb_buf, 0, 0, (UWORD)(THUMB_W * sizeof(AimPixel)),
+                        rp, (UWORD)tx, (UWORD)(ry + 3), THUMB_W, THUMB_H, RECTFMT_RGBA);
+        return;
+    }
+}
+
 void amiga_panels_draw_layers(AmigaApp *app) {
     struct Window *win = app->win_layers;
     AimDocument *doc = app->editor.doc;
@@ -1357,7 +1389,9 @@ static void apply_layer_opacity_drag(AmigaApp *app, WORD mx, int32_t lx, int32_t
     AimLayer *act = aim_doc_active_layer(doc);
     if (act && act->opacity != op) {
         aim_doc_set_layer_opacity(doc, doc->active_layer, op);
-        amiga_canvas_flush_dirty(app);
+        if (app->prefs.live_drag_preview) {
+            amiga_canvas_flush_dirty_interactive(app, TRUE);
+        }
         char olbl[40];
         snprintf(olbl, sizeof(olbl), "Layer Opacity: %ld%%", (long)((op * 100 + 127) / 255));
         ui_draw_slider(app->win_layers->RPort, lx, opac_y, 226, olbl, op, 0, 255);
@@ -1413,9 +1447,17 @@ void amiga_panels_handle_layers_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD 
             return;
         }
         if (app->layers_drag_opac || app->layers_drag_scroll) {
+            BOOL was_opac = app->layers_drag_opac;
             app->layers_drag_opac = FALSE;
             app->layers_drag_scroll = FALSE;
-            amiga_panels_draw_layers(app);
+            if (was_opac) {
+                amiga_canvas_refine_draft(app);
+                amiga_canvas_flush_dirty(app);
+                amiga_panels_draw_layers(app);
+                amiga_defer_thumbs(app, FALSE, TRUE);
+            } else {
+                amiga_panels_draw_layers(app);
+            }
         }
         return;
     }

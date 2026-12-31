@@ -64,6 +64,14 @@ typedef struct AimUndoEntry {
     AimRleBuf before_rle;
     AimRleBuf after_rle;
     uint8_t *pending_raw;    /* Fast raw backup held only during an active stroke */
+    uint8_t **lazy_tiles;    /* Optional per-32x32-tile backup captured on-demand during strokes */
+    int32_t lazy_cols;
+    int32_t lazy_rows;
+    int32_t lazy_layer_w;
+    int32_t lazy_layer_h;
+    int32_t lazy_ox;
+    int32_t lazy_oy;
+    size_t  lazy_item_sz;
     int32_t old_ox, old_oy;
     int32_t new_ox, new_oy;
     AimDocSnapshot *before_snap;
@@ -187,6 +195,7 @@ void aim_doc_get_cache_stats(const AimDocument *doc, uint32_t *hits, uint32_t *m
 bool aim_doc_resize_surfaces(AimDocument *doc, int32_t new_w, int32_t new_h);
 AimRect aim_doc_composite(AimDocument *doc);
 AimRect aim_doc_composite_viewport(AimDocument *doc, AimRect clip_rect, bool half_y);
+AimRect aim_doc_composite_viewport_ex(AimDocument *doc, AimRect clip_rect, bool half_x, bool half_y);
 
 /* Screen-native RTG pixel format packing & per-document native display cache */
 int32_t     aim_native_pixfmt_bpp(AimNativePixFmt fmt);
@@ -217,6 +226,8 @@ AimRect aim_doc_effective_clip(const AimDocument *doc);
 /* Undo / Redo (pixel region, mask region, and full structural snapshots) */
 void aim_doc_undo_clear(AimDocument *doc);
 bool aim_doc_undo_begin_region(AimDocument *doc, int32_t layer_index, AimRect rect, const char *label);
+bool aim_doc_undo_begin_lazy_region(AimDocument *doc, int32_t layer_index, const char *label);
+void aim_doc_undo_touch_rect(AimDocument *doc, AimRect doc_rect);
 bool aim_doc_undo_begin_snapshot(AimDocument *doc, const char *label);
 bool aim_doc_undo_begin_offset(AimDocument *doc, int32_t layer_index, const char *label);
 bool aim_doc_undo_commit(AimDocument *doc);
