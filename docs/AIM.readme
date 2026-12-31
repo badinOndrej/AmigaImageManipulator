@@ -1,6 +1,6 @@
 Short:        Multi-layer 32-bit RTG image editor
-Author:       AIM Contributors
-Uploader:     AIM Contributors
+Author:       Ondrej Badin
+Uploader:     badaondras@gmail.com (Ondrej Badin)
 Type:         gfx/edit
 Version:      2.1.0
 Architecture: m68k-amigaos >= 3.0.0

@@ -138,7 +138,7 @@ package: amiga
 	cp docs/AIM.readme dist/AIM.readme
 	cp img/*.aim img/*.psd img/*.tga img/*.jpg Samples/*.rexx dist/stage/AIM/Samples/
 	python3 scripts/make_amiga_icon.py img/aimLogo.tga dist/stage
-	python3 scripts/make_lha.py dist/stage dist/AIM.lha
+	$(CONTAINER_RUNTIME) run --rm -v "$(CURDIR):/work:Z" -w /work/dist/stage $(AMIGA_IMAGE) sh -c "lha ao5 /work/dist/AIM.lha AIM.info AIM && lha t /work/dist/AIM.lha"
 	@ls -lh dist/AIM.lha dist/AIM.readme dist/stage/AIM/AIM.info
 
 clean:
