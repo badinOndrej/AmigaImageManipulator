@@ -17,7 +17,7 @@
                 </a>
                 <div>
                     <h1>Amiga Image Manipulator</h1>
-                    <p class="subtitle">Multi-layer 32-bit RGBA image editor for AmigaOS 3.0+ RTG (v2.0.0)</p>
+                    <p class="subtitle">Multi-layer 32-bit RGBA image editor for AmigaOS 3.0+ RTG (v2.1.0)</p>
                 </div>
             </div>
 
@@ -45,8 +45,9 @@
                 </p>
 
                 <p>
-                    A single 68020+ binary detects hardware FPUs (68881/68882/68040/68060) at runtime
-                    and falls back to integer/fixed-point math on machines without one.
+                    A single <code>-m68020-60</code> binary (zero 68040/060 FPSP or ISP traps) detects
+                    hardware FPUs (68881/68882/68040/68060) at runtime and falls back cleanly to
+                    integer/fixed-point math and hand-tuned 68020 assembly hot loops on machines without one.
                 </p>
 
                 <p class="perf-note">
@@ -59,7 +60,7 @@
                     <tbody>
                         <tr>
                             <th>Version</th>
-                            <td>2.0.0</td>
+                            <td>2.1.0</td>
                         </tr>
                         <tr>
                             <th>Requires</th>
@@ -67,7 +68,7 @@
                         </tr>
                         <tr>
                             <th>FPU</th>
-                            <td>Optional 68881/68882/68040/68060 (auto-detected at runtime)</td>
+                            <td>Optional 68881/68882/68040/68060 (auto-detected at runtime; zero 040/060 FPSP/ISP traps)</td>
                         </tr>
                         <tr>
                             <th>Formats</th>
@@ -120,7 +121,7 @@
                         <ul>
                             <li>23 tools with single-key shortcuts (<code>V</code>/<code>M</code>/<code>L</code>/<code>W</code>/<code>C</code>/<code>B</code>/<code>E</code>/<code>G</code>/<code>I</code>/<code>S</code>/<code>T</code>/<code>P</code>/<code>J</code>/<code>H</code>/<code>O</code>/<code>U</code>): Move, Marquee, Ellipse Sel, Lasso, Polygon Sel, Magic Wand, Crop, Bezier Pen/Paths, Brush, Eraser, Flood Fill, Gradient, Eyedropper, Clone Stamp, Healing Brush, Smudge, Dodge, Burn, Sponge, Line, Rectangle, Ellipse, and Editable Text Layers.</li>
                             <li>Selections support Shift/Alt/Shift+Alt (add, subtract, intersect), Grow, Shrink, Border, Smooth, Feather, From Layer Alpha, marching ants, and Quick Mask mode (<code>Q</code>).</li>
-                            <li>Built-in Round, Calligraphy, Square, Chalk, Star, and Splatter brush tips plus multi-tip Photoshop <code>.abr</code> (v1/v2) support, spacing/rotation/scatter/jitter dynamics, and soft airbrush falloff.</li>
+                            <li>Built-in Round, Calligraphy, Square, Chalk, Star, and Splatter brush tips plus multi-tip Photoshop <code>.abr</code> (v1/v2) support, spacing/rotation/scatter/jitter dynamics, soft airbrush falloff, C1 quadratic Bezier stroke smoothing, and lazy 32x32 tile-backed brush undo.</li>
                             <li>Multi-stop gradient editor with 6 presets, symmetry guides (Horizontal, Vertical, Quad, Radial 6/8), and <code>diskfont.library</code> text layers with live editing on canvas.</li>
                         </ul>
                     </div>
@@ -133,7 +134,8 @@
                             <li>Up to 64 32-bit RGBA layers per document with 12 Photoshop blend modes, opacity, visibility, lock, and alpha lock.</li>
                             <li>Per-layer 8-bit alpha masks, collapsible Layer Groups (pass-through and isolated), Clipping Masks, and drag-and-drop reordering.</li>
                             <li>Non-destructive Adjustment Layers (Brightness/Contrast, HSL, Levels, Invert) saved in <code>.AIM</code> v5 files.</li>
-                            <li>Split-stack composite cache, 64x64 dirty tile compositor, 68020 assembly hot loops, RLE-compressed Undo/Redo with Visual Undo History multi-step jump, configurable Fast RAM budget, and optional <code>T:</code> disk swap.</li>
+                            <li>32x32 L1 micro-tile compositor with 2 KB L1 scratch bands, per-layer sparse occupancy skip, split-stack caching (including Groups, Clipping, and Adjustment Layers), expanded zero-division 68020 assembly hot loops, screen-native RTG pixel packing (13 CGX/P96 formats) with hardware <code>ClipBlit</code> panning, viewport-clipped lazy compositing, 2x2 half-res proxy (&le;50% zoom), <code>IDCMP_MOUSEMOVE</code> coalescing, deferred idle thumbnails, and native <code>WA_BusyPointer</code> wait indicators.</li>
+                            <li>RLE-compressed Undo/Redo with Visual Undo History multi-step jump, configurable Fast RAM budget, and optional <code>T:</code> disk swap.</li>
                         </ul>
                     </div>
                     <a class="lightbox-trigger shot-side shot-side-layers" href="images/screen_layers.png">
@@ -148,7 +150,7 @@
                     <div class="feature-body">
                         <h3>Filters and Transforms</h3>
                         <ul>
-                            <li>Live-preview filter dialogs with automatic 2x/3x draft preview on large canvases and clickable on-canvas Filter Pivot (<code>+Reset Pvt</code>) for all center-based effects.</li>
+                            <li>Interactive filter dialogs with automatic 2x/3x draft preview on large canvases, a persistent Live Drag Preview toggle (per-dialog checkbox and <code>Engine</code> menu), and clickable on-canvas Filter Pivot (<code>+Reset Pvt</code>) for all center-based effects.</li>
                             <li>Color adjustments: Curves (RGB/R/G/B/A + histogram), 3-pointer Levels, Brightness/Contrast, HSL, Color Balance, Channel Mixer (+Monochrome), Gradient Map, Threshold, Posterize, Auto Levels/Contrast/White Balance, Color to Alpha.</li>
                             <li>Effects &amp; Generators: Gaussian/Lens Bokeh/Selective Gaussian/Motion/Radial Blur, Median Denoise, Sharpen, Unsharp Mask, Twirl, Wave, Pinch/Spherize, Concentric Ripple, Shear, Chromatic Aberration, Vignette, Halftone/Bayer Dither, Seamless Tile Offset (<code>+50%</code>), Perlin/Plasma/Marble Clouds, Oil Paint (Kuwahara), Pixelate, Add Noise, Lens Flare, Drop Shadow, Bevel and Chamfer, Edge Detect, Emboss, Grayscale, Invert.</li>
                             <li>Transforms: Interactive 4-corner Free Transform / Perspective (<code>Amiga+T</code>), Flip H/V, Rotate 90/180, arbitrary rotate/scale, bilinear and bicubic resize, canvas and layer crop.</li>
