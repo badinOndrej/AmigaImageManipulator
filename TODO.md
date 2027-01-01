@@ -49,12 +49,12 @@ Allow ARexx scripts to draw procedural graphics, charts, badges, watermarks, and
 - [x] **Selection Control**: `SELECTRECT <x y w h> [REPLACE|ADD|SUB|INTERSECT]`, `SELECTELLIPSE <x y w h> [op]`, `SELECTALL`, `SELECTNONE`, `SELECTINVERT`, `SELECTWAND <x y> [tol] [MERGED]`, `SELECTFEATHER <radius>`, `SELECTGROW <px>`, `SELECTSHRINK <px>`, `SELECTBORDER <px>`, `SELECTALPHA [layer_idx]`.
 - [x] **History & Document**: `UNDO`, `REDO`, `CLOSE [FORCE]`, `SETEXPORTOPT <key> <value>` (configure JPEG quality/4:2:0/gray/matte, PNG level/mode/PNG8, TIFF compression, GIF/Indexed colors & dither directly from scripts before `EXPORT`).
 
-### 1.5 Dynamic Script Discovery & Showcase Scripts
-- [ ] **Dynamic `ARexx` Menu**: Auto-scan `PROGDIR:Samples` (or `PROGDIR:Scripts`) for `*.rexx` files so user-added scripts appear in the `ARexx` menu without recompiling.
-- [ ] **New Sample Scripts**:
+### 1.5 Dynamic Script Discovery & Showcase Scripts (Completed)
+- [x] **Dynamic `ARexx` Menu**: Auto-scan `PROGDIR:Samples` and `PROGDIR:Scripts` for `*.rexx` files (plus `Rescan Scripts`) so user-added scripts appear in the `ARexx` menu without recompiling.
+- [x] **New Sample Scripts**:
   - `Samples/ProceduralPoster.rexx` — generates a multi-layer retro Amiga poster from scratch using `NEW`, `BATCH ON`, `CLOUDS`, `GRADIENT`, `ELLIPSE`, `LINE`, `TEXT`, `DROPSHADOW`, `VIGNETTE`, and `BATCH OFF`.
   - `Samples/WatermarkBatch.rexx` — batch-stamps a semi-transparent text watermark + drop shadow across a folder of images and exports configured JPEGs.
-- [ ] **Full Documentation**: Update `docs/AIM.guide` Node 12 with the complete expanded ARexx command reference and examples.
+- [x] **Full Documentation**: Update `docs/AIM.guide` Node 12 with the complete expanded ARexx command reference and examples.
 
 ---
 

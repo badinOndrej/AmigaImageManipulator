@@ -232,10 +232,8 @@ static struct NewMenu g_new_menus[] = {
 
     { NM_TITLE, (STRPTR)"ARexx",          NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Run ARexx Script...", NULL, 0, 0, (APTR)MID_AREXX_RUN },
+    { NM_ITEM,  (STRPTR)"Rescan Scripts",      NULL, 0, 0, (APTR)MID_AREXX_RESCAN },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
-    { NM_ITEM,  (STRPTR)"Batch Resize (Samples)",    NULL, 0, 0, (APTR)MID_AREXX_BATCH_RESIZE },
-    { NM_ITEM,  (STRPTR)"Convert to HAM8 (Samples)", NULL, 0, 0, (APTR)MID_AREXX_CONV_HAM8 },
-    { NM_ITEM,  (STRPTR)"Thumbnail Sheet (Samples)", NULL, 0, 0, (APTR)MID_AREXX_THUMB_SHEET },
 
     { NM_TITLE, (STRPTR)"Engine",         NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Auto-Detect FPU",NULL, 0, 0, (APTR)MID_ENG_AUTO },
@@ -317,6 +315,97 @@ BOOL amiga_asl_request_font(AmigaApp *app, char *font_name, size_t name_sz,
     return ok;
 }
 
+#define AIM_MAX_AREXX_SCRIPTS 24
+
+typedef struct AmigaArexxEntry {
+    char label[48];
+    char rel_path[96];
+} AmigaArexxEntry;
+
+static AmigaArexxEntry g_arexx_scripts[AIM_MAX_AREXX_SCRIPTS];
+static int32_t         g_arexx_script_count = 0;
+
+static BOOL has_rexx_ext(const char *name) {
+    if (!name) return FALSE;
+    size_t len = strlen(name);
+    if (len < 6) return FALSE;
+    const char *ext = name + (len - 5);
+    return (ext[0] == '.' &&
+            (ext[1] == 'r' || ext[1] == 'R') &&
+            (ext[2] == 'e' || ext[2] == 'E') &&
+            (ext[3] == 'x' || ext[3] == 'X') &&
+            (ext[4] == 'x' || ext[4] == 'X'));
+}
+
+static int compare_arexx_entries(const void *a, const void *b) {
+    const AmigaArexxEntry *ea = (const AmigaArexxEntry *)a;
+    const AmigaArexxEntry *eb = (const AmigaArexxEntry *)b;
+    const char *sa = ea->label;
+    const char *sb = eb->label;
+    while (*sa && *sb) {
+        unsigned char ca = (unsigned char)*sa++;
+        unsigned char cb = (unsigned char)*sb++;
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + 32);
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + 32);
+        if (ca != cb) return (int)ca - (int)cb;
+    }
+    return (int)(unsigned char)*sa - (int)(unsigned char)*sb;
+}
+
+static void scan_arexx_drawer(const char *progdir_base, const char *subdir, const char *tag) {
+    if (g_arexx_script_count >= AIM_MAX_AREXX_SCRIPTS) return;
+    char dir_path[320];
+    if (progdir_base && progdir_base[0]) {
+        snprintf(dir_path, sizeof(dir_path), "%s", progdir_base);
+        AddPart((STRPTR)dir_path, (STRPTR)subdir, sizeof(dir_path));
+    } else {
+        snprintf(dir_path, sizeof(dir_path), "%s", subdir);
+    }
+
+    BPTR dlock = Lock((STRPTR)dir_path, ACCESS_READ);
+    if (!dlock) return;
+
+    struct FileInfoBlock *fib = (struct FileInfoBlock *)AllocDosObject(DOS_FIB, NULL);
+    if (fib) {
+        if (Examine(dlock, fib) && fib->fib_DirEntryType > 0) {
+            while (ExNext(dlock, fib) && g_arexx_script_count < AIM_MAX_AREXX_SCRIPTS) {
+                if (fib->fib_DirEntryType >= 0) continue; /* skip subdirectories */
+                const char *fn = (const char *)fib->fib_FileName;
+                if (!has_rexx_ext(fn)) continue;
+
+                /* Strip .rexx suffix for crisp menu label */
+                size_t stem_len = strlen(fn) - 5;
+                char stem[36];
+                if (stem_len >= sizeof(stem)) stem_len = sizeof(stem) - 1;
+                memcpy(stem, fn, stem_len);
+                stem[stem_len] = '\0';
+
+                AmigaArexxEntry *e = &g_arexx_scripts[g_arexx_script_count++];
+                snprintf(e->label, sizeof(e->label), "%.28s (%s)", stem, tag);
+                snprintf(e->rel_path, sizeof(e->rel_path), "%s/%.64s", subdir, fn);
+            }
+        }
+        FreeDosObject(DOS_FIB, fib);
+    }
+    UnLock(dlock);
+}
+
+static void rescan_arexx_scripts(void) {
+    g_arexx_script_count = 0;
+    char pbase[256];
+    pbase[0] = '\0';
+    BPTR pdir = GetProgramDir();
+    if (pdir) {
+        NameFromLock(pdir, (STRPTR)pbase, sizeof(pbase));
+    }
+    scan_arexx_drawer(pbase, "Scripts", "Scripts");
+    scan_arexx_drawer(pbase, "Samples", "Samples");
+    if (g_arexx_script_count > 1) {
+        qsort(g_arexx_scripts, (size_t)g_arexx_script_count,
+              sizeof(g_arexx_scripts[0]), compare_arexx_entries);
+    }
+}
+
 static void update_dynamic_menu_entries(AmigaApp *app) {
     /* Update top-level menu titles from locale.library catalog (if loaded) */
     int title_idx = 0;
@@ -354,11 +443,55 @@ static void update_dynamic_menu_entries(AmigaApp *app) {
             }
         }
     }
+    rescan_arexx_scripts();
 }
 
 BOOL amiga_menus_create(AmigaApp *app) {
     update_dynamic_menu_entries(app);
-    app->menu_strip = CreateMenusA(g_new_menus, NULL);
+
+    /* Count base NewMenu entries and allocate merged array with discovered ARexx scripts */
+    size_t base_n = 0;
+    while (g_new_menus[base_n].nm_Type != NM_END) base_n++;
+    size_t extra = (g_arexx_script_count > 0) ? (size_t)g_arexx_script_count : 1U;
+    struct NewMenu *merged = (struct NewMenu *)malloc((base_n + extra + 1U) * sizeof(struct NewMenu));
+    if (!merged) return FALSE;
+
+    size_t out = 0;
+    BOOL inserted_arexx = FALSE;
+    for (size_t i = 0; i < base_n; i++) {
+        merged[out++] = g_new_menus[i];
+        /* Insert discovered .rexx scripts right after the separator following Rescan Scripts */
+        if (!inserted_arexx && i > 0 &&
+            g_new_menus[i].nm_Type == NM_ITEM && g_new_menus[i].nm_Label == NM_BARLABEL &&
+            (ULONG)g_new_menus[i - 1].nm_UserData == MID_AREXX_RESCAN) {
+            inserted_arexx = TRUE;
+            if (g_arexx_script_count > 0) {
+                for (int32_t s = 0; s < g_arexx_script_count; s++) {
+                    struct NewMenu nm;
+                    nm.nm_Type            = NM_ITEM;
+                    nm.nm_Label           = (STRPTR)g_arexx_scripts[s].label;
+                    nm.nm_CommKey         = NULL;
+                    nm.nm_Flags           = 0;
+                    nm.nm_MutualExclude   = 0;
+                    nm.nm_UserData        = (APTR)(ULONG)(MID_AREXX_SCRIPT_BASE + s);
+                    merged[out++] = nm;
+                }
+            } else {
+                struct NewMenu nm;
+                nm.nm_Type            = NM_ITEM;
+                nm.nm_Label           = (STRPTR)"(No .rexx scripts found)";
+                nm.nm_CommKey         = NULL;
+                nm.nm_Flags           = NM_ITEMDISABLED;
+                nm.nm_MutualExclude   = 0;
+                nm.nm_UserData        = NULL;
+                merged[out++] = nm;
+            }
+        }
+    }
+    merged[out] = g_new_menus[base_n]; /* NM_END */
+
+    app->menu_strip = CreateMenusA(merged, NULL);
+    free(merged);
     if (!app->menu_strip) return FALSE;
     if (!LayoutMenus(app->menu_strip, app->visual_info,
                      GTMN_NewLookMenus, TRUE, TAG_DONE)) {
@@ -1518,18 +1651,12 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
 
         case MID_AREXX_RUN:
             if (amiga_asl_request_file(app, amiga_loc_str(MSG_AREXX_RUN, "Run ARexx Script..."),
-                                       FALSE, "Samples/", path, sizeof(path))) {
+                                       FALSE, "Scripts/", path, sizeof(path))) {
                 launch_arexx_script_async(app, path, FALSE);
             }
             break;
-        case MID_AREXX_BATCH_RESIZE:
-            launch_arexx_script_async(app, "Samples/BatchResize.rexx", TRUE);
-            break;
-        case MID_AREXX_CONV_HAM8:
-            launch_arexx_script_async(app, "Samples/ConvertToHAM8.rexx", TRUE);
-            break;
-        case MID_AREXX_THUMB_SHEET:
-            launch_arexx_script_async(app, "Samples/ThumbnailSheet.rexx", TRUE);
+        case MID_AREXX_RESCAN:
+            amiga_menus_rebuild_recent(app);
             break;
 
         case MID_ENG_AUTO:
@@ -1658,6 +1785,11 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
         }
         default:
+            if (action >= MID_AREXX_SCRIPT_BASE &&
+                action < (ULONG)(MID_AREXX_SCRIPT_BASE + g_arexx_script_count)) {
+                int32_t sidx = (int32_t)(action - MID_AREXX_SCRIPT_BASE);
+                launch_arexx_script_async(app, g_arexx_scripts[sidx].rel_path, TRUE);
+            }
             break;
         }
 

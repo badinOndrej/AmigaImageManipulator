@@ -287,9 +287,9 @@ enum {
     MID_ENG_INFO,
 
     MID_AREXX_RUN,
-    MID_AREXX_BATCH_RESIZE,
-    MID_AREXX_CONV_HAM8,
-    MID_AREXX_THUMB_SHEET
+    MID_AREXX_RESCAN,
+    MID_AREXX_SCRIPT_BASE = 1000,
+    MID_AREXX_SCRIPT_MAX  = 1024
 };
 
 /* AmigaOS locale.library Catalog String IDs (matching docs/AIM.cd) */

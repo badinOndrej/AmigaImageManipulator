@@ -671,53 +671,177 @@ dependencies (plus safe V43+ @{b}datatypes.library@{ub} fallback on load):
 
 AIM opens a public ARexx host port named @{b}AIM.1@{ub} (or AIM.2..AIM.9 if
 multiple instances run). Ensure @{b}SYS:System/RexxMast@{ub} is running first.
+Use @{b}OPTIONS RESULTS@{ub} in your scripts whenever reading query commands.
 
-@{b}ARexx Menu & Bundled Sample Scripts (in Samples/):@{ub}
+@{b}Dynamic ARexx Menu & Bundled Showcase Scripts:@{ub}
  All scripts launched from AIM's @{b}ARexx@{ub} menu execute asynchronously so AIM
  stays responsive, and open a closable output window for progress/errors.
-  * @{b}Run ARexx Script...@{ub}  -- Pick and launch any custom .rexx script.
-  * @{b}BatchResize.rexx@{ub}     -- Prompts for a source drawer (C:RequestFile)
-                            and batch-resizes all images inside to 320x256
-                            Bicubic + Sharpen PNGs in @{i}RAM:AIM_Batch/@{ui}.
-  * @{b}ConvertToHAM8.rexx@{ub}   -- Exports the active document to HAM8 ILBM,
-                            256-color Indexed ILBM, and PNG in @{i}RAM:@{ui}.
-  * @{b}ThumbnailSheet.rexx@{ub}  -- Builds a 2x2 640x480 contact sheet from the
-                            bundled sample images -> @{i}RAM:aim_thumbnail_sheet.png@{ui}.
+ AIM automatically scans @{i}PROGDIR:Scripts/@{ui} and @{i}PROGDIR:Samples/@{ui} for
+ @{b}*.rexx@{ub} files at startup so your custom scripts appear directly in the
+ @{b}ARexx@{ub} menu without recompiling:
+  * @{b}Run ARexx Script...@{ub}   -- Pick and launch any custom .rexx script.
+  * @{b}Rescan Scripts@{ub}        -- Refresh the ARexx menu after adding scripts.
+  * @{b}BatchResize.rexx@{ub}      -- Batch-resize a drawer to 320x256 PNGs.
+  * @{b}ConvertToHAM8.rexx@{ub}    -- Export active doc to HAM8, Indexed ILBM & PNG.
+  * @{b}ProceduralPoster.rexx@{ub} -- Generate a multi-layer retro Amiga poster
+                             completely from scratch via ARexx commands.
+  * @{b}ThumbnailSheet.rexx@{ub}   -- Build a 2x2 640x480 contact sheet in RAM:.
+  * @{b}WatermarkBatch.rexx@{ub}   -- Stamp semi-transparent text + drop shadow
+                             across a folder and export configured JPEGs.
 
-@{b}Complete ARexx Command Reference (ADDRESS 'AIM.1'):@{ub}
+@{b}Return Codes:@{ub}
+  @{b}RC = 0@{ub}  -- Success (query string returned in RESULT if applicable).
+  @{b}RC = 5@{ub}  -- Warning (unknown command, nothing to undo/redo, unsaved CLOSE).
+  @{b}RC = 10@{ub} -- Error (invalid arguments, out-of-range index, locked layer).
+
+@{b}12.1 Batch Mode & Queries (OPTIONS RESULTS):@{ub}
+  @{b}BATCH ON | OFF | FLUSH@{ub}       -- Suppress intermediate redraws/blits while
+                                  running many commands; flush once on OFF
+                                  or mid-script with FLUSH. Clicking the
+                                  canvas safely ends BATCH if a script aborts.
+  @{b}GETBATCH@{ub}                     -- Returns "1" if BATCH ON, else "0".
+  @{b}GETVERSION@{ub}                   -- Returns AIM version string.
+  @{b}GETINFO@{ub}                      -- Returns "width height layers filename".
+  @{b}GETLAYERCOUNT@{ub}                -- Returns number of layers.
+  @{b}GETACTIVELAYER@{ub}               -- Returns 0-based active layer index.
+  @{b}GETLAYERINFO [idx]@{ub}           -- Returns "idx w h ox oy opacity BLEND vis
+                                  flags name" (flags: L A M E G C T J or -).
+  @{b}GETPIXEL x y@{ub}                 -- Composite RGBA "r g b a" at (x,y).
+  @{b}GETLAYERPIXEL x y [idx]@{ub}      -- Layer RGBA "r g b a" at doc coords (x,y).
+  @{b}GETSELECTION@{ub}                 -- Returns "0" or "1 x y w h".
+  @{b}GETCOLOR@{ub}                     -- Returns "fgR fgG fgB fgA bgR bgG bgB bgA".
+
+@{b}12.2 Document, File I/O & Export Settings:@{ub}
   @{b}NEW w h [WHITE|BLACK|TRANS]@{ub}  -- Open new document window (16..2048).
   @{b}OPEN "path"@{ub}                  -- Load image / .AIM / .PSD into active doc.
   @{b}IMPORT "path"@{ub}                -- Import image file as a new layer.
   @{b}SAVE "path"@{ub}                  -- Save multi-layer .AIM project.
-  @{b}EXPORT fmt "path"@{ub}            -- Export flattened/layered file.
+  @{b}EXPORT fmt "path"@{ub}            -- Export using active export options.
                                   fmt: PNG, JPEG, TIFF, GIF, PSD, TGA, BMP,
                                   PPM, ILBM, INDEXED, HAM8, HAM6, EHB.
-  @{b}GETINFO@{ub}                      -- Returns RESULT: "width height layers file"
-                                  (use OPTIONS RESULTS).
-  @{b}RESIZE w h [BICUBIC]@{ub}         -- Resize entire document (default bilinear).
-  @{b}CROP x y w h@{ub}                 -- Crop canvas to rectangle.
-  @{b}FLIP H|V@{ub}                     -- Flip active layer horizontally/vertically.
-  @{b}ROTATE deg@{ub}                   -- Rotate canvas (90/-90/180) or layer (deg).
-  @{b}SCALELAYER w h@{ub}               -- Scale active layer to w x h (bicubic).
-  @{b}MOVELAYER x y@{ub}                -- Set active layer offset_x, offset_y.
-  @{b}FLATTEN@{ub}                      -- Flatten all visible layers to one.
-  @{b}BLUR radius@{ub}                  -- Gaussian blur (integer pixel radius).
-  @{b}SHARPEN pct@{ub}                  -- Sharpen strength (10..200).
-  @{b}GRAYSCALE@{ub} / @{b}INVERT@{ub}           -- Convert to grayscale / invert RGB.
-  @{b}NOISE strength@{ub}               -- Add color noise (1..100).
-  @{b}PIXELATE blocksize@{ub}           -- Mosaic pixelation (2..64).
-  @{b}COLORTOALPHA r g b@{ub}           -- Remove key RGB color to alpha.
+  @{b}SETEXPORTOPT key value@{ub}       -- Configure export codecs before EXPORT:
+                                  JPG_QUALITY (1..100), JPG_SUB420 (0|1),
+                                  JPG_GRAYSCALE (0|1), JPG_MATTE (#RRGGBB),
+                                  PNG_LEVEL (FAST|BALANCED|BEST),
+                                  PNG_MODE (RGBA|RGB|GRAY|PNG8),
+                                  PNG_FILTER (NONE|SUB|UP|PAETH|ADAPTIVE),
+                                  TIFF_COMP (NONE|PACKBITS|DEFLATE),
+                                  TIFF_RGBA (0|1), TIFF_ENDIAN (BE|LE),
+                                  COLORS (2..256), DITHER (NONE|BAYER|FLOYD|
+                                  ATKINSON), GIF_TRANSPARENT (0|1),
+                                  GIF_INTERLACED (0|1), or RESET.
+  @{b}GETEXPORTOPT key@{ub}             -- Query any export option value.
+  @{b}CLOSE [FORCE]@{ub}                -- Close active document (warns if modified
+                                  unless FORCE is given).
   @{b}QUIT@{ub}                         -- Exit AIM cleanly.
 
-@{b}Example Custom Script:@{ub}
-  /* Make a thumbnail and HAM8 copy */
+@{b}12.3 Drawing State, Paint/Vector Primitives & Typography:@{ub}
+  @{b}SETFG r g b [a] | #RRGGBB[AA]@{ub}-- Set foreground color (syncs Color Wheel).
+  @{b}SETBG r g b [a] | #RRGGBB[AA]@{ub}-- Set background color.
+  @{b}SETBRUSH diam [hard] [opac] [shape] [spacing] [rot]@{ub}
+                               -- Configure active brush (shape: ROUND,
+                                  CALLIGRAPHY, SQUARE, CHALK, STAR, SPLATTER).
+  @{b}LOADBRUSH "path" [abr_idx]@{ub}   -- Load grayscale tip image or .ABR brush.
+  @{b}SETFONT name size [LEFT|CENTER|RIGHT]@{ub}
+                               -- Set default font & alignment for TEXT.
+  @{b}PLOT x y@{ub}                     -- Fast single-pixel plot in FG color.
+  @{b}DAB x y@{ub} / @{b}ERASEDAB x y@{ub}       -- Stamp brush or eraser dab.
+  @{b}LINE x0 y0 x1 y1@{ub}             -- Brush-stroked line segment (also ERASELINE).
+  @{b}POLYLINE x0 y0 x1 y1 ...@{ub}     -- Multi-vertex open stroked polyline.
+  @{b}POLYGON x0 y0 ... [FILL|STROKE]@{ub} -- Filled or stroked closed polygon.
+  @{b}RECT x y w h [FILL|OUTLINE [px]]@{ub} -- Filled or outlined rectangle.
+  @{b}ELLIPSE x y w h [FILL|OUTLINE [px]]@{ub} -- Filled or outlined ellipse.
+  @{b}FLOODFILL x y [tol]@{ub}          -- Contiguous flood fill in FG color.
+  @{b}GRADIENT x0 y0 x1 y1 [LINEAR|RADIAL|REFLECTED|DIAMOND]@{ub}
+           @{b}[FGBG|FGALPHA|PRESET n] [REVERSE] [DITHER]@{ub}
+  @{b}TEXT x y "str" [font] [size] [LEFT|CENTER|RIGHT]@{ub}
+                               -- Create editable text layer (returns index).
+  @{b}FILLLAYER [color]@{ub}            -- Fill active layer (selection-aware).
+  @{b}CLEARLAYER@{ub}                   -- Clear active layer to transparent.
+
+@{b}12.4 Layers, Groups, Masks, Selections & History:@{ub}
+  @{b}NEWLAYER ["name"]@{ub}            -- Add transparent layer (returns index).
+  @{b}DUPLICATELAYER@{ub}               -- Duplicate active layer (returns index).
+  @{b}DELETELAYER [idx]@{ub}            -- Delete active or indexed layer.
+  @{b}SELECTLAYER idx | "name"@{ub}     -- Select layer by index or name.
+  @{b}RENAMELAYER "name"@{ub}           -- Rename active layer.
+  @{b}SETLAYEROPACITY 0..255@{ub}       -- Set active layer opacity.
+  @{b}SETLAYERBLEND mode@{ub}           -- NORMAL, MULTIPLY, SCREEN, OVERLAY, DARKEN,
+                                  LIGHTEN, ADD, SUBTRACT, DIFFERENCE,
+                                  SOFTLIGHT, HARDLIGHT, COLORDODGE.
+  @{b}SETLAYERVISIBLE 0|1@{ub}          -- Show/hide active layer.
+  @{b}SETLAYERLOCK 0|1@{ub}             -- Lock/unlock active layer pixels.
+  @{b}SETALPHALOCK 0|1@{ub}             -- Lock/unlock active layer alpha channel.
+  @{b}REORDERLAYER from to@{ub}         -- Move layer in stack.
+  @{b}MERGEDOWN@{ub} / @{b}FLATTEN@{ub}          -- Merge active layer down / flatten doc.
+  @{b}NEWGROUP ["name"]@{ub}            -- Create a layer group folder.
+  @{b}TOGGLECLIP [0|1]@{ub}             -- Toggle or set clipping mask flag.
+  @{b}ADDMASK [WHITE|BLACK|SELECTION]@{ub} -- Attach layer mask.
+  @{b}EDITMASK 0|1@{ub}                 -- Paint onto layer mask vs RGBA pixels.
+  @{b}APPLYMASK@{ub} / @{b}DELETEMASK@{ub}       -- Bake mask into alpha / remove mask.
+  @{b}SELECTRECT x y w h [op]@{ub}      -- op: REPLACE (default), ADD, SUB, INTERSECT.
+  @{b}SELECTELLIPSE x y w h [op]@{ub}   -- Elliptical selection with combine op.
+  @{b}SELECTALL@{ub} / @{b}SELECTNONE@{ub} / @{b}SELECTINVERT@{ub}
+  @{b}SELECTWAND x y [tol] [MERGED]@{ub}-- Magic Wand selection.
+  @{b}SELECTFEATHER radius@{ub}         -- Feather selection (fractional px ok).
+  @{b}SELECTGROW px@{ub} / @{b}SELECTSHRINK px@{ub} / @{b}SELECTBORDER px@{ub}
+  @{b}SELECTALPHA [idx] [op]@{ub}       -- Selection from layer opacity.
+  @{b}UNDO@{ub} / @{b}REDO@{ub}                  -- Step backward/forward in undo history.
+
+@{b}12.5 Color & Tone Adjustments:@{ub}
+  @{b}BC brightness contrast@{ub}       -- Brightness/Contrast (-100..100).
+  @{b}HSL hue sat light@{ub}            -- Hue (-180..180), Sat/Light (-100..100).
+  @{b}LEVELS inB inW gammaX100 [outB outW]@{ub}
+  @{b}COLORBALANCE sR sG sB mR mG mB hR hG hB [PRESERVE|NOLUMA]@{ub}
+  @{b}AUTOLEVELS@{ub} / @{b}AUTOCONTRAST@{ub} / @{b}AUTOWB@{ub}
+  @{b}THRESHOLD 0..255@{ub} / @{b}POSTERIZE 2..32@{ub}
+  @{b}CHANNELMIXER rR rG rB rC gR gG gB gC bR bG bB bC [MONO]@{ub}
+  @{b}GRADIENTMAP preset_idx [REVERSE]@{ub}
+  @{b}COLORTOALPHA r g b [trans_th opaq_th]@{ub}
+  @{b}GRAYSCALE@{ub} / @{b}INVERT@{ub}
+
+@{b}12.6 Blur, Sharpen, Distort, Stylize, Render & Transforms:@{ub}
+  @{b}BLUR radius@{ub}                  -- True Gaussian blur (fractional px ok).
+  @{b}UNSHARPMASK rad amount [thr]@{ub} -- Unsharp Mask (fractional radius ok).
+  @{b}MOTIONBLUR dist angle@{ub}        -- Directional motion blur.
+  @{b}RADIALBLUR str [ZOOM|SPIN] [px py]@{ub}
+  @{b}LENSBLUR rad [bloom] [thr]@{ub}   -- Bokeh disc blur with highlight bloom.
+  @{b}SELECTIVEBLUR rad thr@{ub}        -- Edge-preserving bilateral blur.
+  @{b}MEDIAN rad [thr]@{ub}             -- Median despeckle/denoise.
+  @{b}SHARPEN pct@{ub}                  -- Sharpen strength (10..200).
+  @{b}TWIRL deg [px py]@{ub} / @{b}PINCH pct [px py]@{ub}
+  @{b}WAVE amp wavelength@{ub} / @{b}RIPPLE amp wavelength [px py]@{ub}
+  @{b}SHEAR sx sy [px py]@{ub} / @{b}CHROMATIC str [px py]@{ub}
+  @{b}VIGNETTE str [soft] [px py]@{ub}  -- Vignette (pivot px py may lie off-layer).
+  @{b}HALFTONE cell angle [BW|COLOR|BAYER]@{ub}
+  @{b}TILEOFFSET ox oy [WRAP|CLEAR]@{ub}
+  @{b}CLOUDS scale octaves [seed] [CLOUDS|PLASMA|MARBLE]@{ub}
+  @{b}OILPAINT rad levels@{ub} / @{b}LENSFLARE px py [rad] [intensity]@{ub}
+  @{b}DROPSHADOW ox oy blur opac [r g b] [NEWLAYER|INPLACE]@{ub}
+  @{b}BEVEL width depth [angle] [INNER|OUTER|EMBOSS]@{ub}
+  @{b}NOISE str [MONO] [GAUSS]@{ub} / @{b}PIXELATE block@{ub}
+  @{b}EDGEDETECT@{ub} / @{b}EMBOSS@{ub}
+  @{b}RESIZE w h [BICUBIC]@{ub}         -- Scale entire document.
+  @{b}CANVASSIZE w h [TL|T|TR|L|C|R|BL|B|BR]@{ub} -- Pad/crop canvas by anchor.
+  @{b}CROP x y w h@{ub}                 -- Crop canvas to rectangle.
+  @{b}FLIP H|V@{ub} / @{b}ROTATE deg@{ub}        -- Flip layer / rotate canvas or layer.
+  @{b}SCALELAYER w h@{ub} / @{b}MOVELAYER x y@{ub}
+  @{b}PERSPECTIVE x0 y0 x1 y1 x2 y2 x3 y3 [BILINEAR|NEAREST]@{ub}
+
+@{b}Example Procedural Script:@{ub}
+  /* Fast batch badge with gradient, text, drop shadow & JPEG export */
   OPTIONS RESULTS
   ADDRESS 'AIM.1'
-  OPEN 'Work:Photos/holiday.jpg'
-  RESIZE 640 512 BICUBIC
-  SHARPEN 40
-  EXPORT HAM8 'RAM:holiday_ham8.iff'
-  EXPORT JPEG 'RAM:holiday_web.jpg'
+  'BATCH ON'
+  'NEW 320 120 BLACK'
+  'SETFG #102060'; 'SETBG #601050'
+  'GRADIENT 0 0 319 119 LINEAR FGBG DITHER'
+  'SETFG #FFFFFF'
+  'TEXT 160 44 "AMIGA RTG" 24 CENTER'
+  'DROPSHADOW 3 3 2.5 200 0 0 0 NEWLAYER'
+  'BATCH OFF'
+  'SETEXPORTOPT JPG_QUALITY 90'
+  'EXPORT JPEG "RAM:badge.jpg"'
 
 @endnode
 
