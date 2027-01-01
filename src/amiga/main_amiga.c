@@ -859,6 +859,8 @@ int main(int argc, char **argv) {
             }
             if (cl == IDCMP_MOUSEBUTTONS) {
                 got_canvas_input = TRUE;
+                /* Safety recovery if an external ARexx script aborted while BATCH ON was active */
+                if (app.script_ctx.batch_mode) aim_script_end_batch(&app.script_ctx);
             }
             if ((cl == IDCMP_GADGETDOWN || cl == IDCMP_GADGETUP) && iaddr) {
                 struct Gadget *g = (struct Gadget *)iaddr;

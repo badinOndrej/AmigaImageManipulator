@@ -19,6 +19,7 @@
 #include "aim_io.h"
 #include "aim_widgets.h"
 #include "aim_ui.h"
+#include "aim_script.h"
 
 static int g_failures = 0;
 
@@ -2584,6 +2585,146 @@ static void test_module8_4_lazy_viewport_and_half_res_proxy(void) {
     printf("  [PASS] Module 8.4: 2x2 Half-Res Proxy, Lazy Viewport, Tile-Backed Undo, Curve Smoothing & Live Preview Toggle\n");
 }
 
+typedef struct ScriptTestTracker {
+    int flush_count;
+    uint32_t last_flags;
+    uint32_t accum_flags;
+    int replace_count;
+} ScriptTestTracker;
+
+static void script_test_on_replace(void *user, AimDocument *doc) {
+    (void)doc;
+    ScriptTestTracker *t = (ScriptTestTracker *)user;
+    t->replace_count++;
+}
+
+static void script_test_on_flush(void *user, uint32_t flags) {
+    ScriptTestTracker *t = (ScriptTestTracker *)user;
+    t->flush_count++;
+    t->last_flags = flags;
+    t->accum_flags |= flags;
+}
+
+static void test_arexx_1_1_core_engine_batch_and_queries(void) {
+    AimEditorState ed;
+    AimExportOptions eopt;
+    aim_editor_init(&ed, 64, 48);
+    aim_export_options_defaults(&eopt);
+
+    ScriptTestTracker tr;
+    memset(&tr, 0, sizeof(tr));
+    AimScriptHost host;
+    memset(&host, 0, sizeof(host));
+    host.user = &tr;
+    host.on_replace_doc = script_test_on_replace;
+    host.on_flush_ui = script_test_on_flush;
+
+    AimScriptCtx sc;
+    aim_script_init(&sc, &ed, &eopt, &host);
+
+    char res[256];
+
+    /* 1. Document-independent queries */
+    EXPECT(aim_script_exec(&sc, "GETVERSION", res, sizeof(res)) == AIM_SCRIPT_OK, "GETVERSION succeeds");
+    EXPECT(strcmp(res, AIM_VERSION_STR) == 0, "GETVERSION matches AIM_VERSION_STR");
+
+    ed.fg_color = aim_rgba(12, 34, 56, 255);
+    ed.bg_color = aim_rgba(200, 210, 220, 128);
+    EXPECT(aim_script_exec(&sc, "GETCOLOR", res, sizeof(res)) == AIM_SCRIPT_OK, "GETCOLOR succeeds");
+    EXPECT(strcmp(res, "12 34 56 255 200 210 220 128") == 0, "GETCOLOR returns exact FG/BG RGBA");
+
+    EXPECT(aim_script_exec(&sc, "GETBATCH", res, sizeof(res)) == AIM_SCRIPT_OK && strcmp(res, "0") == 0,
+           "GETBATCH initially 0");
+
+    /* 2. BATCH ON defers UI flushes across multiple commands until BATCH FLUSH / BATCH OFF */
+    EXPECT(aim_script_exec(&sc, "BATCH ON", res, sizeof(res)) == AIM_SCRIPT_OK, "BATCH ON succeeds");
+    EXPECT(aim_script_exec(&sc, "GETBATCH", res, sizeof(res)) == AIM_SCRIPT_OK && strcmp(res, "1") == 0,
+           "GETBATCH returns 1 while batch active");
+
+    EXPECT(aim_script_exec(&sc, "NEW 80 60 BLACK", res, sizeof(res)) == AIM_SCRIPT_OK, "NEW 80 60 BLACK succeeds");
+    EXPECT(tr.flush_count == 0, "NEW inside BATCH ON triggers zero UI flushes");
+    EXPECT(tr.replace_count == 1, "NEW invokes on_replace_doc when on_new_doc is NULL");
+
+    EXPECT(aim_script_exec(&sc, "INVERT", res, sizeof(res)) == AIM_SCRIPT_OK, "INVERT inside batch succeeds");
+    EXPECT(aim_script_exec(&sc, "BLUR 2", res, sizeof(res)) == AIM_SCRIPT_OK, "BLUR inside batch succeeds");
+    EXPECT(aim_script_exec(&sc, "MOVELAYER 4 6", res, sizeof(res)) == AIM_SCRIPT_OK, "MOVELAYER inside batch succeeds");
+    EXPECT(tr.flush_count == 0, "Multiple commands inside BATCH ON trigger 0 intermediate UI flushes");
+    EXPECT((sc.pending_ui & (AIM_SCRIPT_UI_REDRAW | AIM_SCRIPT_UI_DIRTY | AIM_SCRIPT_UI_LAYERS)) != 0u,
+           "Deferred UI flags accumulated in pending_ui");
+
+    /* BATCH FLUSH flushes once while keeping batch_mode ON */
+    EXPECT(aim_script_exec(&sc, "BATCH FLUSH", res, sizeof(res)) == AIM_SCRIPT_OK, "BATCH FLUSH succeeds");
+    EXPECT(tr.flush_count == 1, "BATCH FLUSH triggers exactly 1 coalesced UI flush");
+    EXPECT(sc.batch_mode == true, "BATCH FLUSH keeps batch_mode active");
+
+    EXPECT(aim_script_exec(&sc, "GRAYSCALE", res, sizeof(res)) == AIM_SCRIPT_OK, "GRAYSCALE inside batch succeeds");
+    EXPECT(tr.flush_count == 1, "Commands after BATCH FLUSH stay deferred");
+
+    EXPECT(aim_script_exec(&sc, "BATCH OFF", res, sizeof(res)) == AIM_SCRIPT_OK, "BATCH OFF succeeds");
+    EXPECT(tr.flush_count == 2, "BATCH OFF flushes remaining pending UI once");
+    EXPECT(sc.batch_mode == false, "BATCH OFF disables batch_mode");
+
+    /* Outside batch mode, commands flush immediately */
+    EXPECT(aim_script_exec(&sc, "INVERT", res, sizeof(res)) == AIM_SCRIPT_OK, "INVERT outside batch succeeds");
+    EXPECT(tr.flush_count == 3, "Command outside batch flushes immediately");
+
+    /* 3. Document, Layer, Pixel & Selection queries */
+    EXPECT(aim_script_exec(&sc, "GETINFO", res, sizeof(res)) == AIM_SCRIPT_OK, "GETINFO succeeds");
+    EXPECT(strncmp(res, "80 60 1 ", 8) == 0, "GETINFO returns 80 60 1 <filename>");
+
+    EXPECT(aim_script_exec(&sc, "GETLAYERCOUNT", res, sizeof(res)) == AIM_SCRIPT_OK && strcmp(res, "1") == 0,
+           "GETLAYERCOUNT returns 1");
+    EXPECT(aim_script_exec(&sc, "GETACTIVELAYER", res, sizeof(res)) == AIM_SCRIPT_OK && strcmp(res, "0") == 0,
+           "GETACTIVELAYER returns 0");
+
+    /* Add a second named layer with custom blend/opacity/mask/pixel to test GETLAYERINFO & GETPIXEL */
+    int32_t l2 = aim_doc_add_layer(ed.doc, "Sky Accent", aim_rgba(0, 0, 0, 0));
+    aim_doc_set_layer_opacity(ed.doc, l2, 180);
+    aim_doc_set_layer_blend(ed.doc, l2, AIM_BLEND_SOFT_LIGHT);
+    aim_doc_set_layer_offset(ed.doc, l2, 10, 12);
+    aim_doc_layer_add_mask(ed.doc, l2, false, 255);
+    aim_layer_set_pixel(ed.doc->layers[l2], 20, 22, aim_rgba(40, 120, 240, 255));
+    ed.doc->layers[l2]->alpha_locked = true;
+    aim_doc_mark_dirty(ed.doc, aim_rect_make(20, 22, 1, 1));
+
+    EXPECT(aim_script_exec(&sc, "GETLAYERCOUNT", res, sizeof(res)) == AIM_SCRIPT_OK && strcmp(res, "2") == 0,
+           "GETLAYERCOUNT returns 2");
+    EXPECT(aim_script_exec(&sc, "GETACTIVELAYER", res, sizeof(res)) == AIM_SCRIPT_OK && strcmp(res, "1") == 0,
+           "GETACTIVELAYER returns 1");
+    EXPECT(aim_script_exec(&sc, "GETLAYERINFO", res, sizeof(res)) == AIM_SCRIPT_OK, "GETLAYERINFO active succeeds");
+    EXPECT(strcmp(res, "1 80 60 10 12 180 SOFTLIGHT 1 AM Sky Accent") == 0,
+           "GETLAYERINFO formats index, dims, offset, opacity, single-token blend, vis, flags, name");
+
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 20 22 1", res, sizeof(res)) == AIM_SCRIPT_OK,
+           "GETLAYERPIXEL succeeds");
+    EXPECT(strcmp(res, "40 120 240 255") == 0, "GETLAYERPIXEL returns exact layer pixel");
+
+    /* Layer 0 was black -> INVERT (white) -> INVERT (black) at offset (4,6); check composite at (5,7) */
+    EXPECT(aim_script_exec(&sc, "GETPIXEL 5 7", res, sizeof(res)) == AIM_SCRIPT_OK, "GETPIXEL succeeds");
+    EXPECT(strcmp(res, "0 0 0 255") == 0, "GETPIXEL composites dirty region and samples exact RGBA");
+    EXPECT(aim_script_exec(&sc, "GETPIXEL 999 0", res, sizeof(res)) == AIM_SCRIPT_ERROR,
+           "GETPIXEL out-of-bounds returns AIM_SCRIPT_ERROR");
+
+    /* GETSELECTION before and after setting a selection */
+    EXPECT(aim_script_exec(&sc, "GETSELECTION", res, sizeof(res)) == AIM_SCRIPT_OK && strcmp(res, "0") == 0,
+           "GETSELECTION returns 0 when empty");
+    aim_doc_set_selection(ed.doc, aim_rect_make(5, 8, 30, 20));
+    EXPECT(aim_script_exec(&sc, "GETSELECTION", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "1 5 8 30 20") == 0,
+           "GETSELECTION returns 1 x y w h when active");
+
+    /* Unknown command -> WARN; QUIT -> immediate flush with QUIT flag even in BATCH ON */
+    EXPECT(aim_script_exec(&sc, "NOSUCHCOMMAND 123", res, sizeof(res)) == AIM_SCRIPT_WARN,
+           "Unknown command returns AIM_SCRIPT_WARN");
+    EXPECT(aim_script_exec(&sc, "BATCH ON", res, sizeof(res)) == AIM_SCRIPT_OK, "BATCH ON before QUIT");
+    EXPECT(aim_script_exec(&sc, "QUIT", res, sizeof(res)) == AIM_SCRIPT_OK, "QUIT succeeds");
+    EXPECT((tr.last_flags & AIM_SCRIPT_UI_QUIT) != 0u && sc.batch_mode == false,
+           "QUIT forces immediate flush with AIM_SCRIPT_UI_QUIT");
+
+    aim_editor_shutdown(&ed);
+    printf("  [PASS] ARexx 1.1: Core Script Engine, BATCH ON/OFF/FLUSH & Rich Queries\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -2608,6 +2749,7 @@ int main(void) {
     test_module8_1_native_rtg_packing();
     test_module8_2_l1_tiles_sparse_and_group_cache();
     test_module8_4_lazy_viewport_and_half_res_proxy();
+    test_arexx_1_1_core_engine_batch_and_queries();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

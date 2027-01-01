@@ -17,6 +17,7 @@
 #include "aim_io.h"
 #include "aim_ui.h"
 #include "aim_widgets.h"
+#include "aim_script.h"
 
 #define AIM_SCREEN_TAG(app) ((app)->own_screen ? WA_CustomScreen : WA_PubScreen)
 #define AIM_MAX_DOCS 8
@@ -366,6 +367,7 @@ typedef struct AmigaApp {
     struct AppWindow *app_win;
     struct MsgPort *rexx_port;
     char rexx_port_name[16];
+    AimScriptCtx script_ctx;
 
     /* Multi-Document MDI slots (active slot mirrored into win_canvas & editor.doc) */
     AmigaDocSlot docs[AIM_MAX_DOCS];

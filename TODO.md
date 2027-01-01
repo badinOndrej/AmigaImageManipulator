@@ -7,16 +7,16 @@ AIM v2.1.0 is live on Aminet! This roadmap tracks the next wave of features and 
 ## 1. Expanded ARexx Scriptability & Batch Drawing Engine (Next Up)
 Turn `AIM.1` from a basic 20-command batch helper into a full-featured automation, procedural art, and batch-processing engine.
 
-### 1.1 Shared Core Script Engine & Fast Batch Mode
-- [ ] **Platform-Independent Command Dispatcher (`src/core/aim_script.c`)**: Extract ARexx command parsing & execution into core C99 so every command is shared between AmigaOS `amiga_arexx.c`, automated Linux/Valgrind unit tests, and `vamos` m68k tests.
-- [ ] **Deferred Redraw (`BATCH ON` / `BATCH OFF`)**: Suppress intermediate canvas compositing, window blits, and thumbnail rebuilds while a script executes hundreds of drawing or filter steps, flushing once cleanly on `BATCH OFF` (massive speedup for procedural scripts).
-- [ ] **Rich Query Commands (`OPTIONS RESULTS`)**:
+### 1.1 Shared Core Script Engine & Fast Batch Mode (Completed)
+- [x] **Platform-Independent Command Dispatcher (`src/core/aim_script.c`)**: Extract ARexx command parsing & execution into core C99 so every command is shared between AmigaOS `amiga_arexx.c`, automated Linux/Valgrind unit tests, and `vamos` m68k tests.
+- [x] **Deferred Redraw (`BATCH ON` / `BATCH OFF` / `BATCH FLUSH`)**: Suppress intermediate canvas compositing, window blits, and thumbnail rebuilds while a script executes hundreds of drawing or filter steps, flushing once cleanly on `BATCH OFF` (with automatic GUI safety recovery on canvas click if a script aborts mid-batch).
+- [x] **Rich Query Commands (`OPTIONS RESULTS`)**:
   - `GETVERSION` — returns AIM version string.
   - `GETINFO` — document width, height, layer count, filename (existing).
   - `GETLAYERCOUNT`, `GETACTIVELAYER`, `GETLAYERINFO [idx]` — name, size, offset, opacity, blend mode, visibility, flags.
-  - `GETPIXEL x y` — sampled composite `R G B A` (or `GETLAYERPIXEL x y` for active layer).
+  - `GETPIXEL x y` — sampled composite `R G B A` (and `GETLAYERPIXEL x y [idx]` for active/indexed layer).
   - `GETSELECTION` — `0` or `1 x y w h`.
-  - `GETCOLOR` — current FG & BG `R G B A`.
+  - `GETCOLOR` — current FG & BG `R G B A`, plus `GETBATCH` (`0`/`1`).
 
 ### 1.2 Full Filter, Color/Tone & Generator Coverage
 Expose AIM's full filter and adjustment library to ARexx (all selection-aware and undo-safe):

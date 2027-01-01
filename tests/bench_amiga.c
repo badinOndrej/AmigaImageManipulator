@@ -28,6 +28,7 @@
 #include "aim_transform.h"
 #include "aim_io.h"
 #include "aim_ui.h"
+#include "aim_script.h"
 
 #ifdef __AMIGA__
 AimPixel *aim_amiga_load_datatype(const char *path, int32_t *out_w, int32_t *out_h) {
@@ -561,6 +562,33 @@ int main(void) {
 #endif
 
     aim_doc_destroy(doc_int);
+
+    /* Smoke-test core script engine & BATCH deferred flushing on m68k */
+    {
+        static AimEditorState sed;
+        static AimExportOptions sopt;
+        AimScriptCtx sc;
+        char sres[128];
+        aim_editor_init(&sed, 32, 24);
+        aim_export_options_defaults(&sopt);
+        aim_script_init(&sc, &sed, &sopt, NULL);
+        bool ok = (aim_script_exec(&sc, "GETVERSION", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (strcmp(sres, AIM_VERSION_STR) == 0) &&
+                  (aim_script_exec(&sc, "BATCH ON", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (aim_script_exec(&sc, "INVERT", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (sc.flushes_run == 0) &&
+                  (aim_script_exec(&sc, "BATCH OFF", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (sc.flushes_run == 1) &&
+                  (aim_script_exec(&sc, "GETPIXEL 4 4", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (strcmp(sres, "0 0 0 255") == 0);
+        aim_editor_shutdown(&sed);
+        if (!ok) {
+            printf("ERROR: Core Script Engine m68k check failed!\n");
+            return 10;
+        }
+        printf("  Core Script Engine: OK (BATCH deferred flush + queries)\n");
+    }
+
     printf("AIM_TEST: PASS\n");
     return 0;
 }
