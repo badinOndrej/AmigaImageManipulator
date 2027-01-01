@@ -2843,6 +2843,147 @@ static void test_arexx_1_2_filters_generators_and_transforms(void) {
     printf("  [PASS] ARexx 1.2: Full Filter, Color/Tone, Generator & Transform Coverage\n");
 }
 
+static void test_arexx_1_3_drawing_painting_and_typography(void) {
+    AimEditorState ed;
+    AimExportOptions eopts;
+    AimScriptCtx sc;
+    char res[256];
+
+    aim_editor_init(&ed, 96, 72);
+    aim_export_options_defaults(&eopts);
+    aim_script_init(&sc, &ed, &eopts, NULL);
+
+    /* Drawing State: SETFG / SETBG (RGB, RGBA, #RRGGBB, #RRGGBBAA) */
+    EXPECT(aim_script_exec(&sc, "SETFG 255 0 0", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG RGB");
+    EXPECT(ed.fg_color.r == 255 && ed.fg_color.g == 0 && ed.fg_color.b == 0 && ed.fg_color.a == 255, "SETFG exact RGBA");
+    EXPECT(ed.fg_hue == 0 && ed.fg_sat == 255 && ed.fg_val == 255, "SETFG synced HSV");
+    EXPECT(aim_script_exec(&sc, "SETBG #102030", res, sizeof(res)) == AIM_SCRIPT_OK, "SETBG #RRGGBB");
+    EXPECT(aim_script_exec(&sc, "SETFG #4080C0E0", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG #RRGGBBAA");
+    EXPECT(aim_script_exec(&sc, "GETCOLOR", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "64 128 192 224 16 32 48 255") == 0, "GETCOLOR reflects hex SETFG/SETBG");
+    EXPECT(aim_script_exec(&sc, "SETFG #GGGGGG", res, sizeof(res)) == AIM_SCRIPT_ERROR, "SETFG rejects bad hex");
+
+    /* SETBRUSH & SETFONT */
+    EXPECT(aim_script_exec(&sc, "SETBRUSH 7 255 255 SQUARE 25 45", res, sizeof(res)) == AIM_SCRIPT_OK, "SETBRUSH full args");
+    EXPECT(ed.brush.diameter == 7 && ed.brush.hardness == 255 && ed.brush.opacity == 255 &&
+           ed.brush.shape == AIM_BRUSH_SQUARE && ed.brush.spacing_pct == 25 && ed.brush.rotation_deg == 45,
+           "SETBRUSH updated brush state");
+    EXPECT(aim_script_exec(&sc, "SETBRUSH 5 200 255 BOGUS", res, sizeof(res)) == AIM_SCRIPT_ERROR, "SETBRUSH rejects bad shape");
+    EXPECT(aim_script_exec(&sc, "SETFONT topaz.font 16 CENTER", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFONT succeeds");
+    EXPECT(strcmp(ed.font_name, "topaz.font") == 0 && ed.font_size == 16 && ed.text_align == AIM_TEXT_ALIGN_CENTER,
+           "SETFONT updated font state");
+    EXPECT(aim_script_exec(&sc, "SETFONT topaz.font 16 BOGUS", res, sizeof(res)) == AIM_SCRIPT_ERROR, "SETFONT rejects bad align");
+
+    /* BATCH ON for all drawing primitives */
+    EXPECT(aim_script_exec(&sc, "BATCH ON", res, sizeof(res)) == AIM_SCRIPT_OK, "1.3 BATCH ON");
+
+    /* FILLLAYER & CLEARLAYER */
+    EXPECT(aim_script_exec(&sc, "FILLLAYER #FFFFFF", res, sizeof(res)) == AIM_SCRIPT_OK, "FILLLAYER #FFFFFF");
+    EXPECT(aim_script_exec(&sc, "GETPIXEL 10 10", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "255 255 255 255") == 0, "FILLLAYER filled canvas white");
+
+    /* PLOT */
+    EXPECT(aim_script_exec(&sc, "SETFG 12 34 56", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG for PLOT");
+    EXPECT(aim_script_exec(&sc, "PLOT 5 6", res, sizeof(res)) == AIM_SCRIPT_OK, "PLOT succeeds");
+    EXPECT(aim_script_exec(&sc, "GETPIXEL 5 6", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "12 34 56 255") == 0, "PLOT wrote exact pixel");
+
+    /* DAB & ERASEDAB */
+    EXPECT(aim_script_exec(&sc, "SETBRUSH 5 255 255 ROUND 20 0", res, sizeof(res)) == AIM_SCRIPT_OK, "SETBRUSH ROUND");
+    EXPECT(aim_script_exec(&sc, "SETFG 220 20 20", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG red");
+    EXPECT(aim_script_exec(&sc, "DAB 20 20", res, sizeof(res)) == AIM_SCRIPT_OK, "DAB succeeds");
+    EXPECT(aim_script_exec(&sc, "GETPIXEL 20 20", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "220 20 20 255") == 0, "DAB painted center pixel");
+    EXPECT(aim_script_exec(&sc, "ERASEDAB 20 20", res, sizeof(res)) == AIM_SCRIPT_OK, "ERASEDAB succeeds");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 20 20", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           (strcmp(res, "220 20 20 0") == 0 || strcmp(res, "0 0 0 0") == 0), "ERASEDAB cleared alpha to 0");
+
+    /* LINE & ERASELINE */
+    EXPECT(aim_script_exec(&sc, "SETFG 0 200 0", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG green");
+    EXPECT(aim_script_exec(&sc, "LINE 10 30 40 30", res, sizeof(res)) == AIM_SCRIPT_OK, "LINE succeeds");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 25 30", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "0 200 0 255") == 0, "LINE painted midpoint");
+    EXPECT(aim_script_exec(&sc, "ERASELINE 20 30 30 30", res, sizeof(res)) == AIM_SCRIPT_OK, "ERASELINE succeeds");
+    {
+        AimPixel px = aim_rgba(1, 1, 1, 255);
+        aim_layer_get_pixel(ed.doc->layers[0], 25, 30, &px);
+        EXPECT(px.a == 0, "ERASELINE erased midpoint alpha");
+    }
+
+    /* POLYLINE & POLYGON (FILL + STROKE) */
+    EXPECT(aim_script_exec(&sc, "SETFG 0 0 240", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG blue");
+    EXPECT(aim_script_exec(&sc, "POLYLINE 50 10 70 10 70 25", res, sizeof(res)) == AIM_SCRIPT_OK, "POLYLINE succeeds");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 60 10", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "0 0 240 255") == 0, "POLYLINE drew first segment");
+    EXPECT(aim_script_exec(&sc, "POLYGON 10 40 40 40 25 65 FILL", res, sizeof(res)) == AIM_SCRIPT_OK, "POLYGON FILL");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 25 50", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "0 0 240 255") == 0, "POLYGON FILL filled triangle interior");
+    EXPECT(aim_script_exec(&sc, "SETFG 240 200 0", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG yellow");
+    EXPECT(aim_script_exec(&sc, "POLYGON 50 40 80 40 65 65 STROKE", res, sizeof(res)) == AIM_SCRIPT_OK, "POLYGON STROKE");
+    EXPECT(aim_script_exec(&sc, "POLYGON 10 10 20 20 FILL", res, sizeof(res)) == AIM_SCRIPT_ERROR, "POLYGON rejects <3 verts");
+
+    /* RECT & ELLIPSE (FILL + OUTLINE) */
+    EXPECT(aim_script_exec(&sc, "FILLLAYER #FFFFFF", res, sizeof(res)) == AIM_SCRIPT_OK, "Reset canvas white");
+    EXPECT(aim_script_exec(&sc, "SETFG 200 50 100", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG magenta");
+    EXPECT(aim_script_exec(&sc, "RECT 4 4 20 16 FILL", res, sizeof(res)) == AIM_SCRIPT_OK, "RECT FILL");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 14 12", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "200 50 100 255") == 0, "RECT FILL filled interior");
+    EXPECT(aim_script_exec(&sc, "SETFG 10 10 10", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG near-black");
+    EXPECT(aim_script_exec(&sc, "RECT 30 4 24 20 OUTLINE 2", res, sizeof(res)) == AIM_SCRIPT_OK, "RECT OUTLINE");
+    EXPECT(aim_script_exec(&sc, "ELLIPSE 60 6 24 20 FILL", res, sizeof(res)) == AIM_SCRIPT_OK, "ELLIPSE FILL");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 72 16", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "10 10 10 255") == 0, "ELLIPSE FILL filled center");
+    EXPECT(aim_script_exec(&sc, "ELLIPSE 60 32 24 20 OUTLINE 2", res, sizeof(res)) == AIM_SCRIPT_OK, "ELLIPSE OUTLINE");
+
+    /* FLOODFILL inside the outlined rect (30,4,24,20) */
+    EXPECT(aim_script_exec(&sc, "SETFG 30 180 220", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG cyan");
+    EXPECT(aim_script_exec(&sc, "FLOODFILL 42 14 10", res, sizeof(res)) == AIM_SCRIPT_OK, "FLOODFILL inside outline");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 42 14", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "30 180 220 255") == 0, "FLOODFILL filled enclosed interior");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 2 2", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "255 255 255 255") == 0, "FLOODFILL stayed inside barrier");
+
+    /* GRADIENT (LINEAR, RADIAL, DIAMOND PRESET + REVERSE + DITHER) */
+    EXPECT(aim_script_exec(&sc, "SETFG #FF0000", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG red");
+    EXPECT(aim_script_exec(&sc, "SETBG #0000FF", res, sizeof(res)) == AIM_SCRIPT_OK, "SETBG blue");
+    EXPECT(aim_script_exec(&sc, "GRADIENT 0 0 95 0 LINEAR FGBG", res, sizeof(res)) == AIM_SCRIPT_OK, "GRADIENT LINEAR FGBG");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 0 0", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "255 0 0 255") == 0, "GRADIENT start is FG red");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 95 0", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "0 0 255 255") == 0, "GRADIENT end is BG blue");
+    EXPECT(aim_script_exec(&sc, "GRADIENT 48 36 90 36 RADIAL FGALPHA", res, sizeof(res)) == AIM_SCRIPT_OK, "GRADIENT RADIAL FGALPHA");
+    EXPECT(aim_script_exec(&sc, "GRADIENT 0 0 95 71 DIAMOND PRESET 2 REVERSE DITHER", res, sizeof(res)) == AIM_SCRIPT_OK, "GRADIENT PRESET REVERSE DITHER");
+
+    /* LOADBRUSH roundtrip via exported TGA tip */
+    EXPECT(aim_script_exec(&sc, "EXPORT TGA /tmp/aim_test_brush_tip.tga", res, sizeof(res)) == AIM_SCRIPT_OK, "Export tip TGA");
+    EXPECT(aim_script_exec(&sc, "LOADBRUSH /tmp/aim_test_brush_tip.tga", res, sizeof(res)) == AIM_SCRIPT_OK, "LOADBRUSH TGA tip");
+    EXPECT(ed.brush.shape == AIM_BRUSH_CUSTOM && ed.brush.custom_tip != NULL, "LOADBRUSH activated custom tip");
+    remove("/tmp/aim_test_brush_tip.tga");
+
+    /* Selection-clipped CLEARLAYER */
+    aim_doc_set_selection(ed.doc, aim_rect_make(10, 10, 10, 10));
+    EXPECT(aim_script_exec(&sc, "CLEARLAYER", res, sizeof(res)) == AIM_SCRIPT_OK, "CLEARLAYER clipped to selection");
+    {
+        AimPixel inside = aim_rgba(1, 1, 1, 255), outside = aim_rgba(0, 0, 0, 0);
+        aim_layer_get_pixel(ed.doc->layers[0], 15, 15, &inside);
+        aim_layer_get_pixel(ed.doc->layers[0], 2, 2, &outside);
+        EXPECT(inside.a == 0 && outside.a == 255, "CLEARLAYER cleared only inside selection");
+    }
+    aim_doc_clear_selection(ed.doc);
+
+    /* TEXT (creates editable text layer with T flag and returns layer index) */
+    EXPECT(aim_script_exec(&sc, "SETFG #FFFFFF", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG white for text");
+    EXPECT(aim_script_exec(&sc, "TEXT 8 8 \"Hello AIM\" 14 LEFT", res, sizeof(res)) == AIM_SCRIPT_OK, "TEXT creates layer");
+    EXPECT(strcmp(res, "1") == 0 && ed.doc->layer_count == 2, "TEXT returned layer index 1");
+    EXPECT(aim_script_exec(&sc, "GETLAYERINFO 1", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strstr(res, " T ") != NULL, "TEXT layer has editable T flag");
+
+    EXPECT(aim_script_exec(&sc, "BATCH OFF", res, sizeof(res)) == AIM_SCRIPT_OK, "1.3 BATCH OFF");
+
+    aim_editor_shutdown(&ed);
+    printf("  [PASS] ARexx 1.3: Drawing State, Paint/Vector Primitives & Editable Typography\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -2869,6 +3010,7 @@ int main(void) {
     test_module8_4_lazy_viewport_and_half_res_proxy();
     test_arexx_1_1_core_engine_batch_and_queries();
     test_arexx_1_2_filters_generators_and_transforms();
+    test_arexx_1_3_drawing_painting_and_typography();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

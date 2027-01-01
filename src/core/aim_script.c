@@ -9,6 +9,7 @@
 #include "aim_script.h"
 #include "aim_filters.h"
 #include "aim_transform.h"
+#include "aim_widgets.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -134,6 +135,162 @@ static bool parse_canvas_anchor(const char *tok, int32_t *ax, int32_t *ay) {
     if (cmd_eq(tok, "B")  || cmd_eq(tok, "BOTTOM") || cmd_eq(tok, "BC") || cmd_eq(tok, "BOTTOMCENTER")) { *ax = 0; *ay = 1; return true; }
     if (cmd_eq(tok, "BR") || cmd_eq(tok, "BOTTOMRIGHT"))     { *ax = 1;  *ay = 1;  return true; }
     return false;
+}
+
+static int hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+static bool parse_hex_color(const char *tok, AimPixel *out) {
+    if (!tok || tok[0] != '#') return false;
+    const char *h = tok + 1;
+    size_t len = strlen(h);
+    if (len != 6 && len != 8) return false;
+    uint8_t vals[4] = { 0, 0, 0, 255 };
+    size_t pairs = len / 2;
+    for (size_t i = 0; i < pairs; i++) {
+        int hi = hex_nibble(h[i * 2]);
+        int lo = hex_nibble(h[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return false;
+        vals[i] = (uint8_t)((hi << 4) | lo);
+    }
+    if (out) *out = aim_rgba(vals[0], vals[1], vals[2], vals[3]);
+    return true;
+}
+
+static bool parse_color_args(const char *p, AimPixel *out, const char **rest_out) {
+    char t1[32], t2[32], t3[32], t4[32];
+    const char *p1 = next_token(p, t1, sizeof(t1));
+    if (!t1[0]) return false;
+    if (t1[0] == '#') {
+        if (!parse_hex_color(t1, out)) return false;
+        if (rest_out) *rest_out = p1;
+        return true;
+    }
+    const char *p2 = next_token(p1, t2, sizeof(t2));
+    const char *p3 = next_token(p2, t3, sizeof(t3));
+    int32_t r = 0, g = 0, b = 0, a = 255;
+    if (!parse_i32(t1, &r) || !parse_i32(t2, &g) || !parse_i32(t3, &b)) return false;
+    const char *p4 = next_token(p3, t4, sizeof(t4));
+    if (t4[0] && parse_i32(t4, &a)) {
+        if (rest_out) *rest_out = p4;
+    } else {
+        a = 255;
+        if (rest_out) *rest_out = p3;
+    }
+    if (out) *out = aim_rgba(aim_clamp_u8(r), aim_clamp_u8(g), aim_clamp_u8(b), aim_clamp_u8(a));
+    return true;
+}
+
+static bool parse_brush_shape(const char *tok, AimBrushShape *out) {
+    if (!tok || !tok[0]) return false;
+    if (cmd_eq(tok, "ROUND")       || cmd_eq(tok, "0")) { *out = AIM_BRUSH_ROUND; return true; }
+    if (cmd_eq(tok, "CALLIGRAPHY") || cmd_eq(tok, "1")) { *out = AIM_BRUSH_CALLIGRAPHY; return true; }
+    if (cmd_eq(tok, "SQUARE")      || cmd_eq(tok, "2")) { *out = AIM_BRUSH_SQUARE; return true; }
+    if (cmd_eq(tok, "CHALK")       || cmd_eq(tok, "3")) { *out = AIM_BRUSH_CHALK; return true; }
+    if (cmd_eq(tok, "STAR")        || cmd_eq(tok, "4")) { *out = AIM_BRUSH_STAR; return true; }
+    if (cmd_eq(tok, "SPLATTER")    || cmd_eq(tok, "5")) { *out = AIM_BRUSH_SPLATTER; return true; }
+    if (cmd_eq(tok, "CUSTOM")      || cmd_eq(tok, "6")) { *out = AIM_BRUSH_CUSTOM; return true; }
+    return false;
+}
+
+static bool parse_text_align(const char *tok, AimTextAlign *out) {
+    if (!tok || !tok[0]) return false;
+    if (cmd_eq(tok, "LEFT")   || cmd_eq(tok, "L") || cmd_eq(tok, "0")) { *out = AIM_TEXT_ALIGN_LEFT; return true; }
+    if (cmd_eq(tok, "CENTER") || cmd_eq(tok, "C") || cmd_eq(tok, "1")) { *out = AIM_TEXT_ALIGN_CENTER; return true; }
+    if (cmd_eq(tok, "RIGHT")  || cmd_eq(tok, "R") || cmd_eq(tok, "2")) { *out = AIM_TEXT_ALIGN_RIGHT; return true; }
+    return false;
+}
+
+/* Blend a single pixel onto layer at document coordinates (dx, dy) respecting selection mask */
+static void script_paint_pixel_sel(AimDocument *doc, AimLayer *layer,
+                                   int32_t dx, int32_t dy, AimPixel color) {
+    uint8_t sel_a = aim_doc_sel_alpha_at(doc, dx, dy);
+    if (sel_a == 0) return;
+    uint32_t sa = ((uint32_t)color.a * (uint32_t)sel_a + 127U) / 255U;
+    if (sa == 0U) return;
+    if (sa == 255U) {
+        aim_layer_set_pixel(layer, dx, dy, aim_rgba(color.r, color.g, color.b, 255));
+        return;
+    }
+    AimPixel dst = aim_rgba(0, 0, 0, 0);
+    if (!aim_layer_get_pixel(layer, dx, dy, &dst)) return;
+    uint32_t inv = 255U - sa;
+    uint32_t da = dst.a;
+    uint32_t wd = (da * inv + 127U) / 255U;
+    uint32_t oa = sa + wd;
+    if (oa == 0U) return;
+    uint8_t or_ = (uint8_t)((color.r * sa + dst.r * wd + oa / 2U) / oa);
+    uint8_t og_ = (uint8_t)((color.g * sa + dst.g * wd + oa / 2U) / oa);
+    uint8_t ob_ = (uint8_t)((color.b * sa + dst.b * wd + oa / 2U) / oa);
+    uint8_t oa_ = oa > 255U ? 255 : (uint8_t)oa;
+    aim_layer_set_pixel(layer, dx, dy, aim_rgba(or_, og_, ob_, oa_));
+}
+
+/* Scanline even-odd polygon fill (32-bit integer arithmetic, selection & alpha-lock aware) */
+static bool script_fill_polygon(AimDocument *doc, const AimPoint *pts, int32_t npts, AimPixel color) {
+    if (!doc || !pts || npts < 3) return false;
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return false;
+
+    int32_t min_x = pts[0].x, max_x = pts[0].x;
+    int32_t min_y = pts[0].y, max_y = pts[0].y;
+    for (int32_t i = 1; i < npts; i++) {
+        if (pts[i].x < min_x) min_x = pts[i].x;
+        if (pts[i].x > max_x) max_x = pts[i].x;
+        if (pts[i].y < min_y) min_y = pts[i].y;
+        if (pts[i].y > max_y) max_y = pts[i].y;
+    }
+
+    AimRect bounds = aim_rect_make(min_x, min_y, max_x - min_x + 1, max_y - min_y + 1);
+    AimRect clip = aim_rect_intersect(bounds, aim_doc_effective_clip(doc));
+    AimRect lrect = aim_rect_make(layer->offset_x, layer->offset_y, layer->width, layer->height);
+    clip = aim_rect_intersect(clip, lrect);
+    if (aim_rect_empty(clip)) return true;
+
+    int32_t *xs = (int32_t *)malloc((size_t)npts * sizeof(int32_t));
+    if (!xs) return false;
+
+    aim_doc_undo_begin_region(doc, doc->active_layer, clip, "Fill Polygon");
+    for (int32_t y = clip.y; y < clip.y + clip.h; y++) {
+        int32_t hits = 0;
+        for (int32_t i = 0; i < npts; i++) {
+            int32_t j = (i + 1 < npts) ? (i + 1) : 0;
+            int32_t x0 = pts[i].x, y0 = pts[i].y;
+            int32_t x1 = pts[j].x, y1 = pts[j].y;
+            if ((y0 <= y && y1 > y) || (y1 <= y && y0 > y)) {
+                int32_t ix = x0 + ((y - y0) * (x1 - x0)) / (y1 - y0);
+                xs[hits++] = ix;
+            }
+        }
+        /* Insertion sort X intersections */
+        for (int32_t a = 1; a < hits; a++) {
+            int32_t key = xs[a];
+            int32_t b = a - 1;
+            while (b >= 0 && xs[b] > key) {
+                xs[b + 1] = xs[b];
+                b--;
+            }
+            xs[b + 1] = key;
+        }
+        for (int32_t k = 0; k + 1 < hits; k += 2) {
+            int32_t sx = xs[k];
+            int32_t ex = xs[k + 1];
+            if (sx < clip.x) sx = clip.x;
+            if (ex >= clip.x + clip.w) ex = clip.x + clip.w - 1;
+            for (int32_t x = sx; x <= ex; x++) {
+                script_paint_pixel_sel(doc, layer, x, y, color);
+            }
+        }
+    }
+    free(xs);
+    aim_doc_undo_commit(doc);
+    doc->modified = true;
+    aim_doc_mark_dirty(doc, clip);
+    return true;
 }
 
 const char *aim_script_blend_name(AimBlendMode mode) {
@@ -268,6 +425,100 @@ AimScriptStatus aim_script_exec(AimScriptCtx *ctx, const char *cmdline,
                      (unsigned)ed->bg_color.r, (unsigned)ed->bg_color.g,
                      (unsigned)ed->bg_color.b, (unsigned)ed->bg_color.a);
         }
+        return AIM_SCRIPT_OK;
+    }
+
+    /* ---- Drawing State Commands (Module 1.3; document-independent) ---- */
+    if (cmd_eq(verb, "SETFG")) {
+        AimPixel col;
+        if (!parse_color_args(p, &col, NULL)) return AIM_SCRIPT_ERROR;
+        ed->fg_color = col;
+        aim_rgb_to_hsv(col, &ed->fg_hue, &ed->fg_sat, &ed->fg_val);
+        script_note_ui(ctx, AIM_SCRIPT_UI_COLOR);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SETBG")) {
+        AimPixel col;
+        if (!parse_color_args(p, &col, NULL)) return AIM_SCRIPT_ERROR;
+        ed->bg_color = col;
+        script_note_ui(ctx, AIM_SCRIPT_UI_COLOR);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SETBRUSH")) {
+        p = next_token(p, a1, sizeof(a1));
+        p = next_token(p, a2, sizeof(a2));
+        p = next_token(p, a3, sizeof(a3));
+        p = next_token(p, a4, sizeof(a4));
+        p = next_token(p, a5, sizeof(a5));
+        char a6[32];
+        next_token(p, a6, sizeof(a6));
+
+        int32_t diam = 0;
+        if (!parse_i32(a1, &diam)) return AIM_SCRIPT_ERROR;
+        if (diam < 1) diam = 1;
+        if (diam > 128) diam = 128;
+
+        int32_t hard = ed->brush.hardness;
+        int32_t opac = ed->brush.opacity;
+        AimBrushShape shape = ed->brush.shape;
+        int32_t spacing = ed->brush.spacing_pct;
+        int32_t rot = ed->brush.rotation_deg;
+
+        if (a2[0] && !parse_i32(a2, &hard)) return AIM_SCRIPT_ERROR;
+        if (a3[0] && !parse_i32(a3, &opac)) return AIM_SCRIPT_ERROR;
+        if (a4[0] && !parse_brush_shape(a4, &shape)) return AIM_SCRIPT_ERROR;
+        if (a5[0] && !parse_i32(a5, &spacing)) return AIM_SCRIPT_ERROR;
+        if (a6[0] && !parse_i32(a6, &rot)) return AIM_SCRIPT_ERROR;
+
+        if (spacing < 10) spacing = 10;
+        if (spacing > 200) spacing = 200;
+        rot = rot % 360;
+        if (rot < 0) rot += 360;
+
+        ed->brush.diameter     = diam;
+        ed->brush.hardness     = aim_clamp_u8(hard);
+        ed->brush.opacity      = aim_clamp_u8(opac);
+        ed->brush.shape        = shape;
+        ed->brush.spacing_pct  = spacing;
+        ed->brush.rotation_deg = rot;
+        script_note_ui(ctx, AIM_SCRIPT_UI_TOOLS);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "LOADBRUSH")) {
+        p = next_token(p, a1, sizeof(a1));
+        next_token(p, a2, sizeof(a2));
+        if (!a1[0]) return AIM_SCRIPT_ERROR;
+        bool ok;
+        if (a2[0]) {
+            int32_t idx = 0;
+            if (!parse_i32(a2, &idx) || idx < 0) return AIM_SCRIPT_ERROR;
+            ok = aim_brush_load_abr_index(&ed->brush, a1, idx);
+        } else {
+            ok = aim_brush_load_tip_file(&ed->brush, a1);
+        }
+        if (!ok) return AIM_SCRIPT_ERROR;
+        script_note_ui(ctx, AIM_SCRIPT_UI_TOOLS);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SETFONT")) {
+        p = next_token(p, a1, sizeof(a1));
+        p = next_token(p, a2, sizeof(a2));
+        next_token(p, a3, sizeof(a3));
+        int32_t fsz = 0;
+        if (!a1[0] || !parse_i32(a2, &fsz)) return AIM_SCRIPT_ERROR;
+        if (fsz < 6) fsz = 6;
+        if (fsz > 128) fsz = 128;
+        AimTextAlign align = ed->text_align;
+        if (a3[0] && !parse_text_align(a3, &align)) return AIM_SCRIPT_ERROR;
+
+        snprintf(ed->font_name, sizeof(ed->font_name), "%.47s", a1);
+        ed->font_size  = fsz;
+        ed->text_align = align;
+        script_note_ui(ctx, AIM_SCRIPT_UI_TOOLS);
         return AIM_SCRIPT_OK;
     }
 
@@ -1171,6 +1422,338 @@ AimScriptStatus aim_script_exec(AimScriptCtx *ctx, const char *cmdline,
             return AIM_SCRIPT_ERROR;
         }
         script_note_ui(ctx, AIM_SCRIPT_UI_DIRTY);
+        return AIM_SCRIPT_OK;
+    }
+
+    /* ---- Paint, Vector & Typography Primitives (Module 1.3) ---- */
+    if (cmd_eq(verb, "PLOT")) {
+        p = next_token(p, a1, sizeof(a1));
+        next_token(p, a2, sizeof(a2));
+        int32_t x = 0, y = 0;
+        if (!parse_i32(a1, &x) || !parse_i32(a2, &y)) return AIM_SCRIPT_ERROR;
+        AimLayer *layer = aim_doc_active_layer(doc);
+        if (!layer || layer->locked) return AIM_SCRIPT_ERROR;
+        if (x >= 0 && y >= 0 && x < doc->width && y < doc->height) {
+            AimRect r1 = aim_rect_make(x, y, 1, 1);
+            if (!ctx->batch_mode) {
+                aim_doc_undo_begin_region(doc, doc->active_layer, r1, "Plot Pixel");
+            }
+            script_paint_pixel_sel(doc, layer, x, y, ed->fg_color);
+            if (!ctx->batch_mode) {
+                aim_doc_undo_commit(doc);
+            }
+            doc->modified = true;
+            aim_doc_mark_dirty(doc, r1);
+            script_note_ui(ctx, AIM_SCRIPT_UI_DIRTY);
+        }
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "DAB") || cmd_eq(verb, "ERASEDAB")) {
+        bool erase = cmd_eq(verb, "ERASEDAB");
+        p = next_token(p, a1, sizeof(a1));
+        next_token(p, a2, sizeof(a2));
+        int32_t x = 0, y = 0;
+        if (!parse_i32(a1, &x) || !parse_i32(a2, &y)) return AIM_SCRIPT_ERROR;
+        AimLayer *layer = aim_doc_active_layer(doc);
+        if (!layer || layer->locked) return AIM_SCRIPT_ERROR;
+        aim_doc_undo_begin_lazy_region(doc, doc->active_layer, erase ? "Erase Dab" : "Brush Dab");
+        aim_tool_stamp_dab(doc, &ed->brush, x, y, ed->fg_color, erase);
+        aim_doc_undo_commit(doc);
+        script_note_ui(ctx, AIM_SCRIPT_UI_DIRTY);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "LINE") || cmd_eq(verb, "ERASELINE")) {
+        bool erase = cmd_eq(verb, "ERASELINE");
+        int32_t c[4];
+        if (!parse_i32_list(p, c, 4, NULL)) return AIM_SCRIPT_ERROR;
+        AimLayer *layer = aim_doc_active_layer(doc);
+        if (!layer || layer->locked) return AIM_SCRIPT_ERROR;
+        aim_doc_undo_begin_lazy_region(doc, doc->active_layer, erase ? "Erase Line" : "Brush Line");
+        aim_tool_stroke_line(doc, &ed->brush, c[0], c[1], c[2], c[3], ed->fg_color, erase);
+        aim_doc_undo_commit(doc);
+        script_note_ui(ctx, AIM_SCRIPT_UI_DIRTY);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "POLYLINE") || cmd_eq(verb, "POLYGON")) {
+        bool is_poly = cmd_eq(verb, "POLYGON");
+        bool filled = is_poly;
+        int32_t cap = 32, npts = 0;
+        AimPoint *pts = (AimPoint *)malloc((size_t)cap * sizeof(AimPoint));
+        if (!pts) return AIM_SCRIPT_ERROR;
+
+        char tx[32], ty[32];
+        const char *q = p;
+        bool parse_ok = true;
+        while (true) {
+            q = next_token(q, tx, sizeof(tx));
+            if (!tx[0]) break;
+            if (is_poly && (cmd_eq(tx, "FILL") || cmd_eq(tx, "FILLED"))) {
+                filled = true;
+                break;
+            }
+            if (is_poly && (cmd_eq(tx, "STROKE") || cmd_eq(tx, "OUTLINE"))) {
+                filled = false;
+                break;
+            }
+            q = next_token(q, ty, sizeof(ty));
+            int32_t vx = 0, vy = 0;
+            if (!parse_i32(tx, &vx) || !parse_i32(ty, &vy)) {
+                parse_ok = false;
+                break;
+            }
+            if (npts >= cap) {
+                int32_t ncap = cap * 2;
+                if (ncap > 2048) { parse_ok = false; break; }
+                AimPoint *np = (AimPoint *)realloc(pts, (size_t)ncap * sizeof(AimPoint));
+                if (!np) { parse_ok = false; break; }
+                pts = np;
+                cap = ncap;
+            }
+            pts[npts].x = vx;
+            pts[npts].y = vy;
+            npts++;
+        }
+
+        if (!parse_ok || npts < (is_poly ? 3 : 2)) {
+            free(pts);
+            return AIM_SCRIPT_ERROR;
+        }
+
+        AimLayer *layer = aim_doc_active_layer(doc);
+        if (!layer || layer->locked) {
+            free(pts);
+            return AIM_SCRIPT_ERROR;
+        }
+
+        bool ok = true;
+        if (is_poly && filled) {
+            ok = script_fill_polygon(doc, pts, npts, ed->fg_color);
+        } else {
+            aim_doc_undo_begin_lazy_region(doc, doc->active_layer, is_poly ? "Stroke Polygon" : "Polyline");
+            for (int32_t i = 0; i + 1 < npts; i++) {
+                aim_tool_stroke_line(doc, &ed->brush,
+                                     pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y,
+                                     ed->fg_color, false);
+            }
+            if (is_poly) {
+                aim_tool_stroke_line(doc, &ed->brush,
+                                     pts[npts - 1].x, pts[npts - 1].y, pts[0].x, pts[0].y,
+                                     ed->fg_color, false);
+            }
+            aim_doc_undo_commit(doc);
+        }
+        free(pts);
+        if (!ok) return AIM_SCRIPT_ERROR;
+        script_note_ui(ctx, AIM_SCRIPT_UI_DIRTY);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "RECT") || cmd_eq(verb, "ELLIPSE")) {
+        bool is_ellipse = cmd_eq(verb, "ELLIPSE");
+        int32_t c[4];
+        const char *rest = p;
+        if (!parse_i32_list(p, c, 4, &rest)) return AIM_SCRIPT_ERROR;
+        if (c[2] <= 0 || c[3] <= 0) return AIM_SCRIPT_ERROR;
+        rest = next_token(rest, a1, sizeof(a1));
+        next_token(rest, a2, sizeof(a2));
+
+        bool filled = true;
+        int32_t border_px = (ed->shape_border > 0) ? ed->shape_border : 2;
+        if (a1[0]) {
+            if (cmd_eq(a1, "FILL") || cmd_eq(a1, "FILLED")) {
+                filled = true;
+            } else if (cmd_eq(a1, "OUTLINE") || cmd_eq(a1, "STROKE")) {
+                filled = false;
+                if (a2[0] && (!parse_i32(a2, &border_px) || border_px < 1)) return AIM_SCRIPT_ERROR;
+            } else {
+                return AIM_SCRIPT_ERROR;
+            }
+        }
+
+        AimLayer *layer = aim_doc_active_layer(doc);
+        if (!layer || layer->locked) return AIM_SCRIPT_ERROR;
+        AimRect r = aim_rect_make(c[0], c[1], c[2], c[3]);
+        aim_doc_undo_begin_region(doc, doc->active_layer, r, is_ellipse ? "Ellipse" : "Rectangle");
+        if (is_ellipse) {
+            aim_tool_draw_ellipse_shape(doc, r, ed->fg_color, filled, border_px);
+        } else {
+            aim_tool_draw_rect_shape(doc, r, ed->fg_color, filled, border_px);
+        }
+        aim_doc_undo_commit(doc);
+        script_note_ui(ctx, AIM_SCRIPT_UI_DIRTY);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "FLOODFILL")) {
+        p = next_token(p, a1, sizeof(a1));
+        p = next_token(p, a2, sizeof(a2));
+        next_token(p, a3, sizeof(a3));
+        int32_t x = 0, y = 0, tol = ed->fill_tolerance;
+        if (!parse_i32(a1, &x) || !parse_i32(a2, &y)) return AIM_SCRIPT_ERROR;
+        if (a3[0] && !parse_i32(a3, &tol)) return AIM_SCRIPT_ERROR;
+        AimLayer *layer = aim_doc_active_layer(doc);
+        if (!layer || layer->locked) return AIM_SCRIPT_ERROR;
+        aim_doc_undo_begin_region(doc, doc->active_layer,
+                                  aim_rect_make(0, 0, doc->width, doc->height), "Flood Fill");
+        aim_tool_flood_fill(doc, x, y, ed->fg_color, aim_clamp_u8(tol));
+        aim_doc_undo_commit(doc);
+        script_note_ui(ctx, AIM_SCRIPT_UI_DIRTY);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "GRADIENT")) {
+        int32_t c[4];
+        const char *rest = p;
+        if (!parse_i32_list(p, c, 4, &rest)) return AIM_SCRIPT_ERROR;
+
+        AimGradientType gtype = AIM_GRAD_LINEAR;
+        AimGradientMode gmode = AIM_GRAD_FG_BG;
+        int32_t preset_idx = -1;
+        bool reverse = false;
+        bool dither = false;
+
+        char tok[32];
+        while (true) {
+            rest = next_token(rest, tok, sizeof(tok));
+            if (!tok[0]) break;
+            if (cmd_eq(tok, "LINEAR"))            gtype = AIM_GRAD_LINEAR;
+            else if (cmd_eq(tok, "RADIAL"))       gtype = AIM_GRAD_RADIAL;
+            else if (cmd_eq(tok, "REFLECTED"))    gtype = AIM_GRAD_REFLECTED;
+            else if (cmd_eq(tok, "DIAMOND"))      gtype = AIM_GRAD_DIAMOND;
+            else if (cmd_eq(tok, "FGBG"))         { gmode = AIM_GRAD_FG_BG; preset_idx = -1; }
+            else if (cmd_eq(tok, "FGALPHA") || cmd_eq(tok, "FGTRANS")) { gmode = AIM_GRAD_FG_TRANSPARENT; preset_idx = -1; }
+            else if (cmd_eq(tok, "PRESET")) {
+                rest = next_token(rest, tok, sizeof(tok));
+                if (!parse_i32(tok, &preset_idx) || preset_idx < 0 || preset_idx >= AIM_GRAD_PRESET_COUNT) {
+                    return AIM_SCRIPT_ERROR;
+                }
+                gmode = AIM_GRAD_MULTI_STOP;
+            }
+            else if (cmd_eq(tok, "REVERSE") || cmd_eq(tok, "REV")) reverse = true;
+            else if (cmd_eq(tok, "DITHER"))       dither = true;
+            else return AIM_SCRIPT_ERROR;
+        }
+
+        AimLayer *layer = aim_doc_active_layer(doc);
+        if (!layer || layer->locked) return AIM_SCRIPT_ERROR;
+
+        AimRect clip = aim_doc_effective_clip(doc);
+        aim_doc_undo_begin_region(doc, doc->active_layer, clip, "Gradient");
+        if (preset_idx >= 0) {
+            AimGradientRamp ramp;
+            aim_grad_ramp_preset(&ramp, preset_idx, ed->fg_color, ed->bg_color);
+            aim_tool_gradient_ramp(doc, c[0], c[1], c[2], c[3], &ramp, gtype, reverse, dither);
+        } else {
+            AimPixel c0 = reverse ? ed->bg_color : ed->fg_color;
+            AimPixel c1 = reverse ? ed->fg_color : ed->bg_color;
+            aim_tool_gradient(doc, c[0], c[1], c[2], c[3], c0, c1, gtype, gmode, dither);
+        }
+        aim_doc_undo_commit(doc);
+        script_note_ui(ctx, AIM_SCRIPT_UI_DIRTY);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "TEXT")) {
+        p = next_token(p, a1, sizeof(a1));
+        p = next_token(p, a2, sizeof(a2));
+        char txt[256];
+        p = next_token(p, txt, sizeof(txt));
+        p = next_token(p, a3, sizeof(a3));
+        p = next_token(p, a4, sizeof(a4));
+        next_token(p, a5, sizeof(a5));
+
+        int32_t tx = 0, ty = 0;
+        if (!parse_i32(a1, &tx) || !parse_i32(a2, &ty) || !txt[0]) return AIM_SCRIPT_ERROR;
+
+        const char *fname = ed->font_name[0] ? ed->font_name : "topaz.font";
+        int32_t fsz = ed->font_size > 0 ? ed->font_size : 16;
+        AimTextAlign align = ed->text_align;
+
+        if (a3[0]) {
+            int32_t maybe_sz = 0;
+            AimTextAlign maybe_al = align;
+            if (parse_text_align(a3, &maybe_al)) {
+                align = maybe_al;
+            } else if (parse_i32(a3, &maybe_sz)) {
+                fsz = maybe_sz;
+                if (a4[0] && !parse_text_align(a4, &align)) return AIM_SCRIPT_ERROR;
+            } else {
+                fname = a3;
+                if (a4[0]) {
+                    if (!parse_i32(a4, &fsz)) return AIM_SCRIPT_ERROR;
+                }
+                if (a5[0]) {
+                    if (!parse_text_align(a5, &align)) return AIM_SCRIPT_ERROR;
+                }
+            }
+        }
+        if (fsz < 6) fsz = 6;
+        if (fsz > 128) fsz = 128;
+
+        int32_t new_idx = aim_text_render_layer_ex(doc, txt, fname, fsz, tx, ty, ed->fg_color, align);
+        if (new_idx < 0) return AIM_SCRIPT_ERROR;
+        if (res_buf && res_sz > 0) {
+            snprintf(res_buf, res_sz, "%ld", (long)new_idx);
+        }
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "FILLLAYER")) {
+        AimPixel col = ed->fg_color;
+        const char *trimmed = skip_ws(p);
+        if (trimmed[0]) {
+            if (!parse_color_args(trimmed, &col, NULL)) return AIM_SCRIPT_ERROR;
+        }
+        AimLayer *layer = aim_doc_active_layer(doc);
+        if (!layer || layer->locked) return AIM_SCRIPT_ERROR;
+        AimRect lrect = aim_rect_make(layer->offset_x, layer->offset_y, layer->width, layer->height);
+        AimRect clip = aim_rect_intersect(lrect, aim_doc_effective_clip(doc));
+        if (!aim_rect_empty(clip)) {
+            aim_doc_undo_begin_region(doc, doc->active_layer, clip, "Fill Layer");
+            for (int32_t y = clip.y; y < clip.y + clip.h; y++) {
+                for (int32_t x = clip.x; x < clip.x + clip.w; x++) {
+                    script_paint_pixel_sel(doc, layer, x, y, col);
+                }
+            }
+            aim_doc_undo_commit(doc);
+            doc->modified = true;
+            aim_doc_mark_dirty(doc, clip);
+            script_note_ui(ctx, AIM_SCRIPT_UI_DIRTY);
+        }
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "CLEARLAYER")) {
+        AimLayer *layer = aim_doc_active_layer(doc);
+        if (!layer || layer->locked) return AIM_SCRIPT_ERROR;
+        AimRect lrect = aim_rect_make(layer->offset_x, layer->offset_y, layer->width, layer->height);
+        AimRect clip = aim_rect_intersect(lrect, aim_doc_effective_clip(doc));
+        if (!aim_rect_empty(clip)) {
+            aim_doc_undo_begin_region(doc, doc->active_layer, clip, "Clear Layer");
+            for (int32_t y = clip.y; y < clip.y + clip.h; y++) {
+                for (int32_t x = clip.x; x < clip.x + clip.w; x++) {
+                    uint8_t sa = aim_doc_sel_alpha_at(doc, x, y);
+                    if (sa == 0) continue;
+                    if (sa == 255) {
+                        aim_layer_set_pixel(layer, x, y, aim_rgba(0, 0, 0, 0));
+                    } else {
+                        AimPixel px = aim_rgba(0, 0, 0, 0);
+                        if (aim_layer_get_pixel(layer, x, y, &px)) {
+                            px.a = (uint8_t)(((uint32_t)px.a * (uint32_t)(255 - sa) + 127U) / 255U);
+                            aim_layer_set_pixel(layer, x, y, px);
+                        }
+                    }
+                }
+            }
+            aim_doc_undo_commit(doc);
+            doc->modified = true;
+            aim_doc_mark_dirty(doc, clip);
+            script_note_ui(ctx, AIM_SCRIPT_UI_DIRTY);
+        }
         return AIM_SCRIPT_OK;
     }
 

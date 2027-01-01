@@ -25,14 +25,14 @@ Expose AIM's full filter and adjustment library to ARexx (all selection-aware an
 - [x] **Distort, Stylize & Render**: `TWIRL <deg> [px py]`, `WAVE <amp> <wavelength>`, `PINCH <pct> [px py]`, `RIPPLE <amp> <wavelength> [px py]`, `SHEAR <sx> <sy> [px py]`, `CHROMATIC <strength> [px py]`, `VIGNETTE <strength> [softness] [px py]`, `HALFTONE <cell> <angle> [BW|COLOR|BAYER]`, `TILEOFFSET <ox> <oy> [WRAP|CLEAR]`, `CLOUDS <scale> <octaves> [seed] [CLOUDS|PLASMA|MARBLE]`, `OILPAINT <radius> <levels>`, `LENSFLARE <px> <py> [radius] [intensity]`, `DROPSHADOW <ox> <oy> <blur> <opacity> [r g b] [NEWLAYER|INPLACE]`, `BEVEL <width> <depth> [angle] [style]`, `NOISE <strength> [MONO] [GAUSS]`, `PIXELATE <block>`, `EDGEDETECT`, `EMBOSS`, `GRAYSCALE`, `INVERT`.
 - [x] **Transforms**: `PERSPECTIVE <x0 y0 x1 y1 x2 y2 x3 y3>` (4-corner homography warp), `CANVASSIZE <w> <h> [anchor]`.
 
-### 1.3 Scriptable Drawing, Painting & Typography
+### 1.3 Scriptable Drawing, Painting & Typography (Completed)
 Allow ARexx scripts to draw procedural graphics, charts, badges, watermarks, and pixel art directly onto layers:
-- [ ] **Drawing State**:
+- [x] **Drawing State**:
   - `SETFG <r g b [a]>` / `SETBG <r g b [a]>` (also accept `#RRGGBB` / `#RRGGBBAA` hex!).
   - `SETBRUSH <diameter> [hardness] [opacity] [shape] [spacing] [rotation]` (`ROUND|CALLIGRAPHY|SQUARE|CHALK|STAR|SPLATTER`).
   - `LOADBRUSH <path> [abr_index]` — load custom grayscale brush tip or `.abr` tip.
   - `SETFONT <font_name> <size> [LEFT|CENTER|RIGHT]`.
-- [ ] **Paint & Vector Primitives**:
+- [x] **Paint & Vector Primitives**:
   - `PLOT <x> <y>` — set single pixel (exact FG color, fast for procedural/fractal scripts).
   - `DAB <x> <y>` / `ERASEDAB <x> <y>` — stamp active brush / eraser dab.
   - `LINE <x0> <y0> <x1> <y1>` / `ERASELINE <x0> <y0> <x1> <y1>` — brush-stroked line segment.
