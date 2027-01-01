@@ -44,10 +44,10 @@ Allow ARexx scripts to draw procedural graphics, charts, badges, watermarks, and
   - `TEXT <x> <y> "<string>" [font] [size] [LEFT|CENTER|RIGHT]` — create an editable text layer with current FG color.
   - `FILLLAYER [r g b a]` / `CLEARLAYER` — fill or clear active layer (selection-aware).
 
-### 1.4 Layers, Masks, Selections, Undo & Export Settings
-- [ ] **Layer & Group Control**: `NEWLAYER [name]`, `DUPLICATELAYER`, `DELETELAYER [idx]`, `SELECTLAYER <idx|"name">`, `RENAMELAYER "<name>"`, `SETLAYEROPACITY <0..255>`, `SETLAYERBLEND <NORMAL|MULTIPLY|SCREEN|OVERLAY|DARKEN|LIGHTEN|ADD|SUBTRACT|DIFFERENCE|SOFTLIGHT|HARDLIGHT|COLORDODGE>`, `SETLAYERVISIBLE <0|1>`, `SETLAYERLOCK <0|1>`, `SETALPHALOCK <0|1>`, `REORDERLAYER <from> <to>`, `MERGEDOWN`, `NEWGROUP [name]`, `TOGGLECLIP`, `ADDMASK [WHITE|BLACK]`, `EDITMASK <0|1>`, `APPLYMASK`, `DELETEMASK`.
-- [ ] **Selection Control**: `SELECTRECT <x y w h> [REPLACE|ADD|SUB|INTERSECT]`, `SELECTELLIPSE <x y w h> [op]`, `SELECTALL`, `SELECTNONE`, `SELECTINVERT`, `SELECTWAND <x y> [tol] [MERGED]`, `SELECTFEATHER <radius>`, `SELECTGROW <px>`, `SELECTSHRINK <px>`, `SELECTBORDER <px>`, `SELECTALPHA [layer_idx]`.
-- [ ] **History & Document**: `UNDO`, `REDO`, `CLOSE [FORCE]`, `SETEXPORTOPT <key> <value>` (configure JPEG quality/4:2:0/gray/matte, PNG level/mode/PNG8, TIFF compression, GIF/Indexed colors & dither directly from scripts before `EXPORT`).
+### 1.4 Layers, Masks, Selections, Undo & Export Settings (Completed)
+- [x] **Layer & Group Control**: `NEWLAYER [name]`, `DUPLICATELAYER`, `DELETELAYER [idx]`, `SELECTLAYER <idx|"name">`, `RENAMELAYER "<name>"`, `SETLAYEROPACITY <0..255>`, `SETLAYERBLEND <NORMAL|MULTIPLY|SCREEN|OVERLAY|DARKEN|LIGHTEN|ADD|SUBTRACT|DIFFERENCE|SOFTLIGHT|HARDLIGHT|COLORDODGE>`, `SETLAYERVISIBLE <0|1>`, `SETLAYERLOCK <0|1>`, `SETALPHALOCK <0|1>`, `REORDERLAYER <from> <to>`, `MERGEDOWN`, `NEWGROUP [name]`, `TOGGLECLIP`, `ADDMASK [WHITE|BLACK]`, `EDITMASK <0|1>`, `APPLYMASK`, `DELETEMASK`.
+- [x] **Selection Control**: `SELECTRECT <x y w h> [REPLACE|ADD|SUB|INTERSECT]`, `SELECTELLIPSE <x y w h> [op]`, `SELECTALL`, `SELECTNONE`, `SELECTINVERT`, `SELECTWAND <x y> [tol] [MERGED]`, `SELECTFEATHER <radius>`, `SELECTGROW <px>`, `SELECTSHRINK <px>`, `SELECTBORDER <px>`, `SELECTALPHA [layer_idx]`.
+- [x] **History & Document**: `UNDO`, `REDO`, `CLOSE [FORCE]`, `SETEXPORTOPT <key> <value>` (configure JPEG quality/4:2:0/gray/matte, PNG level/mode/PNG8, TIFF compression, GIF/Indexed colors & dither directly from scripts before `EXPORT`).
 
 ### 1.5 Dynamic Script Discovery & Showcase Scripts
 - [ ] **Dynamic `ARexx` Menu**: Auto-scan `PROGDIR:Samples` (or `PROGDIR:Scripts`) for `*.rexx` files so user-added scripts appear in the `ARexx` menu without recompiling.

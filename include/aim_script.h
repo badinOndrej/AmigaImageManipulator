@@ -36,6 +36,9 @@ typedef struct AimScriptHost {
     bool (*on_new_doc)(void *user, AimDocument *doc);
     /* Called after OPEN replaces editor->doc so host can sync MDI slot & RTG buffers. */
     void (*on_replace_doc)(void *user, AimDocument *doc);
+    /* Called when CLOSE closes the active document (force already checked by core).
+     * Return true if host closed & cleaned up the document; false falls back to core destroy. */
+    bool (*on_close_doc)(void *user);
     /* Called to flush accumulated AIM_SCRIPT_UI_* flags (immediately when !batch_mode,
      * or once on BATCH OFF / BATCH FLUSH / aim_script_end_batch). */
     void (*on_flush_ui)(void *user, uint32_t ui_flags);

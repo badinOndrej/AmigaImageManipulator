@@ -585,18 +585,25 @@ int main(void) {
                   (aim_script_exec(&sc, "RECT 4 4 12 10 FILL", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
                   (aim_script_exec(&sc, "POLYGON 20 4 34 4 27 20 FILL", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
                   (aim_script_exec(&sc, "TEXT 4 18 \"AIM\" 10 LEFT", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (aim_script_exec(&sc, "NEWLAYER \"Overlay\"", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (aim_script_exec(&sc, "SETLAYERBLEND SCREEN", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (aim_script_exec(&sc, "ADDMASK WHITE", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (aim_script_exec(&sc, "SELECTRECT 2 2 16 12", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (aim_script_exec(&sc, "SETEXPORTOPT JPG_QUALITY 82", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
                   (aim_script_exec(&sc, "INVERT", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (aim_script_exec(&sc, "UNDO", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (aim_script_exec(&sc, "REDO", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
                   (sc.flushes_run == 0) &&
                   (aim_script_exec(&sc, "BATCH OFF", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
                   (sc.flushes_run == 1) &&
                   (aim_script_exec(&sc, "GETINFO", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
-                  (strncmp(sres, "40 30 2", 7) == 0);
+                  (strncmp(sres, "40 30 3", 7) == 0);
         aim_editor_shutdown(&sed);
         if (!ok) {
             printf("ERROR: Core Script Engine m68k check failed!\n");
             return 10;
         }
-        printf("  Core Script Engine: OK (1.1 + 1.2 + 1.3 BATCH, filters, drawing & text)\n");
+        printf("  Core Script Engine: OK (1.1..1.4 BATCH, filters, drawing, layers, sel & undo)\n");
     }
 
     printf("AIM_TEST: PASS\n");

@@ -37,6 +37,13 @@ static void arexx_on_replace_doc(void *user, AimDocument *doc) {
     }
 }
 
+static bool arexx_on_close_doc(void *user) {
+    AmigaApp *app = (AmigaApp *)user;
+    if (!app || app->active_doc_slot < 0 || app->active_doc_slot >= AIM_MAX_DOCS) return false;
+    amiga_mdi_close_slot(app, app->active_doc_slot);
+    return true;
+}
+
 static void arexx_on_flush_ui(void *user, uint32_t flags) {
     AmigaApp *app = (AmigaApp *)user;
     if (!app) return;
@@ -72,6 +79,7 @@ BOOL amiga_arexx_open(AmigaApp *app) {
     host.user           = app;
     host.on_new_doc     = arexx_on_new_doc;
     host.on_replace_doc = arexx_on_replace_doc;
+    host.on_close_doc   = arexx_on_close_doc;
     host.on_flush_ui    = arexx_on_flush_ui;
     aim_script_init(&app->script_ctx, &app->editor, &app->export_opts, &host);
 

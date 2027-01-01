@@ -2984,6 +2984,141 @@ static void test_arexx_1_3_drawing_painting_and_typography(void) {
     printf("  [PASS] ARexx 1.3: Drawing State, Paint/Vector Primitives & Editable Typography\n");
 }
 
+static void test_arexx_1_4_layers_selections_undo_and_export(void) {
+    AimEditorState ed;
+    AimExportOptions eopts;
+    AimScriptCtx sc;
+    char res[256];
+
+    aim_editor_init(&ed, 64, 48);
+    aim_export_options_defaults(&eopts);
+    aim_script_init(&sc, &ed, &eopts, NULL);
+
+    EXPECT(aim_script_exec(&sc, "BATCH ON", res, sizeof(res)) == AIM_SCRIPT_OK, "1.4 BATCH ON");
+
+    /* Layer & Group Control */
+    EXPECT(aim_script_exec(&sc, "NEWLAYER \"Foreground\"", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "1") == 0, "NEWLAYER created layer 1");
+    EXPECT(aim_script_exec(&sc, "SETFG #FF0000", res, sizeof(res)) == AIM_SCRIPT_OK, "SETFG red");
+    EXPECT(aim_script_exec(&sc, "RECT 10 10 20 20 FILL", res, sizeof(res)) == AIM_SCRIPT_OK, "Paint red rect on layer 1");
+    EXPECT(aim_script_exec(&sc, "RENAMELAYER \"Red Box\"", res, sizeof(res)) == AIM_SCRIPT_OK, "RENAMELAYER");
+    EXPECT(aim_script_exec(&sc, "SETLAYEROPACITY 180", res, sizeof(res)) == AIM_SCRIPT_OK, "SETLAYEROPACITY");
+    EXPECT(aim_script_exec(&sc, "SETLAYERBLEND MULTIPLY", res, sizeof(res)) == AIM_SCRIPT_OK, "SETLAYERBLEND MULTIPLY");
+    EXPECT(aim_script_exec(&sc, "SETLAYERVISIBLE 0", res, sizeof(res)) == AIM_SCRIPT_OK, "SETLAYERVISIBLE 0");
+    EXPECT(aim_script_exec(&sc, "SETLAYERVISIBLE 1", res, sizeof(res)) == AIM_SCRIPT_OK, "SETLAYERVISIBLE 1");
+    EXPECT(aim_script_exec(&sc, "SETLAYERLOCK 1", res, sizeof(res)) == AIM_SCRIPT_OK, "SETLAYERLOCK 1");
+    EXPECT(aim_script_exec(&sc, "INVERT", res, sizeof(res)) == AIM_SCRIPT_ERROR, "Locked layer rejects INVERT");
+    EXPECT(aim_script_exec(&sc, "SETLAYERLOCK 0", res, sizeof(res)) == AIM_SCRIPT_OK, "SETLAYERLOCK 0");
+    EXPECT(aim_script_exec(&sc, "SETALPHALOCK 1", res, sizeof(res)) == AIM_SCRIPT_OK, "SETALPHALOCK 1");
+    EXPECT(aim_script_exec(&sc, "TOGGLECLIP", res, sizeof(res)) == AIM_SCRIPT_OK, "TOGGLECLIP on");
+    EXPECT(aim_script_exec(&sc, "GETLAYERINFO 1", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "1 64 48 0 0 180 MULTIPLY 1 AC Red Box") == 0, "GETLAYERINFO reflects all 1.4 layer props");
+    EXPECT(aim_script_exec(&sc, "TOGGLECLIP 0", res, sizeof(res)) == AIM_SCRIPT_OK, "TOGGLECLIP 0");
+    EXPECT(aim_script_exec(&sc, "SETALPHALOCK 0", res, sizeof(res)) == AIM_SCRIPT_OK, "SETALPHALOCK 0");
+
+    /* DUPLICATELAYER, SELECTLAYER by name & index, REORDERLAYER, MERGEDOWN, NEWGROUP, DELETELAYER */
+    EXPECT(aim_script_exec(&sc, "DUPLICATELAYER", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "2") == 0, "DUPLICATELAYER created layer 2");
+    EXPECT(aim_script_exec(&sc, "SELECTLAYER \"Background\"", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "0") == 0, "SELECTLAYER by name");
+    EXPECT(aim_script_exec(&sc, "SELECTLAYER 2", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "2") == 0, "SELECTLAYER by index");
+    EXPECT(aim_script_exec(&sc, "REORDERLAYER 2 1", res, sizeof(res)) == AIM_SCRIPT_OK, "REORDERLAYER 2->1");
+    EXPECT(aim_script_exec(&sc, "SELECTLAYER 2", res, sizeof(res)) == AIM_SCRIPT_OK, "Select top layer");
+    EXPECT(aim_script_exec(&sc, "MERGEDOWN", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           ed.doc->layer_count == 2, "MERGEDOWN reduced layer count to 2");
+    EXPECT(aim_script_exec(&sc, "NEWGROUP \"MyGroup\"", res, sizeof(res)) == AIM_SCRIPT_OK, "NEWGROUP");
+    EXPECT(aim_script_exec(&sc, "GETLAYERINFO", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strstr(res, " G MyGroup") != NULL, "NEWGROUP has G flag");
+    EXPECT(aim_script_exec(&sc, "DELETELAYER", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           ed.doc->layer_count == 2, "DELETELAYER removed group");
+
+    /* Masks: ADDMASK, EDITMASK, APPLYMASK, DELETEMASK */
+    EXPECT(aim_script_exec(&sc, "SELECTLAYER 1", res, sizeof(res)) == AIM_SCRIPT_OK, "Select layer 1 for mask");
+    EXPECT(aim_script_exec(&sc, "ADDMASK WHITE", res, sizeof(res)) == AIM_SCRIPT_OK, "ADDMASK WHITE");
+    EXPECT(aim_script_exec(&sc, "EDITMASK 1", res, sizeof(res)) == AIM_SCRIPT_OK, "EDITMASK 1");
+    EXPECT(aim_script_exec(&sc, "GETLAYERINFO 1", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strstr(res, " ME ") != NULL, "Layer 1 has ME mask flags");
+    EXPECT(aim_script_exec(&sc, "EDITMASK 0", res, sizeof(res)) == AIM_SCRIPT_OK, "EDITMASK 0");
+    EXPECT(aim_script_exec(&sc, "APPLYMASK", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           ed.doc->layers[1]->mask == NULL, "APPLYMASK baked and removed mask");
+    EXPECT(aim_script_exec(&sc, "ADDMASK BLACK", res, sizeof(res)) == AIM_SCRIPT_OK, "ADDMASK BLACK");
+    EXPECT(aim_script_exec(&sc, "DELETEMASK", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           ed.doc->layers[1]->mask == NULL, "DELETEMASK removed mask");
+
+    /* Selection Control: RECT/ELLIPSE + ops, ALL, NONE, INVERT, WAND, FEATHER, GROW, SHRINK, BORDER, ALPHA */
+    EXPECT(aim_script_exec(&sc, "SELECTRECT 4 4 20 20", res, sizeof(res)) == AIM_SCRIPT_OK, "SELECTRECT REPLACE");
+    EXPECT(aim_script_exec(&sc, "GETSELECTION", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "1 4 4 20 20") == 0, "GETSELECTION matches SELECTRECT");
+    EXPECT(aim_script_exec(&sc, "SELECTRECT 14 4 20 20 ADD", res, sizeof(res)) == AIM_SCRIPT_OK, "SELECTRECT ADD");
+    EXPECT(aim_script_exec(&sc, "GETSELECTION", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "1 4 4 30 20") == 0, "SELECTRECT ADD unioned bounds");
+    EXPECT(aim_script_exec(&sc, "SELECTRECT 4 4 10 20 SUB", res, sizeof(res)) == AIM_SCRIPT_OK, "SELECTRECT SUB");
+    EXPECT(aim_script_exec(&sc, "GETSELECTION", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "1 14 4 20 20") == 0, "SELECTRECT SUB subtracted left strip");
+    EXPECT(aim_script_exec(&sc, "SELECTELLIPSE 10 4 24 20 INTERSECT", res, sizeof(res)) == AIM_SCRIPT_OK, "SELECTELLIPSE INTERSECT");
+    EXPECT(aim_script_exec(&sc, "SELECTGROW 2", res, sizeof(res)) == AIM_SCRIPT_OK, "SELECTGROW 2");
+    EXPECT(aim_script_exec(&sc, "SELECTSHRINK 1", res, sizeof(res)) == AIM_SCRIPT_OK, "SELECTSHRINK 1");
+    EXPECT(aim_script_exec(&sc, "SELECTBORDER 2", res, sizeof(res)) == AIM_SCRIPT_OK, "SELECTBORDER 2");
+    EXPECT(aim_script_exec(&sc, "SELECTFEATHER 1.5", res, sizeof(res)) == AIM_SCRIPT_OK, "SELECTFEATHER 1.5");
+    EXPECT(aim_script_exec(&sc, "SELECTINVERT", res, sizeof(res)) == AIM_SCRIPT_OK, "SELECTINVERT");
+    EXPECT(aim_script_exec(&sc, "SELECTALL", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           ed.doc->selection.w == 64 && ed.doc->selection.h == 48, "SELECTALL");
+    EXPECT(aim_script_exec(&sc, "SELECTNONE", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           !ed.doc->has_selection, "SELECTNONE");
+    EXPECT(aim_script_exec(&sc, "SELECTALPHA 1", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           ed.doc->has_selection && ed.doc->selection.x == 10 && ed.doc->selection.w == 20,
+           "SELECTALPHA selected layer 1 red box");
+    EXPECT(aim_script_exec(&sc, "SELECTWAND 2 2 10 MERGED", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           ed.doc->has_selection, "SELECTWAND MERGED");
+    EXPECT(aim_script_exec(&sc, "SELECTNONE", res, sizeof(res)) == AIM_SCRIPT_OK, "Clear selection");
+
+    /* History: UNDO / REDO */
+    EXPECT(aim_script_exec(&sc, "SELECTLAYER 0", res, sizeof(res)) == AIM_SCRIPT_OK, "Select layer 0");
+    EXPECT(aim_script_exec(&sc, "INVERT", res, sizeof(res)) == AIM_SCRIPT_OK, "INVERT layer 0");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 2 2 0", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "0 0 0 255") == 0, "Layer 0 inverted to black");
+    EXPECT(aim_script_exec(&sc, "UNDO", res, sizeof(res)) == AIM_SCRIPT_OK, "UNDO succeeds");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 2 2 0", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "255 255 255 255") == 0, "UNDO restored white");
+    EXPECT(aim_script_exec(&sc, "REDO", res, sizeof(res)) == AIM_SCRIPT_OK, "REDO succeeds");
+    EXPECT(aim_script_exec(&sc, "GETLAYERPIXEL 2 2 0", res, sizeof(res)) == AIM_SCRIPT_OK &&
+           strcmp(res, "0 0 0 255") == 0, "REDO re-applied INVERT");
+
+    /* Export Options: SETEXPORTOPT / GETEXPORTOPT + Export smoke test */
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT JPG_QUALITY 75", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT JPG_QUALITY");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT JPG_SUB420 1", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT JPG_SUB420");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT JPG_GRAYSCALE 0", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT JPG_GRAYSCALE");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT JPG_MATTE #204060", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT JPG_MATTE");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT PNG_LEVEL BEST", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT PNG_LEVEL");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT PNG_MODE PNG8", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT PNG_MODE");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT PNG_FILTER PAETH", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT PNG_FILTER");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT TIFF_COMP DEFLATE", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT TIFF_COMP");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT TIFF_RGBA RGB24", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT TIFF_RGBA");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT TIFF_ENDIAN BE", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT TIFF_ENDIAN");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT COLORS 32", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT COLORS");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT DITHER FLOYD", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT DITHER");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT GIF_TRANSPARENT 1", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT GIF_TRANSPARENT");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT GIF_INTERLACED 1", res, sizeof(res)) == AIM_SCRIPT_OK, "SETEXPORTOPT GIF_INTERLACED");
+    EXPECT(aim_script_exec(&sc, "GETEXPORTOPT JPG_QUALITY", res, sizeof(res)) == AIM_SCRIPT_OK && strcmp(res, "75") == 0, "GETEXPORTOPT JPG_QUALITY");
+    EXPECT(aim_script_exec(&sc, "GETEXPORTOPT DITHER", res, sizeof(res)) == AIM_SCRIPT_OK && strcmp(res, "FLOYD") == 0, "GETEXPORTOPT DITHER");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT BOGUS 1", res, sizeof(res)) == AIM_SCRIPT_ERROR, "SETEXPORTOPT rejects bad key");
+    EXPECT(aim_script_exec(&sc, "EXPORT GIF /tmp/aim_1_4_test.gif", res, sizeof(res)) == AIM_SCRIPT_OK, "EXPORT GIF with configured opts");
+    remove("/tmp/aim_1_4_test.gif");
+    EXPECT(aim_script_exec(&sc, "SETEXPORTOPT RESET", res, sizeof(res)) == AIM_SCRIPT_OK && eopts.jpg_quality == 90, "SETEXPORTOPT RESET");
+
+    /* CLOSE without FORCE warns when modified; CLOSE FORCE closes document */
+    EXPECT(aim_script_exec(&sc, "CLOSE", res, sizeof(res)) == AIM_SCRIPT_WARN, "CLOSE warns on modified doc");
+    EXPECT(ed.doc != NULL, "Doc still open after CLOSE warn");
+    EXPECT(aim_script_exec(&sc, "CLOSE FORCE", res, sizeof(res)) == AIM_SCRIPT_OK, "CLOSE FORCE succeeds");
+    EXPECT(ed.doc == NULL, "Doc destroyed after CLOSE FORCE");
+
+    EXPECT(aim_script_exec(&sc, "BATCH OFF", res, sizeof(res)) == AIM_SCRIPT_OK, "1.4 BATCH OFF");
+
+    aim_editor_shutdown(&ed);
+    printf("  [PASS] ARexx 1.4: Layers, Groups, Masks, Selections, Undo/Redo, Export Opts & Close\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -3011,6 +3146,7 @@ int main(void) {
     test_arexx_1_1_core_engine_batch_and_queries();
     test_arexx_1_2_filters_generators_and_transforms();
     test_arexx_1_3_drawing_painting_and_typography();
+    test_arexx_1_4_layers_selections_undo_and_export();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

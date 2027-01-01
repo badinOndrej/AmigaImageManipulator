@@ -205,6 +205,68 @@ static bool parse_text_align(const char *tok, AimTextAlign *out) {
     return false;
 }
 
+static bool parse_blend_mode(const char *tok, AimBlendMode *out) {
+    if (!tok || !tok[0]) return false;
+    if (cmd_eq(tok, "NORMAL")      || cmd_eq(tok, "0"))  { *out = AIM_BLEND_NORMAL; return true; }
+    if (cmd_eq(tok, "MULTIPLY")    || cmd_eq(tok, "1"))  { *out = AIM_BLEND_MULTIPLY; return true; }
+    if (cmd_eq(tok, "SCREEN")      || cmd_eq(tok, "2"))  { *out = AIM_BLEND_SCREEN; return true; }
+    if (cmd_eq(tok, "OVERLAY")     || cmd_eq(tok, "3"))  { *out = AIM_BLEND_OVERLAY; return true; }
+    if (cmd_eq(tok, "DARKEN")      || cmd_eq(tok, "4"))  { *out = AIM_BLEND_DARKEN; return true; }
+    if (cmd_eq(tok, "LIGHTEN")     || cmd_eq(tok, "5"))  { *out = AIM_BLEND_LIGHTEN; return true; }
+    if (cmd_eq(tok, "ADD")         || cmd_eq(tok, "6"))  { *out = AIM_BLEND_ADD; return true; }
+    if (cmd_eq(tok, "SUBTRACT")    || cmd_eq(tok, "7"))  { *out = AIM_BLEND_SUBTRACT; return true; }
+    if (cmd_eq(tok, "DIFFERENCE")  || cmd_eq(tok, "8"))  { *out = AIM_BLEND_DIFFERENCE; return true; }
+    if (cmd_eq(tok, "SOFTLIGHT")   || cmd_eq(tok, "SOFT_LIGHT")  || cmd_eq(tok, "9"))  { *out = AIM_BLEND_SOFT_LIGHT; return true; }
+    if (cmd_eq(tok, "HARDLIGHT")   || cmd_eq(tok, "HARD_LIGHT")  || cmd_eq(tok, "10")) { *out = AIM_BLEND_HARD_LIGHT; return true; }
+    if (cmd_eq(tok, "COLORDODGE")  || cmd_eq(tok, "COLOR_DODGE") || cmd_eq(tok, "11")) { *out = AIM_BLEND_COLOR_DODGE; return true; }
+    return false;
+}
+
+static bool parse_sel_op(const char *tok, AimSelOp *out) {
+    if (!tok || !tok[0]) return false;
+    if (cmd_eq(tok, "REPLACE"))                              { *out = AIM_SEL_REPLACE; return true; }
+    if (cmd_eq(tok, "ADD") || cmd_eq(tok, "UNION"))          { *out = AIM_SEL_ADD; return true; }
+    if (cmd_eq(tok, "SUB") || cmd_eq(tok, "SUBTRACT"))       { *out = AIM_SEL_SUBTRACT; return true; }
+    if (cmd_eq(tok, "INTERSECT") || cmd_eq(tok, "AND"))      { *out = AIM_SEL_INTERSECT; return true; }
+    return false;
+}
+
+static bool parse_dither_mode(const char *tok, AimDitherMode *out) {
+    if (!tok || !tok[0]) return false;
+    if (cmd_eq(tok, "NONE")     || cmd_eq(tok, "0")) { *out = AIM_DITHER_NONE; return true; }
+    if (cmd_eq(tok, "BAYER")    || cmd_eq(tok, "1")) { *out = AIM_DITHER_BAYER; return true; }
+    if (cmd_eq(tok, "FLOYD")    || cmd_eq(tok, "FS") || cmd_eq(tok, "2")) { *out = AIM_DITHER_FLOYD; return true; }
+    if (cmd_eq(tok, "ATKINSON") || cmd_eq(tok, "3")) { *out = AIM_DITHER_ATKINSON; return true; }
+    return false;
+}
+
+static bool script_select_shape_op(AimDocument *doc, AimRect rect, bool ellipse, AimSelOp op) {
+    if (!doc) return false;
+    if (op == AIM_SEL_REPLACE) {
+        if (ellipse) aim_doc_sel_ellipse(doc, rect);
+        else         aim_doc_set_selection(doc, rect);
+        return true;
+    }
+    if (!doc->has_selection || !doc->sel_mask) {
+        if (op == AIM_SEL_ADD) {
+            if (ellipse) aim_doc_sel_ellipse(doc, rect);
+            else         aim_doc_set_selection(doc, rect);
+        } else {
+            aim_doc_clear_selection(doc);
+        }
+        return true;
+    }
+    size_t cnt = (size_t)doc->width * (size_t)doc->height;
+    uint8_t *base = (uint8_t *)malloc(cnt);
+    if (!base) return false;
+    memcpy(base, doc->sel_mask, cnt);
+    if (ellipse) aim_doc_sel_ellipse(doc, rect);
+    else         aim_doc_set_selection(doc, rect);
+    aim_doc_sel_combine(doc, base, op);
+    free(base);
+    return true;
+}
+
 /* Blend a single pixel onto layer at document coordinates (dx, dy) respecting selection mask */
 static void script_paint_pixel_sel(AimDocument *doc, AimLayer *layer,
                                    int32_t dx, int32_t dy, AimPixel color) {
@@ -519,6 +581,163 @@ AimScriptStatus aim_script_exec(AimScriptCtx *ctx, const char *cmdline,
         ed->font_size  = fsz;
         ed->text_align = align;
         script_note_ui(ctx, AIM_SCRIPT_UI_TOOLS);
+        return AIM_SCRIPT_OK;
+    }
+
+    /* ---- Export Options Configuration (Module 1.4; document-independent) ---- */
+    if (cmd_eq(verb, "SETEXPORTOPT")) {
+        if (!ctx->export_opts) return AIM_SCRIPT_ERROR;
+        AimExportOptions *opt = ctx->export_opts;
+        p = next_token(p, a1, sizeof(a1));
+        if (!a1[0]) return AIM_SCRIPT_ERROR;
+
+        if (cmd_eq(a1, "RESET") || cmd_eq(a1, "DEFAULTS")) {
+            aim_export_options_defaults(opt);
+            return AIM_SCRIPT_OK;
+        }
+
+        const char *val_p = p;
+        next_token(p, a2, sizeof(a2));
+        if (!a2[0]) return AIM_SCRIPT_ERROR;
+
+        int32_t iv = 0;
+        bool bv = false;
+        if (cmd_eq(a1, "JPG_QUALITY") || cmd_eq(a1, "JPEG_QUALITY") || cmd_eq(a1, "QUALITY")) {
+            if (!parse_i32(a2, &iv) || iv < 1 || iv > 100) return AIM_SCRIPT_ERROR;
+            opt->jpg_quality = iv;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "JPG_SUB420") || cmd_eq(a1, "JPEG_SUB420") || cmd_eq(a1, "SUB420")) {
+            if (!parse_bool_flag(a2, &bv)) return AIM_SCRIPT_ERROR;
+            opt->jpg_sub420 = bv;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "JPG_GRAYSCALE") || cmd_eq(a1, "JPEG_GRAYSCALE") || cmd_eq(a1, "GRAYSCALE")) {
+            if (!parse_bool_flag(a2, &bv)) return AIM_SCRIPT_ERROR;
+            opt->jpg_grayscale = bv;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "JPG_MATTE") || cmd_eq(a1, "JPEG_MATTE") || cmd_eq(a1, "MATTE")) {
+            AimPixel col;
+            if (!parse_color_args(val_p, &col, NULL)) return AIM_SCRIPT_ERROR;
+            col.a = 255;
+            opt->jpg_matte = col;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "PNG_LEVEL")) {
+            if (cmd_eq(a2, "FAST"))          iv = 0;
+            else if (cmd_eq(a2, "BALANCED")) iv = 1;
+            else if (cmd_eq(a2, "BEST"))     iv = 2;
+            else if (!parse_i32(a2, &iv) || iv < 0 || iv > 2) return AIM_SCRIPT_ERROR;
+            opt->png_level = iv;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "PNG_MODE") || cmd_eq(a1, "PNG_COLOR_MODE")) {
+            if (cmd_eq(a2, "RGBA") || cmd_eq(a2, "RGBA32"))                iv = 0;
+            else if (cmd_eq(a2, "RGB") || cmd_eq(a2, "RGB24"))             iv = 1;
+            else if (cmd_eq(a2, "GRAY") || cmd_eq(a2, "GRAYSCALE"))        iv = 2;
+            else if (cmd_eq(a2, "INDEXED") || cmd_eq(a2, "PNG8"))          iv = 3;
+            else if (!parse_i32(a2, &iv) || iv < 0 || iv > 3) return AIM_SCRIPT_ERROR;
+            opt->png_color_mode = iv;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "PNG_FILTER")) {
+            if (cmd_eq(a2, "NONE"))          iv = 0;
+            else if (cmd_eq(a2, "SUB"))      iv = 1;
+            else if (cmd_eq(a2, "UP"))       iv = 2;
+            else if (cmd_eq(a2, "PAETH"))    iv = 3;
+            else if (cmd_eq(a2, "ADAPTIVE")) iv = 4;
+            else if (!parse_i32(a2, &iv) || iv < 0 || iv > 4) return AIM_SCRIPT_ERROR;
+            opt->png_filter = iv;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "TIFF_COMP")) {
+            if (cmd_eq(a2, "NONE") || cmd_eq(a2, "UNCOMPRESSED"))  iv = 0;
+            else if (cmd_eq(a2, "PACKBITS") || cmd_eq(a2, "RLE"))  iv = 1;
+            else if (cmd_eq(a2, "DEFLATE") || cmd_eq(a2, "ZLIB"))  iv = 2;
+            else if (!parse_i32(a2, &iv) || iv < 0 || iv > 2) return AIM_SCRIPT_ERROR;
+            opt->tiff_comp = iv;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "TIFF_RGBA")) {
+            if (cmd_eq(a2, "RGBA") || cmd_eq(a2, "RGBA32")) bv = true;
+            else if (cmd_eq(a2, "RGB") || cmd_eq(a2, "RGB24")) bv = false;
+            else if (!parse_bool_flag(a2, &bv)) return AIM_SCRIPT_ERROR;
+            opt->tiff_rgba = bv;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "TIFF_BIGENDIAN") || cmd_eq(a1, "TIFF_ENDIAN")) {
+            if (cmd_eq(a2, "BE") || cmd_eq(a2, "BIG") || cmd_eq(a2, "MM")) bv = true;
+            else if (cmd_eq(a2, "LE") || cmd_eq(a2, "LITTLE") || cmd_eq(a2, "II")) bv = false;
+            else if (!parse_bool_flag(a2, &bv)) return AIM_SCRIPT_ERROR;
+            opt->tiff_big_endian = bv;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "COLORS") || cmd_eq(a1, "IDX_COLORS")) {
+            if (!parse_i32(a2, &iv) || iv < 2 || iv > 256) return AIM_SCRIPT_ERROR;
+            opt->idx_colors = iv;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "DITHER") || cmd_eq(a1, "DITHER_MODE")) {
+            AimDitherMode dm = AIM_DITHER_NONE;
+            if (!parse_dither_mode(a2, &dm)) return AIM_SCRIPT_ERROR;
+            opt->dither_mode = dm;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "GIF_TRANSPARENT") || cmd_eq(a1, "TRANSPARENT")) {
+            if (!parse_bool_flag(a2, &bv)) return AIM_SCRIPT_ERROR;
+            opt->gif_transparent = bv;
+            return AIM_SCRIPT_OK;
+        }
+        if (cmd_eq(a1, "GIF_INTERLACED") || cmd_eq(a1, "INTERLACED")) {
+            if (!parse_bool_flag(a2, &bv)) return AIM_SCRIPT_ERROR;
+            opt->gif_interlaced = bv;
+            return AIM_SCRIPT_OK;
+        }
+        return AIM_SCRIPT_ERROR;
+    }
+
+    if (cmd_eq(verb, "GETEXPORTOPT")) {
+        if (!ctx->export_opts) return AIM_SCRIPT_ERROR;
+        const AimExportOptions *opt = ctx->export_opts;
+        next_token(p, a1, sizeof(a1));
+        if (!a1[0]) return AIM_SCRIPT_ERROR;
+        if (!res_buf || res_sz == 0) return AIM_SCRIPT_OK;
+        if (cmd_eq(a1, "JPG_QUALITY") || cmd_eq(a1, "JPEG_QUALITY") || cmd_eq(a1, "QUALITY"))
+            snprintf(res_buf, res_sz, "%ld", (long)opt->jpg_quality);
+        else if (cmd_eq(a1, "JPG_SUB420") || cmd_eq(a1, "JPEG_SUB420") || cmd_eq(a1, "SUB420"))
+            snprintf(res_buf, res_sz, "%d", opt->jpg_sub420 ? 1 : 0);
+        else if (cmd_eq(a1, "JPG_GRAYSCALE") || cmd_eq(a1, "JPEG_GRAYSCALE") || cmd_eq(a1, "GRAYSCALE"))
+            snprintf(res_buf, res_sz, "%d", opt->jpg_grayscale ? 1 : 0);
+        else if (cmd_eq(a1, "JPG_MATTE") || cmd_eq(a1, "JPEG_MATTE") || cmd_eq(a1, "MATTE"))
+            snprintf(res_buf, res_sz, "%u %u %u", (unsigned)opt->jpg_matte.r,
+                     (unsigned)opt->jpg_matte.g, (unsigned)opt->jpg_matte.b);
+        else if (cmd_eq(a1, "PNG_LEVEL"))
+            snprintf(res_buf, res_sz, "%ld", (long)opt->png_level);
+        else if (cmd_eq(a1, "PNG_MODE") || cmd_eq(a1, "PNG_COLOR_MODE"))
+            snprintf(res_buf, res_sz, "%ld", (long)opt->png_color_mode);
+        else if (cmd_eq(a1, "PNG_FILTER"))
+            snprintf(res_buf, res_sz, "%ld", (long)opt->png_filter);
+        else if (cmd_eq(a1, "TIFF_COMP"))
+            snprintf(res_buf, res_sz, "%ld", (long)opt->tiff_comp);
+        else if (cmd_eq(a1, "TIFF_RGBA"))
+            snprintf(res_buf, res_sz, "%d", opt->tiff_rgba ? 1 : 0);
+        else if (cmd_eq(a1, "TIFF_BIGENDIAN") || cmd_eq(a1, "TIFF_ENDIAN"))
+            snprintf(res_buf, res_sz, "%d", opt->tiff_big_endian ? 1 : 0);
+        else if (cmd_eq(a1, "COLORS") || cmd_eq(a1, "IDX_COLORS"))
+            snprintf(res_buf, res_sz, "%ld", (long)opt->idx_colors);
+        else if (cmd_eq(a1, "DITHER") || cmd_eq(a1, "DITHER_MODE")) {
+            static const char *dnames[4] = { "NONE", "BAYER", "FLOYD", "ATKINSON" };
+            int idx = (int)opt->dither_mode;
+            if (idx < 0 || idx > 3) idx = 0;
+            snprintf(res_buf, res_sz, "%s", dnames[idx]);
+        }
+        else if (cmd_eq(a1, "GIF_TRANSPARENT") || cmd_eq(a1, "TRANSPARENT"))
+            snprintf(res_buf, res_sz, "%d", opt->gif_transparent ? 1 : 0);
+        else if (cmd_eq(a1, "GIF_INTERLACED") || cmd_eq(a1, "INTERLACED"))
+            snprintf(res_buf, res_sz, "%d", opt->gif_interlaced ? 1 : 0);
+        else
+            return AIM_SCRIPT_ERROR;
         return AIM_SCRIPT_OK;
     }
 
@@ -1754,6 +1973,330 @@ AimScriptStatus aim_script_exec(AimScriptCtx *ctx, const char *cmdline,
             aim_doc_mark_dirty(doc, clip);
             script_note_ui(ctx, AIM_SCRIPT_UI_DIRTY);
         }
+        return AIM_SCRIPT_OK;
+    }
+
+    /* ---- Layer & Group Control (Module 1.4) ---- */
+    if (cmd_eq(verb, "NEWLAYER")) {
+        next_token(p, a1, sizeof(a1));
+        int32_t idx = aim_doc_add_layer(doc, a1[0] ? a1 : NULL, aim_rgba(0, 0, 0, 0));
+        if (idx < 0) return AIM_SCRIPT_ERROR;
+        if (res_buf && res_sz > 0) snprintf(res_buf, res_sz, "%ld", (long)idx);
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "DUPLICATELAYER")) {
+        int32_t idx = aim_doc_duplicate_layer(doc, doc->active_layer);
+        if (idx < 0) return AIM_SCRIPT_ERROR;
+        if (res_buf && res_sz > 0) snprintf(res_buf, res_sz, "%ld", (long)idx);
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "DELETELAYER")) {
+        next_token(p, a1, sizeof(a1));
+        int32_t idx = doc->active_layer;
+        if (a1[0] && !parse_i32(a1, &idx)) return AIM_SCRIPT_ERROR;
+        if (!aim_doc_delete_layer(doc, idx)) return AIM_SCRIPT_ERROR;
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SELECTLAYER")) {
+        const char *ws = skip_ws(p);
+        bool quoted = (*ws == '"' || *ws == '\'');
+        next_token(p, a1, sizeof(a1));
+        if (!a1[0]) return AIM_SCRIPT_ERROR;
+        int32_t idx = -1;
+        if (!quoted && parse_i32(a1, &idx)) {
+            if (idx < 0 || idx >= doc->layer_count) return AIM_SCRIPT_ERROR;
+        } else {
+            for (int32_t i = doc->layer_count - 1; i >= 0; i--) {
+                if (doc->layers[i] && cmd_eq(doc->layers[i]->name, a1)) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx < 0) return AIM_SCRIPT_ERROR;
+        }
+        doc->active_layer = idx;
+        if (res_buf && res_sz > 0) snprintf(res_buf, res_sz, "%ld", (long)idx);
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "RENAMELAYER")) {
+        next_token(p, a1, sizeof(a1));
+        if (!a1[0]) return AIM_SCRIPT_ERROR;
+        aim_doc_rename_layer(doc, doc->active_layer, a1);
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SETLAYEROPACITY")) {
+        next_token(p, a1, sizeof(a1));
+        int32_t op = 0;
+        if (!parse_i32(a1, &op) || op < 0 || op > 255) return AIM_SCRIPT_ERROR;
+        aim_doc_set_layer_opacity(doc, doc->active_layer, (uint8_t)op);
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SETLAYERBLEND")) {
+        next_token(p, a1, sizeof(a1));
+        AimBlendMode bm = AIM_BLEND_NORMAL;
+        if (!parse_blend_mode(a1, &bm)) return AIM_SCRIPT_ERROR;
+        aim_doc_set_layer_blend(doc, doc->active_layer, bm);
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SETLAYERVISIBLE")) {
+        next_token(p, a1, sizeof(a1));
+        bool vis = true;
+        if (!parse_bool_flag(a1, &vis)) return AIM_SCRIPT_ERROR;
+        aim_doc_set_layer_visible(doc, doc->active_layer, vis);
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SETLAYERLOCK")) {
+        next_token(p, a1, sizeof(a1));
+        bool lck = false;
+        if (!parse_bool_flag(a1, &lck)) return AIM_SCRIPT_ERROR;
+        aim_doc_set_layer_locked(doc, doc->active_layer, lck);
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SETALPHALOCK")) {
+        next_token(p, a1, sizeof(a1));
+        bool alck = false;
+        if (!parse_bool_flag(a1, &alck)) return AIM_SCRIPT_ERROR;
+        aim_doc_set_layer_alpha_lock(doc, doc->active_layer, alck);
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "REORDERLAYER")) {
+        p = next_token(p, a1, sizeof(a1));
+        next_token(p, a2, sizeof(a2));
+        int32_t from = 0, to = 0;
+        if (!parse_i32(a1, &from) || !parse_i32(a2, &to)) return AIM_SCRIPT_ERROR;
+        if (!aim_doc_move_layer(doc, from, to)) return AIM_SCRIPT_ERROR;
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "MERGEDOWN")) {
+        if (!aim_doc_merge_down(doc, doc->active_layer)) return AIM_SCRIPT_ERROR;
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "NEWGROUP")) {
+        next_token(p, a1, sizeof(a1));
+        int32_t idx = aim_doc_add_group(doc, a1[0] ? a1 : "Group");
+        if (idx < 0) return AIM_SCRIPT_ERROR;
+        if (res_buf && res_sz > 0) snprintf(res_buf, res_sz, "%ld", (long)idx);
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "TOGGLECLIP")) {
+        AimLayer *l = aim_doc_active_layer(doc);
+        if (!l) return AIM_SCRIPT_ERROR;
+        next_token(p, a1, sizeof(a1));
+        bool target = !l->clipped;
+        if (a1[0] && !parse_bool_flag(a1, &target)) return AIM_SCRIPT_ERROR;
+        aim_doc_set_layer_clipped(doc, doc->active_layer, target);
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "ADDMASK")) {
+        next_token(p, a1, sizeof(a1));
+        bool from_sel = false;
+        uint8_t fill_v = 255;
+        if (a1[0]) {
+            if (cmd_eq(a1, "WHITE"))          { fill_v = 255; from_sel = false; }
+            else if (cmd_eq(a1, "BLACK"))     { fill_v = 0;   from_sel = false; }
+            else if (cmd_eq(a1, "SELECTION")) { fill_v = 255; from_sel = true;  }
+            else return AIM_SCRIPT_ERROR;
+        }
+        if (!aim_doc_layer_add_mask(doc, doc->active_layer, from_sel, fill_v)) return AIM_SCRIPT_ERROR;
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "EDITMASK")) {
+        next_token(p, a1, sizeof(a1));
+        bool em = false;
+        if (!parse_bool_flag(a1, &em)) return AIM_SCRIPT_ERROR;
+        AimLayer *l = aim_doc_active_layer(doc);
+        if (!l || (em && !l->mask)) return AIM_SCRIPT_ERROR;
+        aim_doc_layer_set_editing_mask(doc, doc->active_layer, em);
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "APPLYMASK")) {
+        if (!aim_doc_layer_apply_mask(doc, doc->active_layer)) return AIM_SCRIPT_ERROR;
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "DELETEMASK")) {
+        if (!aim_doc_layer_remove_mask(doc, doc->active_layer)) return AIM_SCRIPT_ERROR;
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    /* ---- Selection Control (Module 1.4) ---- */
+    if (cmd_eq(verb, "SELECTRECT") || cmd_eq(verb, "SELECTELLIPSE")) {
+        bool is_ellipse = cmd_eq(verb, "SELECTELLIPSE");
+        int32_t c[4];
+        const char *rest = p;
+        if (!parse_i32_list(p, c, 4, &rest)) return AIM_SCRIPT_ERROR;
+        if (c[2] <= 0 || c[3] <= 0) return AIM_SCRIPT_ERROR;
+        next_token(rest, a1, sizeof(a1));
+        AimSelOp op = AIM_SEL_REPLACE;
+        if (a1[0] && !parse_sel_op(a1, &op)) return AIM_SCRIPT_ERROR;
+        if (!script_select_shape_op(doc, aim_rect_make(c[0], c[1], c[2], c[3]), is_ellipse, op)) {
+            return AIM_SCRIPT_ERROR;
+        }
+        script_note_ui(ctx, AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SELECTALL")) {
+        aim_doc_sel_all(doc);
+        script_note_ui(ctx, AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SELECTNONE")) {
+        aim_doc_clear_selection(doc);
+        script_note_ui(ctx, AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SELECTINVERT")) {
+        aim_doc_sel_invert(doc);
+        script_note_ui(ctx, AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SELECTWAND")) {
+        p = next_token(p, a1, sizeof(a1));
+        p = next_token(p, a2, sizeof(a2));
+        p = next_token(p, a3, sizeof(a3));
+        next_token(p, a4, sizeof(a4));
+        int32_t x = 0, y = 0, tol = ed->wand_tolerance;
+        bool merged = false;
+        if (!parse_i32(a1, &x) || !parse_i32(a2, &y)) return AIM_SCRIPT_ERROR;
+        if (a3[0]) {
+            if (cmd_eq(a3, "MERGED")) {
+                merged = true;
+            } else {
+                if (!parse_i32(a3, &tol)) return AIM_SCRIPT_ERROR;
+                if (a4[0]) {
+                    if (cmd_eq(a4, "MERGED")) merged = true;
+                    else if (!parse_bool_flag(a4, &merged)) return AIM_SCRIPT_ERROR;
+                }
+            }
+        }
+        aim_doc_sel_magic_wand(doc, x, y, aim_clamp_u8(tol), merged);
+        script_note_ui(ctx, AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SELECTFEATHER")) {
+        next_token(p, a1, sizeof(a1));
+        int32_t rad_fp8 = 0;
+        if (!parse_fp8(a1, &rad_fp8) || rad_fp8 < 1) return AIM_SCRIPT_ERROR;
+        aim_doc_sel_feather(doc, rad_fp8);
+        script_note_ui(ctx, AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SELECTGROW")) {
+        next_token(p, a1, sizeof(a1));
+        int32_t px = 0;
+        if (!parse_i32(a1, &px) || px < 1) return AIM_SCRIPT_ERROR;
+        aim_doc_sel_grow(doc, px);
+        script_note_ui(ctx, AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SELECTSHRINK")) {
+        next_token(p, a1, sizeof(a1));
+        int32_t px = 0;
+        if (!parse_i32(a1, &px) || px < 1) return AIM_SCRIPT_ERROR;
+        aim_doc_sel_shrink(doc, px);
+        script_note_ui(ctx, AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SELECTBORDER")) {
+        next_token(p, a1, sizeof(a1));
+        int32_t px = 0;
+        if (!parse_i32(a1, &px) || px < 1) return AIM_SCRIPT_ERROR;
+        aim_doc_sel_border(doc, px);
+        script_note_ui(ctx, AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SELECTALPHA")) {
+        p = next_token(p, a1, sizeof(a1));
+        next_token(p, a2, sizeof(a2));
+        int32_t idx = doc->active_layer;
+        AimSelOp op = AIM_SEL_REPLACE;
+        if (a1[0]) {
+            if (!parse_sel_op(a1, &op)) {
+                if (!parse_i32(a1, &idx)) return AIM_SCRIPT_ERROR;
+                if (a2[0] && !parse_sel_op(a2, &op)) return AIM_SCRIPT_ERROR;
+            }
+        }
+        if (idx < 0 || idx >= doc->layer_count) return AIM_SCRIPT_ERROR;
+        if (!aim_doc_sel_from_layer_alpha(doc, idx, op)) return AIM_SCRIPT_ERROR;
+        script_note_ui(ctx, AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    /* ---- History & Document Control (Module 1.4) ---- */
+    if (cmd_eq(verb, "UNDO")) {
+        if (!aim_doc_undo(doc)) return AIM_SCRIPT_WARN;
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_SCROLL |
+                            AIM_SCRIPT_UI_TITLE  | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "REDO")) {
+        if (!aim_doc_redo(doc)) return AIM_SCRIPT_WARN;
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_SCROLL |
+                            AIM_SCRIPT_UI_TITLE  | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "CLOSE")) {
+        next_token(p, a1, sizeof(a1));
+        bool force = false;
+        if (a1[0]) {
+            if (cmd_eq(a1, "FORCE")) force = true;
+            else if (!parse_bool_flag(a1, &force)) return AIM_SCRIPT_ERROR;
+        }
+        if (doc->modified && !force) return AIM_SCRIPT_WARN;
+        bool closed = false;
+        if (ctx->host.on_close_doc) {
+            closed = ctx->host.on_close_doc(ctx->host.user);
+        }
+        if (!closed) {
+            aim_doc_destroy(ed->doc);
+            ed->doc = NULL;
+        }
+        ctx->pending_ui = 0u;
         return AIM_SCRIPT_OK;
     }
 
