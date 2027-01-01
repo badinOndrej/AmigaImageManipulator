@@ -2725,6 +2725,124 @@ static void test_arexx_1_1_core_engine_batch_and_queries(void) {
     printf("  [PASS] ARexx 1.1: Core Script Engine, BATCH ON/OFF/FLUSH & Rich Queries\n");
 }
 
+static void test_arexx_1_2_filters_generators_and_transforms(void) {
+    AimEditorState ed;
+    AimExportOptions eopts;
+    AimScriptCtx sc;
+    char res[256];
+
+    aim_editor_init(&ed, 48, 36);
+    aim_export_options_defaults(&eopts);
+    aim_script_init(&sc, &ed, &eopts, NULL);
+
+    /* Populate a colorful gradient so every color/tone/distort filter has real variance */
+    for (int32_t y = 0; y < 36; y++) {
+        for (int32_t x = 0; x < 48; x++) {
+            uint8_t r = (uint8_t)(x * 5);
+            uint8_t g = (uint8_t)(y * 7);
+            uint8_t b = (uint8_t)((x + y) * 3);
+            aim_layer_set_pixel(ed.doc->layers[0], x, y, aim_rgba(r, g, b, 255));
+        }
+    }
+    aim_doc_mark_all_dirty(ed.doc);
+
+    EXPECT(aim_script_exec(&sc, "BATCH ON", res, sizeof(res)) == AIM_SCRIPT_OK, "1.2 BATCH ON");
+
+    /* Color & Tone (all 12 commands) */
+    EXPECT(aim_script_exec(&sc, "BC 15 10", res, sizeof(res)) == AIM_SCRIPT_OK, "BC succeeds");
+    EXPECT(aim_script_exec(&sc, "BC bad 10", res, sizeof(res)) == AIM_SCRIPT_ERROR, "BC rejects bad args");
+    EXPECT(aim_script_exec(&sc, "HSL 25 15 -5", res, sizeof(res)) == AIM_SCRIPT_OK, "HSL succeeds");
+    EXPECT(aim_script_exec(&sc, "LEVELS 10 245 110", res, sizeof(res)) == AIM_SCRIPT_OK, "LEVELS 3-arg succeeds");
+    EXPECT(aim_script_exec(&sc, "LEVELS 5 250 95 10 245", res, sizeof(res)) == AIM_SCRIPT_OK, "LEVELS 5-arg succeeds");
+    EXPECT(aim_script_exec(&sc, "COLORBALANCE 5 -5 10 0 10 -10 -5 5 0", res, sizeof(res)) == AIM_SCRIPT_OK, "COLORBALANCE default luma");
+    EXPECT(aim_script_exec(&sc, "COLORBALANCE 0 0 0 10 0 -10 0 0 0 NOLUMA", res, sizeof(res)) == AIM_SCRIPT_OK, "COLORBALANCE NOLUMA");
+    EXPECT(aim_script_exec(&sc, "AUTOLEVELS", res, sizeof(res)) == AIM_SCRIPT_OK, "AUTOLEVELS succeeds");
+    EXPECT(aim_script_exec(&sc, "AUTOCONTRAST", res, sizeof(res)) == AIM_SCRIPT_OK, "AUTOCONTRAST succeeds");
+    EXPECT(aim_script_exec(&sc, "AUTOWB", res, sizeof(res)) == AIM_SCRIPT_OK, "AUTOWB succeeds");
+    EXPECT(aim_script_exec(&sc, "POSTERIZE 6", res, sizeof(res)) == AIM_SCRIPT_OK, "POSTERIZE 6 succeeds");
+    EXPECT(aim_script_exec(&sc, "POSTERIZE 1", res, sizeof(res)) == AIM_SCRIPT_ERROR, "POSTERIZE rejects <2");
+    EXPECT(aim_script_exec(&sc, "CHANNELMIXER 100 0 0 0 0 100 0 0 0 0 100 0", res, sizeof(res)) == AIM_SCRIPT_OK, "CHANNELMIXER RGB");
+    EXPECT(aim_script_exec(&sc, "CHANNELMIXER 30 60 10 0 0 0 0 0 0 0 0 0 MONO", res, sizeof(res)) == AIM_SCRIPT_OK, "CHANNELMIXER MONO");
+    EXPECT(aim_script_exec(&sc, "GRADIENTMAP 0", res, sizeof(res)) == AIM_SCRIPT_OK, "GRADIENTMAP preset 0");
+    EXPECT(aim_script_exec(&sc, "GRADIENTMAP 2 REVERSE", res, sizeof(res)) == AIM_SCRIPT_OK, "GRADIENTMAP preset 2 REVERSE");
+    EXPECT(aim_script_exec(&sc, "GRADIENTMAP 99", res, sizeof(res)) == AIM_SCRIPT_ERROR, "GRADIENTMAP rejects invalid preset");
+    EXPECT(aim_script_exec(&sc, "THRESHOLD 128", res, sizeof(res)) == AIM_SCRIPT_OK, "THRESHOLD succeeds");
+    /* Verify THRESHOLD actually binarized pixels to 0 or 255 */
+    EXPECT(aim_script_exec(&sc, "GETPIXEL 24 18", res, sizeof(res)) == AIM_SCRIPT_OK, "GETPIXEL after THRESHOLD");
+    EXPECT(strcmp(res, "0 0 0 255") == 0 || strcmp(res, "255 255 255 255") == 0, "THRESHOLD produced binary RGB");
+
+    /* Re-seed colorful content via CLOUDS generator */
+    EXPECT(aim_script_exec(&sc, "CLOUDS 16 3 42 PLASMA", res, sizeof(res)) == AIM_SCRIPT_OK, "CLOUDS PLASMA succeeds");
+    EXPECT(aim_script_exec(&sc, "CLOUDS 16 3 MARBLE", res, sizeof(res)) == AIM_SCRIPT_OK, "CLOUDS omitted seed + MARBLE");
+    EXPECT(aim_script_exec(&sc, "CLOUDS 12 4 7 CLOUDS", res, sizeof(res)) == AIM_SCRIPT_OK, "CLOUDS mode CLOUDS");
+    EXPECT(aim_script_exec(&sc, "CLOUDS 12 4 7 BOGUS", res, sizeof(res)) == AIM_SCRIPT_ERROR, "CLOUDS rejects bad mode");
+
+    /* Blur & Sharpen (fractional BLUR + all 7 others) */
+    EXPECT(aim_script_exec(&sc, "BLUR 1.5", res, sizeof(res)) == AIM_SCRIPT_OK, "Fractional BLUR 1.5 succeeds");
+    EXPECT(aim_script_exec(&sc, "BLUR bad", res, sizeof(res)) == AIM_SCRIPT_ERROR, "BLUR rejects non-number");
+    EXPECT(aim_script_exec(&sc, "UNSHARPMASK 1.25 120 4", res, sizeof(res)) == AIM_SCRIPT_OK, "UNSHARPMASK fractional radius");
+    EXPECT(aim_script_exec(&sc, "MOTIONBLUR 4 30", res, sizeof(res)) == AIM_SCRIPT_OK, "MOTIONBLUR succeeds");
+    EXPECT(aim_script_exec(&sc, "RADIALBLUR 25", res, sizeof(res)) == AIM_SCRIPT_OK, "RADIALBLUR default ZOOM");
+    EXPECT(aim_script_exec(&sc, "RADIALBLUR 20 SPIN 10 10", res, sizeof(res)) == AIM_SCRIPT_OK, "RADIALBLUR SPIN with pivot");
+    EXPECT(aim_script_exec(&sc, "RADIALBLUR 20 ZOOM 60 -10", res, sizeof(res)) == AIM_SCRIPT_OK, "RADIALBLUR ZOOM off-layer pivot");
+    EXPECT(aim_script_exec(&sc, "LENSBLUR 2 30 200", res, sizeof(res)) == AIM_SCRIPT_OK, "LENSBLUR succeeds");
+    EXPECT(aim_script_exec(&sc, "SELECTIVEBLUR 2 25", res, sizeof(res)) == AIM_SCRIPT_OK, "SELECTIVEBLUR succeeds");
+    EXPECT(aim_script_exec(&sc, "MEDIAN 1 10", res, sizeof(res)) == AIM_SCRIPT_OK, "MEDIAN succeeds");
+    EXPECT(aim_script_exec(&sc, "SHARPEN 50", res, sizeof(res)) == AIM_SCRIPT_OK, "SHARPEN succeeds");
+
+    /* Distort, Stylize & Render */
+    EXPECT(aim_script_exec(&sc, "TWIRL 45", res, sizeof(res)) == AIM_SCRIPT_OK, "TWIRL default");
+    EXPECT(aim_script_exec(&sc, "TWIRL -30 12 14", res, sizeof(res)) == AIM_SCRIPT_OK, "TWIRL with pivot");
+    EXPECT(aim_script_exec(&sc, "WAVE 3 16", res, sizeof(res)) == AIM_SCRIPT_OK, "WAVE succeeds");
+    EXPECT(aim_script_exec(&sc, "PINCH 25", res, sizeof(res)) == AIM_SCRIPT_OK, "PINCH default");
+    EXPECT(aim_script_exec(&sc, "PINCH -20 40 20", res, sizeof(res)) == AIM_SCRIPT_OK, "PINCH with pivot");
+    EXPECT(aim_script_exec(&sc, "RIPPLE 3 12", res, sizeof(res)) == AIM_SCRIPT_OK, "RIPPLE default");
+    EXPECT(aim_script_exec(&sc, "RIPPLE 2 10 24 18", res, sizeof(res)) == AIM_SCRIPT_OK, "RIPPLE with pivot");
+    EXPECT(aim_script_exec(&sc, "SHEAR 10 -5", res, sizeof(res)) == AIM_SCRIPT_OK, "SHEAR default");
+    EXPECT(aim_script_exec(&sc, "SHEAR 5 5 20 15", res, sizeof(res)) == AIM_SCRIPT_OK, "SHEAR with pivot");
+    EXPECT(aim_script_exec(&sc, "CHROMATIC 2", res, sizeof(res)) == AIM_SCRIPT_OK, "CHROMATIC default");
+    EXPECT(aim_script_exec(&sc, "CHROMATIC 2 10 10", res, sizeof(res)) == AIM_SCRIPT_OK, "CHROMATIC with pivot");
+    EXPECT(aim_script_exec(&sc, "VIGNETTE 40 60", res, sizeof(res)) == AIM_SCRIPT_OK, "VIGNETTE default");
+    EXPECT(aim_script_exec(&sc, "VIGNETTE 30 50 24 18", res, sizeof(res)) == AIM_SCRIPT_OK, "VIGNETTE with pivot");
+    EXPECT(aim_script_exec(&sc, "HALFTONE 4 45 BW", res, sizeof(res)) == AIM_SCRIPT_OK, "HALFTONE BW");
+    EXPECT(aim_script_exec(&sc, "HALFTONE 4 30 COLOR", res, sizeof(res)) == AIM_SCRIPT_OK, "HALFTONE COLOR");
+    EXPECT(aim_script_exec(&sc, "HALFTONE 4 0 BAYER", res, sizeof(res)) == AIM_SCRIPT_OK, "HALFTONE BAYER");
+    EXPECT(aim_script_exec(&sc, "TILEOFFSET 8 -6 WRAP", res, sizeof(res)) == AIM_SCRIPT_OK, "TILEOFFSET WRAP");
+    EXPECT(aim_script_exec(&sc, "TILEOFFSET 4 4 CLEAR", res, sizeof(res)) == AIM_SCRIPT_OK, "TILEOFFSET CLEAR");
+    EXPECT(aim_script_exec(&sc, "OILPAINT 2 8", res, sizeof(res)) == AIM_SCRIPT_OK, "OILPAINT succeeds");
+    EXPECT(aim_script_exec(&sc, "LENSFLARE 24 18 35 90", res, sizeof(res)) == AIM_SCRIPT_OK, "LENSFLARE succeeds");
+    EXPECT(aim_script_exec(&sc, "BEVEL 3 80 135 INNER", res, sizeof(res)) == AIM_SCRIPT_OK, "BEVEL INNER");
+    EXPECT(aim_script_exec(&sc, "BEVEL 2 60 EMBOSS", res, sizeof(res)) == AIM_SCRIPT_OK, "BEVEL EMBOSS omitted angle");
+    EXPECT(aim_script_exec(&sc, "NOISE 16 MONO GAUSS", res, sizeof(res)) == AIM_SCRIPT_OK, "NOISE MONO GAUSS");
+    EXPECT(aim_script_exec(&sc, "NOISE 12 GAUSS MONO", res, sizeof(res)) == AIM_SCRIPT_OK, "NOISE GAUSS MONO order-independent");
+    EXPECT(aim_script_exec(&sc, "PIXELATE 4", res, sizeof(res)) == AIM_SCRIPT_OK, "PIXELATE succeeds");
+    EXPECT(aim_script_exec(&sc, "EDGEDETECT", res, sizeof(res)) == AIM_SCRIPT_OK, "EDGEDETECT succeeds");
+    EXPECT(aim_script_exec(&sc, "EMBOSS", res, sizeof(res)) == AIM_SCRIPT_OK, "EMBOSS succeeds");
+    EXPECT(aim_script_exec(&sc, "GRAYSCALE", res, sizeof(res)) == AIM_SCRIPT_OK, "GRAYSCALE succeeds");
+    EXPECT(aim_script_exec(&sc, "INVERT", res, sizeof(res)) == AIM_SCRIPT_OK, "INVERT succeeds");
+    EXPECT(aim_script_exec(&sc, "COLORTOALPHA 255 255 255 0 255", res, sizeof(res)) == AIM_SCRIPT_OK, "COLORTOALPHA succeeds");
+
+    /* DROPSHADOW both INPLACE and NEWLAYER */
+    EXPECT(aim_script_exec(&sc, "DROPSHADOW 2 2 1.5 180 INPLACE", res, sizeof(res)) == AIM_SCRIPT_OK, "DROPSHADOW INPLACE");
+    EXPECT(ed.doc->layer_count == 1, "DROPSHADOW INPLACE keeps layer count 1");
+    EXPECT(aim_script_exec(&sc, "DROPSHADOW 3 3 2.0 200 10 20 30 NEWLAYER", res, sizeof(res)) == AIM_SCRIPT_OK, "DROPSHADOW NEWLAYER RGB");
+    EXPECT(ed.doc->layer_count == 2, "DROPSHADOW NEWLAYER creates shadow layer");
+
+    /* Transforms: PERSPECTIVE & CANVASSIZE */
+    EXPECT(aim_script_exec(&sc, "PERSPECTIVE 2 2 46 4 44 34 4 32", res, sizeof(res)) == AIM_SCRIPT_OK, "PERSPECTIVE quad warp");
+    EXPECT(aim_script_exec(&sc, "CANVASSIZE 64 48 CENTER", res, sizeof(res)) == AIM_SCRIPT_OK, "CANVASSIZE CENTER");
+    EXPECT(ed.doc->width == 64 && ed.doc->height == 48, "CANVASSIZE updated document dimensions");
+    EXPECT(aim_script_exec(&sc, "CANVASSIZE 80 60 TL", res, sizeof(res)) == AIM_SCRIPT_OK, "CANVASSIZE TL");
+    EXPECT(ed.doc->width == 80 && ed.doc->height == 60, "CANVASSIZE TL updated dimensions");
+    EXPECT(aim_script_exec(&sc, "CANVASSIZE 80 60 BOGUS", res, sizeof(res)) == AIM_SCRIPT_ERROR, "CANVASSIZE rejects invalid anchor");
+
+    EXPECT(aim_script_exec(&sc, "BATCH OFF", res, sizeof(res)) == AIM_SCRIPT_OK, "1.2 BATCH OFF");
+    EXPECT(sc.flushes_run == 1, "Entire 1.2 batch coalesced into 1 flush");
+
+    aim_editor_shutdown(&ed);
+    printf("  [PASS] ARexx 1.2: Full Filter, Color/Tone, Generator & Transform Coverage\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -2750,6 +2868,7 @@ int main(void) {
     test_module8_2_l1_tiles_sparse_and_group_cache();
     test_module8_4_lazy_viewport_and_half_res_proxy();
     test_arexx_1_1_core_engine_batch_and_queries();
+    test_arexx_1_2_filters_generators_and_transforms();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

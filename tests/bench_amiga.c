@@ -575,18 +575,22 @@ int main(void) {
         bool ok = (aim_script_exec(&sc, "GETVERSION", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
                   (strcmp(sres, AIM_VERSION_STR) == 0) &&
                   (aim_script_exec(&sc, "BATCH ON", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (aim_script_exec(&sc, "CLOUDS 12 3 7 PLASMA", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (aim_script_exec(&sc, "BLUR 1.5", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (aim_script_exec(&sc, "TWIRL 30 16 12", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (aim_script_exec(&sc, "CANVASSIZE 40 30 CENTER", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
                   (aim_script_exec(&sc, "INVERT", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
                   (sc.flushes_run == 0) &&
                   (aim_script_exec(&sc, "BATCH OFF", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
                   (sc.flushes_run == 1) &&
-                  (aim_script_exec(&sc, "GETPIXEL 4 4", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
-                  (strcmp(sres, "0 0 0 255") == 0);
+                  (aim_script_exec(&sc, "GETINFO", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
+                  (strncmp(sres, "40 30 1", 7) == 0);
         aim_editor_shutdown(&sed);
         if (!ok) {
             printf("ERROR: Core Script Engine m68k check failed!\n");
             return 10;
         }
-        printf("  Core Script Engine: OK (BATCH deferred flush + queries)\n");
+        printf("  Core Script Engine: OK (1.1 + 1.2 BATCH, filters, generators & canvas)\n");
     }
 
     printf("AIM_TEST: PASS\n");
