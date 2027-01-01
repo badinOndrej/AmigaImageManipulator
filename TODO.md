@@ -58,9 +58,9 @@ Allow ARexx scripts to draw procedural graphics, charts, badges, watermarks, and
 
 ---
 
-## 2. Macro Recorder & Interactive Batch Processor
-- [ ] **ARexx Macro Recorder (`ARexx -> Record Macro...`)**: Record interactive tool actions, layer operations, filters, and transforms directly to a human-readable `.rexx` script file that can be edited or replayed anytime.
-- [ ] **Interactive Batch Process Dialog**: Pick input drawer, output drawer, filename pattern, target format/export options, and an `.rexx` macro script with a live progress bar and Cancel button.
+## 2. Macro Recorder & Interactive Batch Processor (Completed)
+- [x] **ARexx Macro Recorder (`ARexx -> Record Macro...`)**: Record interactive tool actions, layer operations, filters, and transforms directly to a human-readable `.rexx` script file that can be edited or replayed anytime.
+- [x] **Interactive Batch Process Dialog**: Pick input drawer, output drawer, filename pattern, target format/export options, and an `.rexx` macro script with a live progress bar and Cancel button.
 
 ---
 

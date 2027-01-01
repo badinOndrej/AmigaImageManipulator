@@ -598,12 +598,15 @@ int main(void) {
                   (sc.flushes_run == 1) &&
                   (aim_script_exec(&sc, "GETINFO", sres, sizeof(sres)) == AIM_SCRIPT_OK) &&
                   (strncmp(sres, "40 30 3", 7) == 0);
+        char bname[64];
+        aim_batch_format_output_name("{name}_{num}.{ext}", "Work:Test/pic.jpg", 3, "png", bname, sizeof(bname));
+        ok = ok && (strcmp(bname, "pic_003.png") == 0);
         aim_editor_shutdown(&sed);
         if (!ok) {
             printf("ERROR: Core Script Engine m68k check failed!\n");
             return 10;
         }
-        printf("  Core Script Engine: OK (1.1..1.4 BATCH, filters, drawing, layers, sel & undo)\n");
+        printf("  Core Script Engine: OK (1.1..1.4 + Module 2 batch helpers)\n");
     }
 
     printf("AIM_TEST: PASS\n");

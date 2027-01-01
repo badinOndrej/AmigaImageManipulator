@@ -1,6 +1,7 @@
 #include "aim_ui.h"
 #include "aim_math.h"
 #include "aim_widgets.h"
+#include "aim_script.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -362,6 +363,13 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
         aim_doc_undo_begin_lazy_region(ed->doc, ed->doc->active_layer,
                                        ed->active_tool == AIM_TOOL_ERASER ? "Eraser" : "Brush");
         apply_pressure_dab(ed, doc_x, doc_y, ed->active_tool == AIM_TOOL_ERASER);
+        if (ed->macro_rec && ed->macro_rec->active) {
+            aim_macro_sync_brush(ed->macro_rec, &ed->brush);
+            if (ed->active_tool == AIM_TOOL_BRUSH) aim_macro_sync_fg(ed->macro_rec, ed->fg_color);
+            aim_macro_recordf(ed->macro_rec, "%s %ld %ld",
+                              ed->active_tool == AIM_TOOL_ERASER ? "ERASEDAB" : "DAB",
+                              (long)doc_x, (long)doc_y);
+        }
         break;
     case AIM_TOOL_CLONE:
     case AIM_TOOL_HEAL:
@@ -428,6 +436,16 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
     case AIM_TOOL_TEXT:
         aim_text_render_layer_ex(ed->doc, ed->text_string, ed->font_name, ed->font_size,
                                  doc_x, doc_y, ed->fg_color, ed->text_align);
+        if (ed->macro_rec && ed->macro_rec->active) {
+            static const char *al_names[3] = { "LEFT", "CENTER", "RIGHT" };
+            int ai = (int)ed->text_align;
+            if (ai < 0 || ai > 2) ai = 0;
+            aim_macro_sync_fg(ed->macro_rec, ed->fg_color);
+            aim_macro_recordf(ed->macro_rec, "TEXT %ld %ld \"%s\" %s %ld %s",
+                              (long)doc_x, (long)doc_y, ed->text_string,
+                              ed->font_name[0] ? ed->font_name : "topaz.font",
+                              (long)ed->font_size, al_names[ai]);
+        }
         ed->dragging = false;
         break;
     case AIM_TOOL_FILL:
@@ -435,6 +453,11 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
                                   aim_doc_effective_clip(ed->doc), "Fill");
         aim_tool_flood_fill(ed->doc, doc_x, doc_y, ed->fg_color, ed->fill_tolerance);
         aim_doc_undo_commit(ed->doc);
+        if (ed->macro_rec && ed->macro_rec->active) {
+            aim_macro_sync_fg(ed->macro_rec, ed->fg_color);
+            aim_macro_recordf(ed->macro_rec, "FLOODFILL %ld %ld %u",
+                              (long)doc_x, (long)doc_y, (unsigned)ed->fill_tolerance);
+        }
         ed->dragging = false;
         break;
     case AIM_TOOL_EYEDROPPER: {
@@ -490,6 +513,11 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
         if (sop != AIM_SEL_REPLACE && ed->sel_op_backup) {
             aim_doc_sel_combine(ed->doc, ed->sel_op_backup, sop);
         }
+        if (ed->macro_rec && ed->macro_rec->active) {
+            aim_macro_recordf(ed->macro_rec, "SELECTWAND %ld %ld %u%s",
+                              (long)doc_x, (long)doc_y, (unsigned)ed->wand_tolerance,
+                              ed->wand_sample_merged ? " MERGED" : "");
+        }
         ed->dragging = false;
         break;
     case AIM_TOOL_MOVE: {
@@ -539,6 +567,11 @@ static void stroke_active_segment(AimEditorState *ed, int32_t x0, int32_t y0, in
     case AIM_TOOL_BRUSH:
     case AIM_TOOL_ERASER:
         apply_pressure_stroke(ed, x0, y0, x1, y1, ed->active_tool == AIM_TOOL_ERASER);
+        if (ed->macro_rec && ed->macro_rec->active) {
+            aim_macro_recordf(ed->macro_rec, "%s %ld %ld %ld %ld",
+                              ed->active_tool == AIM_TOOL_ERASER ? "ERASELINE" : "LINE",
+                              (long)x0, (long)y0, (long)x1, (long)y1);
+        }
         break;
     case AIM_TOOL_CLONE:
         aim_tool_clone_stroke(ed->doc, &ed->brush, x0, y0, x1, y1,
@@ -743,6 +776,13 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
                                      p0[i].x, p0[i].y, p1[i].x, p1[i].y, ed->fg_color);
         }
         aim_doc_undo_commit(ed->doc);
+        if (ed->macro_rec && ed->macro_rec->active) {
+            aim_macro_sync_fg(ed->macro_rec, ed->fg_color);
+            aim_macro_sync_brush(ed->macro_rec, &ed->brush);
+            aim_macro_recordf(ed->macro_rec, "LINE %ld %ld %ld %ld",
+                              (long)ed->drag_start_x, (long)ed->drag_start_y,
+                              (long)doc_x, (long)doc_y);
+        }
         break;
     }
     case AIM_TOOL_RECT: {
@@ -755,6 +795,17 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
         aim_tool_draw_rect_shape(ed->doc, aim_rect_make(x0, y0, x1 - x0 + 1, y1 - y0 + 1),
                                  ed->fg_color, ed->shape_filled, ed->shape_border);
         aim_doc_undo_commit(ed->doc);
+        if (ed->macro_rec && ed->macro_rec->active) {
+            aim_macro_sync_fg(ed->macro_rec, ed->fg_color);
+            if (ed->shape_filled) {
+                aim_macro_recordf(ed->macro_rec, "RECT %ld %ld %ld %ld FILL",
+                                  (long)x0, (long)y0, (long)(x1 - x0 + 1), (long)(y1 - y0 + 1));
+            } else {
+                aim_macro_recordf(ed->macro_rec, "RECT %ld %ld %ld %ld OUTLINE %ld",
+                                  (long)x0, (long)y0, (long)(x1 - x0 + 1), (long)(y1 - y0 + 1),
+                                  (long)(ed->shape_border > 0 ? ed->shape_border : 2));
+            }
+        }
         break;
     }
     case AIM_TOOL_ELLIPSE: {
@@ -767,6 +818,17 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
         aim_tool_draw_ellipse_shape(ed->doc, aim_rect_make(x0, y0, x1 - x0 + 1, y1 - y0 + 1),
                                     ed->fg_color, ed->shape_filled, ed->shape_border);
         aim_doc_undo_commit(ed->doc);
+        if (ed->macro_rec && ed->macro_rec->active) {
+            aim_macro_sync_fg(ed->macro_rec, ed->fg_color);
+            if (ed->shape_filled) {
+                aim_macro_recordf(ed->macro_rec, "ELLIPSE %ld %ld %ld %ld FILL",
+                                  (long)x0, (long)y0, (long)(x1 - x0 + 1), (long)(y1 - y0 + 1));
+            } else {
+                aim_macro_recordf(ed->macro_rec, "ELLIPSE %ld %ld %ld %ld OUTLINE %ld",
+                                  (long)x0, (long)y0, (long)(x1 - x0 + 1), (long)(y1 - y0 + 1),
+                                  (long)(ed->shape_border > 0 ? ed->shape_border : 2));
+            }
+        }
         break;
     }
     case AIM_TOOL_GRADIENT: {
@@ -789,6 +851,19 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
                               ed->grad_dither);
         }
         aim_doc_undo_commit(ed->doc);
+        if (ed->macro_rec && ed->macro_rec->active) {
+            static const char *gt_names[4] = { "LINEAR", "RADIAL", "REFLECTED", "DIAMOND" };
+            int gti = (int)ed->grad_type;
+            if (gti < 0 || gti > 3) gti = 0;
+            aim_macro_sync_fg(ed->macro_rec, ed->fg_color);
+            aim_macro_sync_bg(ed->macro_rec, ed->bg_color);
+            aim_macro_recordf(ed->macro_rec, "GRADIENT %ld %ld %ld %ld %s %s%s%s",
+                              (long)ed->drag_start_x, (long)ed->drag_start_y,
+                              (long)doc_x, (long)doc_y, gt_names[gti],
+                              ed->grad_mode == AIM_GRAD_FG_TRANSPARENT ? "FGALPHA" : "FGBG",
+                              ed->grad_reverse ? " REVERSE" : "",
+                              ed->grad_dither ? " DITHER" : "");
+        }
         break;
     }
     case AIM_TOOL_MARQUEE:
@@ -796,6 +871,19 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
         if (ed->drag_start_x == doc_x && ed->drag_start_y == doc_y &&
             ed->active_sel_op == AIM_SEL_REPLACE) {
             aim_doc_clear_selection(ed->doc);
+            if (ed->macro_rec && ed->macro_rec->active) aim_macro_record(ed->macro_rec, "SELECTNONE");
+        } else if (ed->macro_rec && ed->macro_rec->active) {
+            static const char *op_names[4] = { "REPLACE", "ADD", "SUB", "INTERSECT" };
+            int oi = (int)ed->active_sel_op;
+            if (oi < 0 || oi > 3) oi = 0;
+            int32_t sx0 = ed->drag_start_x < doc_x ? ed->drag_start_x : doc_x;
+            int32_t sy0 = ed->drag_start_y < doc_y ? ed->drag_start_y : doc_y;
+            int32_t sx1 = ed->drag_start_x > doc_x ? ed->drag_start_x : doc_x;
+            int32_t sy1 = ed->drag_start_y > doc_y ? ed->drag_start_y : doc_y;
+            aim_macro_recordf(ed->macro_rec, "%s %ld %ld %ld %ld %s",
+                              ed->active_tool == AIM_TOOL_ELLIPSE_SEL ? "SELECTELLIPSE" : "SELECTRECT",
+                              (long)sx0, (long)sy0, (long)(sx1 - sx0 + 1), (long)(sy1 - sy0 + 1),
+                              op_names[oi]);
         }
         ed->active_sel_op = AIM_SEL_REPLACE;
         break;
@@ -813,6 +901,13 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
         break;
     case AIM_TOOL_MOVE:
         aim_doc_undo_commit(ed->doc);
+        if (ed->macro_rec && ed->macro_rec->active) {
+            AimLayer *ml = aim_doc_active_layer(ed->doc);
+            if (ml && (ml->offset_x != ed->move_orig_ox || ml->offset_y != ed->move_orig_oy)) {
+                aim_macro_recordf(ed->macro_rec, "MOVELAYER %ld %ld",
+                                  (long)ml->offset_x, (long)ml->offset_y);
+            }
+        }
         break;
     case AIM_TOOL_CROP:
         if (ed->crop_rect.w < 2 || ed->crop_rect.h < 2) {
@@ -884,6 +979,11 @@ bool aim_editor_crop_apply(AimEditorState *ed) {
         ok = aim_transform_crop_layer(ed->doc, ed->doc->active_layer, ed->crop_rect);
     } else {
         ok = aim_transform_crop_canvas(ed->doc, ed->crop_rect, ed->crop_delete_pixels);
+        if (ok && ed->macro_rec && ed->macro_rec->active) {
+            aim_macro_recordf(ed->macro_rec, "CROP %ld %ld %ld %ld",
+                              (long)ed->crop_rect.x, (long)ed->crop_rect.y,
+                              (long)ed->crop_rect.w, (long)ed->crop_rect.h);
+        }
     }
     ed->crop_has_rect = false;
     return ok;

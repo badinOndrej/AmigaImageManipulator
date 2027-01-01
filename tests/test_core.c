@@ -3119,6 +3119,83 @@ static void test_arexx_1_4_layers_selections_undo_and_export(void) {
     printf("  [PASS] ARexx 1.4: Layers, Groups, Masks, Selections, Undo/Redo, Export Opts & Close\n");
 }
 
+static void test_module2_macro_recorder_and_batch_replay(void) {
+    const char *mpath = "/tmp/aim_recorded_macro_test.rexx";
+    AimEditorState ed;
+    AimMacroRecorder rec;
+
+    aim_editor_init(&ed, 64, 48);
+    aim_macro_init(&rec);
+    ed.macro_rec = &rec;
+
+    EXPECT(aim_macro_start(&rec, mpath), "Macro recorder started");
+    EXPECT(rec.active && rec.step_count == 0, "Macro recorder active with 0 steps");
+
+    /* Perform interactive tool actions that auto-record ARexx commands */
+    ed.fg_color = aim_rgba(220, 40, 30, 255);
+    ed.shape_filled = true;
+    ed.active_tool = AIM_TOOL_RECT;
+    aim_editor_pointer_down(&ed, 4, 4);
+    aim_editor_pointer_up(&ed, 23, 23);
+
+    ed.fg_color = aim_rgba(30, 180, 240, 255);
+    ed.brush.diameter = 5;
+    ed.brush.hardness = 255;
+    ed.brush.opacity = 255;
+    ed.active_tool = AIM_TOOL_BRUSH;
+    aim_editor_pointer_down(&ed, 32, 12);
+    aim_editor_pointer_move(&ed, 50, 12);
+    aim_editor_pointer_up(&ed, 50, 12);
+
+    /* Also record filter & layer operations just like Amiga menus/dialogs do */
+    aim_macro_record(&rec, "NEWLAYER \"Overlay\"");
+    aim_macro_record(&rec, "SETFG #10FF40");
+    aim_macro_record(&rec, "ELLIPSE 20 20 24 18 FILL");
+    aim_macro_record(&rec, "BLUR 1.5");
+    aim_macro_record(&rec, "INVERT");
+
+    EXPECT(rec.step_count >= 9, "Macro recorder logged interactive tool + filter steps");
+    EXPECT(aim_macro_stop(&rec) && !rec.active, "Macro recorder stopped cleanly");
+    aim_editor_shutdown(&ed);
+
+    /* Replay recorded .rexx file onto a fresh document using the Batch Script Runner */
+    AimEditorState bed;
+    AimExportOptions bopt;
+    AimScriptCtx bctx;
+    aim_editor_init(&bed, 64, 48);
+    aim_export_options_defaults(&bopt);
+    aim_script_init(&bctx, &bed, &bopt, NULL);
+    bctx.batch_mode = true;
+
+    int32_t merr = 0;
+    int32_t ran = aim_script_run_rexx_file(&bctx, mpath, &merr);
+    EXPECT(ran >= 9 && merr == 0, "Batch replay ran all recorded macro commands with 0 errors");
+    EXPECT(bed.doc->layer_count == 2, "Replayed macro created Overlay layer");
+    {
+        AimPixel p = aim_rgba(0, 0, 0, 0);
+        aim_layer_get_pixel(bed.doc->layers[0], 10, 10, &p);
+        EXPECT(p.r == 220 && p.g == 40 && p.b == 30 && p.a == 255,
+               "Replayed macro reproduced interactive RECT fill on layer 0");
+        aim_layer_get_pixel(bed.doc->layers[0], 40, 12, &p);
+        EXPECT(p.r == 30 && p.g == 180 && p.b == 240 && p.a == 255,
+               "Replayed macro reproduced interactive BRUSH stroke on layer 0");
+    }
+    aim_editor_shutdown(&bed);
+    remove(mpath);
+
+    /* Verify batch filename pattern formatting */
+    char out[128];
+    aim_batch_format_output_name("{name}_{num}.{ext}", "Work:Photos/sunset.jpg", 7, "png", out, sizeof(out));
+    EXPECT(strcmp(out, "sunset_007.png") == 0, "Batch pattern {name}_{num}.{ext} strips Amiga path & ext");
+    aim_batch_format_output_name("out_{num}", "foo/bar.tga", 12, "iff", out, sizeof(out));
+    EXPECT(strcmp(out, "out_012.iff") == 0, "Batch pattern auto-appends .ext when omitted");
+    EXPECT(strcmp(aim_batch_format_ext(AIM_FMT_HAM8), "iff") == 0 &&
+           strcmp(aim_batch_format_ext(AIM_FMT_JPEG), "jpg") == 0,
+           "aim_batch_format_ext returns canonical extensions");
+
+    printf("  [PASS] Module 2: ARexx Macro Recorder, .rexx Batch Replay & Filename Patterns\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -3147,6 +3224,7 @@ int main(void) {
     test_arexx_1_2_filters_generators_and_transforms();
     test_arexx_1_3_drawing_painting_and_typography();
     test_arexx_1_4_layers_selections_undo_and_export();
+    test_module2_macro_recorder_and_batch_replay();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

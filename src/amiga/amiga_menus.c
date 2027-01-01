@@ -232,6 +232,8 @@ static struct NewMenu g_new_menus[] = {
 
     { NM_TITLE, (STRPTR)"ARexx",          NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Run ARexx Script...", NULL, 0, 0, (APTR)MID_AREXX_RUN },
+    { NM_ITEM,  (STRPTR)"Record Macro...",     NULL, 0, 0, (APTR)MID_AREXX_RECORD },
+    { NM_ITEM,  (STRPTR)"Batch Process...",    NULL, 0, 0, (APTR)MID_AREXX_BATCH_PROC },
     { NM_ITEM,  (STRPTR)"Rescan Scripts",      NULL, 0, 0, (APTR)MID_AREXX_RESCAN },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
 
@@ -265,12 +267,28 @@ void amiga_show_message(AmigaApp *app, const char *title, const char *body) {
 BOOL amiga_asl_request_file(AmigaApp *app, const char *title, BOOL save_mode,
                             const char *def_file, char *out_path, size_t out_sz) {
     if (!AslBase) return FALSE;
+    char init_drawer[192] = "";
+    const char *init_file = def_file ? def_file : "";
+    if (def_file && def_file[0]) {
+        const char *sep = strrchr(def_file, '/');
+        const char *col = strrchr(def_file, ':');
+        if (col && (!sep || col > sep)) sep = col;
+        if (sep) {
+            size_t dlen = (size_t)(sep - def_file);
+            if (*sep == ':') dlen++; /* keep trailing ':' for volumes */
+            if (dlen >= sizeof(init_drawer)) dlen = sizeof(init_drawer) - 1;
+            memcpy(init_drawer, def_file, dlen);
+            init_drawer[dlen] = '\0';
+            init_file = sep + 1;
+        }
+    }
     struct FileRequester *req = (struct FileRequester *)AllocAslRequestTags(
         ASL_FileRequest,
-        ASLFR_Window,      (ULONG)app->win_canvas,
-        ASLFR_TitleText,   (ULONG)title,
-        ASLFR_DoSaveMode,  save_mode ? TRUE : FALSE,
-        ASLFR_InitialFile, (ULONG)(def_file ? def_file : ""),
+        ASLFR_Window,        (ULONG)app->win_canvas,
+        ASLFR_TitleText,     (ULONG)title,
+        ASLFR_DoSaveMode,    save_mode ? TRUE : FALSE,
+        ASLFR_InitialDrawer, (ULONG)init_drawer,
+        ASLFR_InitialFile,   (ULONG)init_file,
         TAG_DONE);
     if (!req) return FALSE;
 
@@ -279,6 +297,28 @@ BOOL amiga_asl_request_file(AmigaApp *app, const char *title, BOOL save_mode,
         strncpy(out_path, req->fr_Drawer ? (const char *)req->fr_Drawer : "", out_sz - 1);
         out_path[out_sz - 1] = '\0';
         AddPart((STRPTR)out_path, req->fr_File, (ULONG)out_sz);
+    } else {
+        ok = FALSE;
+    }
+    FreeAslRequest(req);
+    return ok;
+}
+
+BOOL amiga_asl_request_drawer(AmigaApp *app, const char *title,
+                              const char *def_drawer, char *out_path, size_t out_sz) {
+    if (!AslBase || !out_path || out_sz < 2) return FALSE;
+    struct FileRequester *req = (struct FileRequester *)AllocAslRequestTags(
+        ASL_FileRequest,
+        ASLFR_Window,        (ULONG)(app ? app->win_canvas : NULL),
+        ASLFR_TitleText,     (ULONG)(title ? title : "Select Drawer"),
+        ASLFR_DrawersOnly,   TRUE,
+        ASLFR_InitialDrawer, (ULONG)(def_drawer ? def_drawer : ""),
+        TAG_DONE);
+    if (!req) return FALSE;
+
+    BOOL ok = AslRequest(req, NULL);
+    if (ok && req->fr_Drawer) {
+        snprintf(out_path, out_sz, "%s", (const char *)req->fr_Drawer);
     } else {
         ok = FALSE;
     }
@@ -421,6 +461,11 @@ static void update_dynamic_menu_entries(AmigaApp *app) {
         if (g_new_menus[i].nm_Type == NM_TITLE && title_idx < 8) {
             g_new_menus[i].nm_Label = (STRPTR)amiga_loc_str(title_ids[title_idx], title_defs[title_idx]);
             title_idx++;
+        } else if (g_new_menus[i].nm_Type == NM_ITEM &&
+                   (ULONG)g_new_menus[i].nm_UserData == MID_AREXX_RECORD) {
+            g_new_menus[i].nm_Label = (STRPTR)((app && app->macro_rec.active)
+                                               ? "Stop Recording Macro"
+                                               : "Record Macro...");
         } else if (g_new_menus[i].nm_Type == NM_SUB) {
             ULONG uid = (ULONG)g_new_menus[i].nm_UserData;
             if (uid >= MID_RECENT_0 && uid <= MID_RECENT_5) {
@@ -769,6 +814,8 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
     while (menu_number != MENUNULL) {
         struct MenuItem *item = ItemAddress(app->menu_strip, menu_number);
         if (!item) break;
+        UWORD next_select = item->NextSelect;
+        struct Menu *orig_strip = app->menu_strip;
         ULONG action = (ULONG)GTMENUITEM_USERDATA(item);
         AimDocument *doc = app->editor.doc;
         char path[256];
@@ -1029,6 +1076,7 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                 amiga_busy_begin(app, NULL, "Undoing...");
                 bool ok = aim_doc_undo(doc);
                 if (ok) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "UNDO");
                     amiga_panels_sync_layers(app);
                     amiga_canvas_redraw_all(app);
                 }
@@ -1040,6 +1088,7 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                 amiga_busy_begin(app, NULL, "Redoing...");
                 bool ok = aim_doc_redo(doc);
                 if (ok) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "REDO");
                     amiga_panels_sync_layers(app);
                     amiga_canvas_redraw_all(app);
                 }
@@ -1087,31 +1136,34 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             }
             break;
         case MID_SELECT_ALL:
-            if (doc) { aim_doc_sel_all(doc); amiga_canvas_redraw_all(app); }
+            if (doc) { aim_doc_sel_all(doc); if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "SELECTALL"); amiga_canvas_redraw_all(app); }
             break;
         case MID_CLEAR_SEL:
-            if (doc) { aim_doc_clear_selection(doc); amiga_canvas_redraw_all(app); }
+            if (doc) { aim_doc_clear_selection(doc); if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "SELECTNONE"); amiga_canvas_redraw_all(app); }
             break;
         case MID_INVERT_SEL:
-            if (doc) { aim_doc_sel_invert(doc); amiga_canvas_redraw_all(app); }
+            if (doc) { aim_doc_sel_invert(doc); if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "SELECTINVERT"); amiga_canvas_redraw_all(app); }
             break;
         case MID_FEATHER_SEL:
-            if (doc) { aim_doc_sel_feather(doc, 768); amiga_canvas_redraw_all(app); }
+            if (doc) { aim_doc_sel_feather(doc, 768); if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "SELECTFEATHER 3"); amiga_canvas_redraw_all(app); }
             break;
         case MID_SEL_GROW:
-            if (doc && doc->has_selection) { aim_doc_sel_grow(doc, 2); amiga_canvas_redraw_all(app); }
+            if (doc && doc->has_selection) { aim_doc_sel_grow(doc, 2); if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "SELECTGROW 2"); amiga_canvas_redraw_all(app); }
             break;
         case MID_SEL_SHRINK:
-            if (doc && doc->has_selection) { aim_doc_sel_shrink(doc, 2); amiga_canvas_redraw_all(app); }
+            if (doc && doc->has_selection) { aim_doc_sel_shrink(doc, 2); if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "SELECTSHRINK 2"); amiga_canvas_redraw_all(app); }
             break;
         case MID_SEL_BORDER:
-            if (doc && doc->has_selection) { aim_doc_sel_border(doc, 3); amiga_canvas_redraw_all(app); }
+            if (doc && doc->has_selection) { aim_doc_sel_border(doc, 3); if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "SELECTBORDER 3"); amiga_canvas_redraw_all(app); }
             break;
         case MID_SEL_SMOOTH:
             if (doc && doc->has_selection) { aim_doc_sel_smooth(doc, 2); amiga_canvas_redraw_all(app); }
             break;
         case MID_SEL_FROM_ALPHA:
-            if (doc && aim_doc_sel_from_layer_alpha(doc, doc->active_layer, AIM_SEL_REPLACE)) amiga_canvas_redraw_all(app);
+            if (doc && aim_doc_sel_from_layer_alpha(doc, doc->active_layer, AIM_SEL_REPLACE)) {
+                if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "SELECTALPHA");
+                amiga_canvas_redraw_all(app);
+            }
             break;
         case MID_QUICK_MASK:
             if (doc) {
@@ -1129,6 +1181,10 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                     aim_layer_fill_rect(l, r, app->editor.fg_color);
                     aim_doc_undo_commit(doc);
                     aim_doc_mark_dirty(doc, r);
+                    if (app->macro_rec.active) {
+                        aim_macro_sync_fg(&app->macro_rec, app->editor.fg_color);
+                        aim_macro_record(&app->macro_rec, "FILLLAYER");
+                    }
                     amiga_canvas_flush_dirty(app);
                 }
             }
@@ -1142,16 +1198,18 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                     aim_layer_fill_rect(l, r, aim_rgba(0, 0, 0, 0));
                     aim_doc_undo_commit(doc);
                     aim_doc_mark_dirty(doc, r);
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "CLEARLAYER");
                     amiga_canvas_flush_dirty(app);
                 }
             }
             break;
 
         case MID_LAYER_NEW:
-            if (doc) { aim_doc_add_layer(doc, NULL, aim_rgba(0, 0, 0, 0)); amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            if (doc) { aim_doc_add_layer(doc, NULL, aim_rgba(0, 0, 0, 0)); if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "NEWLAYER"); amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
             break;
         case MID_LAYER_NEW_GROUP:
             if (doc && aim_doc_add_group(doc, NULL) >= 0) {
+                if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "NEWGROUP");
                 amiga_panels_sync_layers(app);
                 amiga_canvas_flush_dirty(app);
             }
@@ -1190,6 +1248,7 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                 AimLayer *act = aim_doc_active_layer(doc);
                 if (act && !act->is_group) {
                     aim_doc_set_layer_clipped(doc, doc->active_layer, !act->clipped);
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "TOGGLECLIP");
                     amiga_panels_sync_layers(app);
                     amiga_canvas_flush_dirty(app);
                 }
@@ -1226,36 +1285,60 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             amiga_dialog_edit_adjustment(app);
             break;
         case MID_LAYER_DUP:
-            if (doc) { aim_doc_duplicate_layer(doc, doc->active_layer); amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            if (doc) { aim_doc_duplicate_layer(doc, doc->active_layer); if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "DUPLICATELAYER"); amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
             break;
         case MID_LAYER_DEL:
-            if (doc && aim_doc_delete_layer(doc, doc->active_layer)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            if (doc && aim_doc_delete_layer(doc, doc->active_layer)) { if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "DELETELAYER"); amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
             break;
         case MID_LAYER_UP:
-            if (doc && aim_doc_move_layer(doc, doc->active_layer, doc->active_layer + 1)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            if (doc) {
+                int32_t from = doc->active_layer, to = from + 1;
+                if (aim_doc_move_layer(doc, from, to)) {
+                    if (app->macro_rec.active) aim_macro_recordf(&app->macro_rec, "REORDERLAYER %ld %ld", (long)from, (long)to);
+                    amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app);
+                }
+            }
             break;
         case MID_LAYER_DOWN:
-            if (doc && aim_doc_move_layer(doc, doc->active_layer, doc->active_layer - 1)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            if (doc) {
+                int32_t from = doc->active_layer, to = from - 1;
+                if (aim_doc_move_layer(doc, from, to)) {
+                    if (app->macro_rec.active) aim_macro_recordf(&app->macro_rec, "REORDERLAYER %ld %ld", (long)from, (long)to);
+                    amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app);
+                }
+            }
             break;
         case MID_LAYER_MERGE:
             if (doc) {
                 amiga_busy_begin(app, NULL, "Merging layer down...");
-                if (aim_doc_merge_down(doc, doc->active_layer)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+                if (aim_doc_merge_down(doc, doc->active_layer)) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "MERGEDOWN");
+                    amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app);
+                }
                 amiga_busy_end(app, NULL);
             }
             break;
         case MID_LAYER_FLATTEN:
             if (doc) {
                 amiga_busy_begin(app, NULL, "Flattening image...");
-                if (aim_doc_flatten(doc)) { amiga_panels_sync_layers(app); amiga_canvas_redraw_all(app); }
+                if (aim_doc_flatten(doc)) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "FLATTEN");
+                    amiga_panels_sync_layers(app); amiga_canvas_redraw_all(app);
+                }
                 amiga_busy_end(app, NULL);
             }
             break;
         case MID_MASK_REVEAL:
-            if (doc && aim_doc_layer_add_mask(doc, doc->active_layer, false, 255)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            if (doc && aim_doc_layer_add_mask(doc, doc->active_layer, false, 255)) {
+                if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "ADDMASK WHITE");
+                amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app);
+            }
             break;
         case MID_MASK_FROM_SEL:
-            if (doc && aim_doc_layer_add_mask(doc, doc->active_layer, true, 255)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            if (doc && aim_doc_layer_add_mask(doc, doc->active_layer, true, 255)) {
+                if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "ADDMASK SELECTION");
+                amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app);
+            }
             break;
         case MID_MASK_TOGGLE:
             if (doc) {
@@ -1272,6 +1355,7 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                 AimLayer *l = aim_doc_active_layer(doc);
                 if (l && l->mask) {
                     aim_doc_layer_set_editing_mask(doc, doc->active_layer, !l->editing_mask);
+                    if (app->macro_rec.active) aim_macro_recordf(&app->macro_rec, "EDITMASK %d", l->editing_mask ? 1 : 0);
                     amiga_panels_sync_layers(app);
                 }
             }
@@ -1280,10 +1364,16 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             if (doc && aim_doc_layer_invert_mask(doc, doc->active_layer)) amiga_canvas_flush_dirty(app);
             break;
         case MID_MASK_APPLY:
-            if (doc && aim_doc_layer_apply_mask(doc, doc->active_layer)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            if (doc && aim_doc_layer_apply_mask(doc, doc->active_layer)) {
+                if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "APPLYMASK");
+                amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app);
+            }
             break;
         case MID_MASK_DELETE:
-            if (doc && aim_doc_layer_remove_mask(doc, doc->active_layer)) { amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app); }
+            if (doc && aim_doc_layer_remove_mask(doc, doc->active_layer)) {
+                if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "DELETEMASK");
+                amiga_panels_sync_layers(app); amiga_canvas_flush_dirty(app);
+            }
             break;
         case MID_LAYER_CROP_IMG:
             if (doc && aim_transform_crop_layer_to_image(doc, doc->active_layer)) {
@@ -1316,10 +1406,16 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
 
         case MID_XFM_FLIP_H:
-            if (doc && aim_transform_flip_layer(doc, doc->active_layer, true, false)) amiga_canvas_flush_dirty(app);
+            if (doc && aim_transform_flip_layer(doc, doc->active_layer, true, false)) {
+                if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "FLIP H");
+                amiga_canvas_flush_dirty(app);
+            }
             break;
         case MID_XFM_FLIP_V:
-            if (doc && aim_transform_flip_layer(doc, doc->active_layer, false, true)) amiga_canvas_flush_dirty(app);
+            if (doc && aim_transform_flip_layer(doc, doc->active_layer, false, true)) {
+                if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "FLIP V");
+                amiga_canvas_flush_dirty(app);
+            }
             break;
         case MID_XFM_ROT_DLG:
             amiga_dialog_rotate_layer(app);
@@ -1328,6 +1424,7 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             if (doc) {
                 amiga_busy_begin(app, NULL, "Rotating 90 CW...");
                 if (aim_transform_rotate_90(doc, true)) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "ROTATE 90");
                     amiga_canvas_sync_scrollbars(app);
                     amiga_canvas_update_title(app);
                     amiga_canvas_redraw_all(app);
@@ -1339,6 +1436,7 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             if (doc) {
                 amiga_busy_begin(app, NULL, "Rotating 90 CCW...");
                 if (aim_transform_rotate_90(doc, false)) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "ROTATE -90");
                     amiga_canvas_sync_scrollbars(app);
                     amiga_canvas_update_title(app);
                     amiga_canvas_redraw_all(app);
@@ -1349,7 +1447,10 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_XFM_ROT_180:
             if (doc) {
                 amiga_busy_begin(app, NULL, "Rotating 180...");
-                if (aim_transform_rotate_180(doc)) amiga_canvas_redraw_all(app);
+                if (aim_transform_rotate_180(doc)) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "ROTATE 180");
+                    amiga_canvas_redraw_all(app);
+                }
                 amiga_busy_end(app, NULL);
             }
             break;
@@ -1494,28 +1595,40 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_FLT_EDGE:
             if (doc) {
                 amiga_busy_begin(app, NULL, "Edge Detect...");
-                if (aim_filter_edge_detect(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                if (aim_filter_edge_detect(doc)) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "EDGEDETECT");
+                    amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app);
+                }
                 amiga_busy_end(app, NULL);
             }
             break;
         case MID_FLT_EMBOSS:
             if (doc) {
                 amiga_busy_begin(app, NULL, "Emboss...");
-                if (aim_filter_emboss(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                if (aim_filter_emboss(doc)) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "EMBOSS");
+                    amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app);
+                }
                 amiga_busy_end(app, NULL);
             }
             break;
         case MID_FLT_GRAYSCALE:
             if (doc) {
                 amiga_busy_begin(app, NULL, "Grayscale...");
-                if (aim_filter_grayscale(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                if (aim_filter_grayscale(doc)) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "GRAYSCALE");
+                    amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app);
+                }
                 amiga_busy_end(app, NULL);
             }
             break;
         case MID_FLT_INVERT:
             if (doc) {
                 amiga_busy_begin(app, NULL, "Invert...");
-                if (aim_filter_invert(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                if (aim_filter_invert(doc)) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "INVERT");
+                    amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app);
+                }
                 amiga_busy_end(app, NULL);
             }
             break;
@@ -1540,21 +1653,30 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_FLT_AUTO_LEVELS:
             if (doc) {
                 amiga_busy_begin(app, NULL, "Auto Levels...");
-                if (aim_filter_auto_levels(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                if (aim_filter_auto_levels(doc)) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "AUTOLEVELS");
+                    amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app);
+                }
                 amiga_busy_end(app, NULL);
             }
             break;
         case MID_FLT_AUTO_CONTRAST:
             if (doc) {
                 amiga_busy_begin(app, NULL, "Auto Contrast...");
-                if (aim_filter_auto_contrast(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                if (aim_filter_auto_contrast(doc)) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "AUTOCONTRAST");
+                    amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app);
+                }
                 amiga_busy_end(app, NULL);
             }
             break;
         case MID_FLT_AUTO_WB:
             if (doc) {
                 amiga_busy_begin(app, NULL, "Auto White Balance...");
-                if (aim_filter_auto_white_balance(doc)) { amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app); }
+                if (aim_filter_auto_white_balance(doc)) {
+                    if (app->macro_rec.active) aim_macro_record(&app->macro_rec, "AUTOWB");
+                    amiga_canvas_flush_dirty(app); amiga_panels_draw_layers(app);
+                }
                 amiga_busy_end(app, NULL);
             }
             break;
@@ -1654,6 +1776,43 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                                        FALSE, "Scripts/", path, sizeof(path))) {
                 launch_arexx_script_async(app, path, FALSE);
             }
+            break;
+        case MID_AREXX_RECORD:
+            if (app->macro_rec.active) {
+                uint32_t steps = app->macro_rec.step_count;
+                char saved_path[256];
+                snprintf(saved_path, sizeof(saved_path), "%.255s", app->macro_rec.path);
+                aim_macro_stop(&app->macro_rec);
+                amiga_canvas_update_title(app);
+                amiga_menus_rebuild_recent(app);
+                char rmsg[420];
+                snprintf(rmsg, sizeof(rmsg),
+                         "Saved ARexx macro (%lu recorded step%s):\n%.200s\n\n"
+                         "Use ARexx -> Run ARexx Script... or Batch Process...\n"
+                         "to replay it anytime.",
+                         (unsigned long)steps, steps == 1U ? "" : "s", saved_path);
+                amiga_show_message(app, "Macro Recording Saved", rmsg);
+            } else {
+                if (amiga_asl_request_file(app, "Record ARexx Macro (.rexx)",
+                                           TRUE, "Scripts/MyMacro.rexx", path, sizeof(path))) {
+                    if (aim_macro_start(&app->macro_rec, path)) {
+                        amiga_canvas_update_title(app);
+                        amiga_menus_rebuild_recent(app);
+                        char rmsg[420];
+                        snprintf(rmsg, sizeof(rmsg),
+                                 "Recording interactive actions to:\n%.200s\n\n"
+                                 "Select ARexx -> Stop Recording Macro when finished.",
+                                 path);
+                        amiga_show_message(app, "Macro Recorder Active", rmsg);
+                    } else {
+                        amiga_show_message(app, "Macro Recorder Error",
+                                           "Could not create macro .rexx file at chosen path.");
+                    }
+                }
+            }
+            break;
+        case MID_AREXX_BATCH_PROC:
+            amiga_dialog_batch_process(app);
             break;
         case MID_AREXX_RESCAN:
             amiga_menus_rebuild_recent(app);
@@ -1793,6 +1952,9 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
         }
 
-        menu_number = item->NextSelect;
+        /* If the menu handler rebuilt app->menu_strip (e.g. Record Macro, Rescan,
+         * Recent Files), stop iterating because `item` was freed with the old strip! */
+        if (app->menu_strip != orig_strip) break;
+        menu_number = next_select;
     }
 }

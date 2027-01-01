@@ -287,6 +287,8 @@ enum {
     MID_ENG_INFO,
 
     MID_AREXX_RUN,
+    MID_AREXX_RECORD,
+    MID_AREXX_BATCH_PROC,
     MID_AREXX_RESCAN,
     MID_AREXX_SCRIPT_BASE = 1000,
     MID_AREXX_SCRIPT_MAX  = 1024
@@ -368,6 +370,7 @@ typedef struct AmigaApp {
     struct MsgPort *rexx_port;
     char rexx_port_name[16];
     AimScriptCtx script_ctx;
+    AimMacroRecorder macro_rec;
 
     /* Multi-Document MDI slots (active slot mirrored into win_canvas & editor.doc) */
     AmigaDocSlot docs[AIM_MAX_DOCS];
@@ -562,6 +565,8 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number);
 void amiga_show_message(AmigaApp *app, const char *title, const char *body);
 BOOL amiga_asl_request_file(AmigaApp *app, const char *title, BOOL save_mode,
                             const char *def_file, char *out_path, size_t out_sz);
+BOOL amiga_asl_request_drawer(AmigaApp *app, const char *title,
+                              const char *def_drawer, char *out_path, size_t out_sz);
 BOOL amiga_asl_request_font(AmigaApp *app, char *font_name, size_t name_sz,
                             int32_t *font_size);
 
@@ -634,6 +639,8 @@ void amiga_dialog_tile_offset(AmigaApp *app);
 void amiga_dialog_clouds(AmigaApp *app);
 void amiga_dialog_free_transform(AmigaApp *app);
 void amiga_dialog_export_options(AmigaApp *app, AimFileFormat fmt);
+BOOL amiga_dialog_configure_export_options(AmigaApp *app, AimFileFormat fmt);
+void amiga_dialog_batch_process(AmigaApp *app);
 BOOL amiga_dialog_palette_editor(AmigaApp *app);
 
 /* amiga_text.c */

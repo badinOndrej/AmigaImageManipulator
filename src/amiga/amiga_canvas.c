@@ -37,6 +37,7 @@ static void update_slot_title(AmigaApp *app, int32_t slot_idx) {
     AimLayer *act = aim_doc_active_layer(doc);
     const char *target = doc->quick_mask ? " [QUICK MASK]"
                          : ((act && act->editing_mask && act->mask) ? " [MASK]" : "");
+    const char *rec_tag = app->macro_rec.active ? " [REC]" : "";
 
     if (slot_idx == app->active_doc_slot &&
         app->editor.active_tool == AIM_TOOL_CROP && app->editor.crop_has_rect) {
@@ -46,11 +47,11 @@ static void update_slot_title(AmigaApp *app, int32_t slot_idx) {
                  (long)app->editor.crop_rect.w, (long)app->editor.crop_rect.h);
     } else {
         snprintf(s->title, sizeof(s->title),
-                 "AIM: %.33s%s (%ldx%ld) %ld%% | %s | %s%s",
+                 "AIM: %.30s%s (%ldx%ld) %ld%% | %s | %s%s%s",
                  doc->filename, doc->modified ? "*" : "",
                  (long)doc->width, (long)doc->height,
                  (long)z, ops->is_fpu ? "FPU" : "INT",
-                 aim_tool_name(app->editor.active_tool), target);
+                 aim_tool_name(app->editor.active_tool), target, rec_tag);
     }
     SetWindowTitles(s->win, (STRPTR)s->title, (STRPTR)~0);
 }

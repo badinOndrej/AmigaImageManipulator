@@ -680,6 +680,13 @@ Use @{b}OPTIONS RESULTS@{ub} in your scripts whenever reading query commands.
  @{b}*.rexx@{ub} files at startup so your custom scripts appear directly in the
  @{b}ARexx@{ub} menu without recompiling:
   * @{b}Run ARexx Script...@{ub}   -- Pick and launch any custom .rexx script.
+  * @{b}Record Macro...@{ub}       -- Record interactive tools, layers, filters &
+                             transforms directly to a readable .rexx file
+                             (shows @{b}[REC]@{ub} in title bar until stopped).
+  * @{b}Batch Process...@{ub}      -- Interactive batch converter & macro processor
+                             with Input/Output drawers, {name}/{num}/{ext}
+                             pattern, target format/options, progress bar
+                             and Cancel button.
   * @{b}Rescan Scripts@{ub}        -- Refresh the ARexx menu after adding scripts.
   * @{b}BatchResize.rexx@{ub}      -- Batch-resize a drawer to 320x256 PNGs.
   * @{b}ConvertToHAM8.rexx@{ub}    -- Export active doc to HAM8, Indexed ILBM & PNG.

@@ -70,4 +70,49 @@ void aim_script_end_batch(AimScriptCtx *ctx);
 /* Single-token uppercase blend name for script queries (no spaces). */
 const char *aim_script_blend_name(AimBlendMode mode);
 
+/* ---------- ARexx Macro Recorder (Module 2) ---------- */
+
+typedef struct AimMacroRecorder {
+    bool          active;
+    char          path[256];
+    void         *fp_opaque;      /* FILE* internally in aim_script.c */
+    uint32_t      step_count;
+    bool          has_last_fg;
+    AimPixel      last_fg;
+    bool          has_last_bg;
+    AimPixel      last_bg;
+    bool          has_last_brush;
+    int32_t       last_brush_diam;
+    uint8_t       last_brush_hard;
+    uint8_t       last_brush_opac;
+    AimBrushShape last_brush_shape;
+    int32_t       last_brush_spacing;
+    int32_t       last_brush_rot;
+} AimMacroRecorder;
+
+void aim_macro_init(AimMacroRecorder *rec);
+bool aim_macro_start(AimMacroRecorder *rec, const char *path);
+bool aim_macro_stop(AimMacroRecorder *rec);
+void aim_macro_record(AimMacroRecorder *rec, const char *cmd);
+void aim_macro_recordf(AimMacroRecorder *rec, const char *fmt, ...);
+void aim_macro_sync_fg(AimMacroRecorder *rec, AimPixel fg);
+void aim_macro_sync_bg(AimMacroRecorder *rec, AimPixel bg);
+void aim_macro_sync_brush(AimMacroRecorder *rec, const AimBrush *brush);
+
+/* ---------- Batch Macro Replay & Filename Pattern Helper (Module 2) ---------- */
+
+/* Execute AIM commands from a .rexx macro file directly through aim_script_exec().
+ * Skips ARexx comments, blank lines, and standard ARexx control boilerplate.
+ * Returns number of executed commands, or -1 if file could not be opened. */
+int32_t aim_script_run_rexx_file(AimScriptCtx *ctx, const char *script_path,
+                                 int32_t *out_errors);
+
+/* Format batch output filename using pattern tokens: {name}, {num} (3-digit), {ext}. */
+void aim_batch_format_output_name(const char *pattern, const char *src_basename,
+                                  int32_t index_1based, const char *ext,
+                                  char *out_buf, size_t out_sz);
+
+/* Canonical lowercase extension for an AimFileFormat ("png", "jpg", "iff", ...). */
+const char *aim_batch_format_ext(AimFileFormat fmt);
+
 #endif /* AIM_SCRIPT_H */

@@ -12,6 +12,7 @@
 #include "aim_widgets.h"
 
 #include <ctype.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2301,4 +2302,335 @@ AimScriptStatus aim_script_exec(AimScriptCtx *ctx, const char *cmdline,
     }
 
     return AIM_SCRIPT_WARN;
+}
+
+/* =========================================================================
+ * Module 2: ARexx Macro Recorder & Batch Macro File Replay Engine
+ * ========================================================================= */
+
+static const char *script_brush_shape_token(AimBrushShape s) {
+    switch (s) {
+        case AIM_BRUSH_ROUND:       return "ROUND";
+        case AIM_BRUSH_CALLIGRAPHY: return "CALLIGRAPHY";
+        case AIM_BRUSH_SQUARE:      return "SQUARE";
+        case AIM_BRUSH_CHALK:       return "CHALK";
+        case AIM_BRUSH_STAR:        return "STAR";
+        case AIM_BRUSH_SPLATTER:    return "SPLATTER";
+        case AIM_BRUSH_CUSTOM:      return "CUSTOM";
+        default:                    return "ROUND";
+    }
+}
+
+void aim_macro_init(AimMacroRecorder *rec) {
+    if (!rec) return;
+    memset(rec, 0, sizeof(*rec));
+}
+
+bool aim_macro_start(AimMacroRecorder *rec, const char *path) {
+    if (!rec || !path || !path[0]) return false;
+    if (rec->active) aim_macro_stop(rec);
+    aim_macro_init(rec);
+
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return false;
+
+    rec->fp_opaque = fp;
+    rec->active = true;
+    snprintf(rec->path, sizeof(rec->path), "%.255s", path);
+
+    fprintf(fp,
+            "/* AIM Recorded ARexx Macro\n"
+            " * Replay via ARexx -> Run ARexx Script... or ARexx -> Batch Process...\n"
+            " */\n"
+            "OPTIONS RESULTS\n"
+            "PARSE UPPER ARG portname .\n"
+            "IF portname = '' THEN portname = 'AIM.1'\n"
+            "IF ~SHOW('P', portname) THEN DO\n"
+            "   SAY 'Error: AIM ARexx port' portname 'is not open.'\n"
+            "   EXIT 10\n"
+            "END\n"
+            "ADDRESS VALUE portname\n"
+            "'BATCH ON'\n");
+    fflush(fp);
+    return true;
+}
+
+void aim_macro_record(AimMacroRecorder *rec, const char *cmd) {
+    if (!rec || !rec->active || !rec->fp_opaque || !cmd || !cmd[0]) return;
+    FILE *fp = (FILE *)rec->fp_opaque;
+    fputc('\'', fp);
+    for (const char *s = cmd; *s; s++) {
+        if (*s == '\r' || *s == '\n') continue;
+        if (*s == '\'') {
+            fputc('\'', fp);
+            fputc('\'', fp);
+        } else {
+            fputc(*s, fp);
+        }
+    }
+    fputs("'\n", fp);
+    fflush(fp);
+    rec->step_count++;
+}
+
+void aim_macro_recordf(AimMacroRecorder *rec, const char *fmt, ...) {
+    if (!rec || !rec->active || !fmt) return;
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    aim_macro_record(rec, buf);
+}
+
+void aim_macro_sync_fg(AimMacroRecorder *rec, AimPixel fg) {
+    if (!rec || !rec->active) return;
+    if (rec->has_last_fg &&
+        rec->last_fg.r == fg.r && rec->last_fg.g == fg.g &&
+        rec->last_fg.b == fg.b && rec->last_fg.a == fg.a) {
+        return;
+    }
+    rec->last_fg = fg;
+    rec->has_last_fg = true;
+    if (fg.a == 255) {
+        aim_macro_recordf(rec, "SETFG #%02X%02X%02X",
+                          (unsigned)fg.r, (unsigned)fg.g, (unsigned)fg.b);
+    } else {
+        aim_macro_recordf(rec, "SETFG #%02X%02X%02X%02X",
+                          (unsigned)fg.r, (unsigned)fg.g, (unsigned)fg.b, (unsigned)fg.a);
+    }
+}
+
+void aim_macro_sync_bg(AimMacroRecorder *rec, AimPixel bg) {
+    if (!rec || !rec->active) return;
+    if (rec->has_last_bg &&
+        rec->last_bg.r == bg.r && rec->last_bg.g == bg.g &&
+        rec->last_bg.b == bg.b && rec->last_bg.a == bg.a) {
+        return;
+    }
+    rec->last_bg = bg;
+    rec->has_last_bg = true;
+    if (bg.a == 255) {
+        aim_macro_recordf(rec, "SETBG #%02X%02X%02X",
+                          (unsigned)bg.r, (unsigned)bg.g, (unsigned)bg.b);
+    } else {
+        aim_macro_recordf(rec, "SETBG #%02X%02X%02X%02X",
+                          (unsigned)bg.r, (unsigned)bg.g, (unsigned)bg.b, (unsigned)bg.a);
+    }
+}
+
+void aim_macro_sync_brush(AimMacroRecorder *rec, const AimBrush *brush) {
+    if (!rec || !rec->active || !brush) return;
+    if (rec->has_last_brush &&
+        rec->last_brush_diam == brush->diameter &&
+        rec->last_brush_hard == brush->hardness &&
+        rec->last_brush_opac == brush->opacity &&
+        rec->last_brush_shape == brush->shape &&
+        rec->last_brush_spacing == brush->spacing_pct &&
+        rec->last_brush_rot == brush->rotation_deg) {
+        return;
+    }
+    rec->has_last_brush     = true;
+    rec->last_brush_diam    = brush->diameter;
+    rec->last_brush_hard    = brush->hardness;
+    rec->last_brush_opac    = brush->opacity;
+    rec->last_brush_shape   = brush->shape;
+    rec->last_brush_spacing = brush->spacing_pct;
+    rec->last_brush_rot     = brush->rotation_deg;
+    aim_macro_recordf(rec, "SETBRUSH %ld %u %u %s %ld %ld",
+                      (long)brush->diameter,
+                      (unsigned)brush->hardness,
+                      (unsigned)brush->opacity,
+                      script_brush_shape_token(brush->shape),
+                      (long)brush->spacing_pct,
+                      (long)brush->rotation_deg);
+}
+
+bool aim_macro_stop(AimMacroRecorder *rec) {
+    if (!rec || !rec->active) return false;
+    FILE *fp = (FILE *)rec->fp_opaque;
+    if (fp) {
+        fprintf(fp, "'BATCH OFF'\nEXIT 0\n");
+        fclose(fp);
+    }
+    rec->fp_opaque = NULL;
+    rec->active = false;
+    return true;
+}
+
+static bool is_rexx_boilerplate_verb(const char *verb) {
+    static const char *skip[] = {
+        "OPTIONS", "PARSE", "IF", "THEN", "ELSE", "END", "DO", "ADDRESS",
+        "SAY", "EXIT", "PULL", "CALL", "RETURN", "SIGNAL", "PROCEDURE",
+        "ITERATE", "LEAVE", "DROP", "NOP", "TRACE", "BATCH", "QUIT"
+    };
+    for (size_t i = 0; i < sizeof(skip) / sizeof(skip[0]); i++) {
+        if (cmd_eq(verb, skip[i])) return true;
+    }
+    return false;
+}
+
+int32_t aim_script_run_rexx_file(AimScriptCtx *ctx, const char *script_path,
+                                 int32_t *out_errors) {
+    if (out_errors) *out_errors = 0;
+    if (!ctx || !script_path || !script_path[0]) return -1;
+
+    FILE *fp = fopen(script_path, "rb");
+    if (!fp) return -1;
+
+    char line[512];
+    char cmd[512];
+    char verb[40];
+    char res[256];
+    int32_t executed = 0;
+    int32_t errors = 0;
+    int comment_depth = 0;
+
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        /* Strip ARexx nested comments and trailing CR/LF */
+        size_t out_n = 0;
+        bool in_sq = false, in_dq = false;
+        for (size_t i = 0; line[i]; i++) {
+            char c = line[i];
+            if (c == '\r' || c == '\n') break;
+            if (!in_sq && !in_dq && c == '/' && line[i + 1] == '*') {
+                comment_depth++;
+                i++;
+                continue;
+            }
+            if (comment_depth > 0) {
+                if (c == '*' && line[i + 1] == '/') {
+                    comment_depth--;
+                    i++;
+                }
+                continue;
+            }
+            if (c == '\'' && !in_dq) in_sq = !in_sq;
+            else if (c == '"' && !in_sq) in_dq = !in_dq;
+            if (out_n + 1 < sizeof(cmd)) cmd[out_n++] = c;
+        }
+        cmd[out_n] = '\0';
+
+        /* Trim leading/trailing whitespace */
+        char *s = cmd;
+        while (*s == ' ' || *s == '\t') s++;
+        size_t len = strlen(s);
+        while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t')) s[--len] = '\0';
+        if (len == 0) continue;
+
+        /* Skip ARexx labels (ending with ':') and variable assignments ('x = ...') */
+        if (s[len - 1] == ':') continue;
+
+        /* Unquote single- or double-quoted ARexx host command string */
+        char unquoted[512];
+        const char *exec_str = s;
+        if ((s[0] == '\'' && s[len - 1] == '\'' && len >= 2) ||
+            (s[0] == '"'  && s[len - 1] == '"'  && len >= 2)) {
+            char q = s[0];
+            size_t u = 0;
+            for (size_t i = 1; i + 1 < len && u + 1 < sizeof(unquoted); i++) {
+                if (s[i] == q && i + 2 < len && s[i + 1] == q) {
+                    unquoted[u++] = q;
+                    i++;
+                } else {
+                    unquoted[u++] = s[i];
+                }
+            }
+            unquoted[u] = '\0';
+            exec_str = unquoted;
+        } else {
+            /* Unquoted line: skip ARexx variable assignments like `portname = 'AIM.1'` */
+            const char *eq = strchr(s, '=');
+            const char *sp = strchr(s, ' ');
+            if (eq && (!sp || eq < sp || (sp[1] == '='))) continue;
+            next_token(s, verb, sizeof(verb));
+            if (!verb[0] || is_rexx_boilerplate_verb(verb)) continue;
+        }
+
+        next_token(exec_str, verb, sizeof(verb));
+        if (!verb[0] || is_rexx_boilerplate_verb(verb)) continue;
+
+        AimScriptStatus st = aim_script_exec(ctx, exec_str, res, sizeof(res));
+        if (st == AIM_SCRIPT_OK) {
+            executed++;
+        } else if (st == AIM_SCRIPT_ERROR) {
+            errors++;
+        }
+    }
+
+    fclose(fp);
+    if (out_errors) *out_errors = errors;
+    return executed;
+}
+
+const char *aim_batch_format_ext(AimFileFormat fmt) {
+    switch (fmt) {
+        case AIM_FMT_PNG:      return "png";
+        case AIM_FMT_JPEG:     return "jpg";
+        case AIM_FMT_TIFF:     return "tif";
+        case AIM_FMT_GIF:      return "gif";
+        case AIM_FMT_ILBM24:   return "iff";
+        case AIM_FMT_ILBM_IDX: return "iff";
+        case AIM_FMT_HAM8:     return "iff";
+        case AIM_FMT_HAM6:     return "iff";
+        case AIM_FMT_EHB:      return "iff";
+        case AIM_FMT_TGA:      return "tga";
+        case AIM_FMT_BMP:      return "bmp";
+        case AIM_FMT_PPM:      return "ppm";
+        case AIM_FMT_PSD:      return "psd";
+        case AIM_FMT_AIM:      return "aim";
+        default:               return "png";
+    }
+}
+
+void aim_batch_format_output_name(const char *pattern, const char *src_basename,
+                                  int32_t index_1based, const char *ext,
+                                  char *out_buf, size_t out_sz) {
+    if (!out_buf || out_sz == 0) return;
+    out_buf[0] = '\0';
+    if (!src_basename) src_basename = "image";
+    if (!ext || !ext[0]) ext = "png";
+    if (!pattern || !pattern[0]) pattern = "{name}_batch.{ext}";
+
+    /* Strip directory prefix and extension from src_basename */
+    const char *base = src_basename;
+    const char *sl = strrchr(base, '/');
+    if (sl) base = sl + 1;
+    const char *cl = strrchr(base, ':');
+    if (cl) base = cl + 1;
+
+    char stem[128];
+    snprintf(stem, sizeof(stem), "%.127s", base);
+    char *dot = strrchr(stem, '.');
+    if (dot && dot != stem) *dot = '\0';
+
+    char num_str[16];
+    snprintf(num_str, sizeof(num_str), "%03ld", (long)(index_1based > 0 ? index_1based : 1));
+
+    size_t o = 0;
+    bool used_ext = false;
+    for (const char *p = pattern; *p && o + 1 < out_sz; ) {
+        if (strncmp(p, "{name}", 6) == 0) {
+            for (const char *k = stem; *k && o + 1 < out_sz; k++) out_buf[o++] = *k;
+            p += 6;
+        } else if (strncmp(p, "{num}", 5) == 0) {
+            for (const char *k = num_str; *k && o + 1 < out_sz; k++) out_buf[o++] = *k;
+            p += 5;
+        } else if (strncmp(p, "{ext}", 5) == 0) {
+            for (const char *k = ext; *k && o + 1 < out_sz; k++) out_buf[o++] = *k;
+            used_ext = true;
+            p += 5;
+        } else {
+            out_buf[o++] = *p++;
+        }
+    }
+    out_buf[o] = '\0';
+
+    /* If pattern had no {ext} and no dot extension, append .<ext> */
+    if (!used_ext && !strchr(out_buf, '.')) {
+        size_t cur = strlen(out_buf);
+        if (cur + 1 + strlen(ext) < out_sz) {
+            snprintf(out_buf + cur, out_sz - cur, ".%s", ext);
+        }
+    }
 }

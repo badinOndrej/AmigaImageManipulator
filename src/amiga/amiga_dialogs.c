@@ -10,10 +10,12 @@
 #include "amiga_app.h"
 
 #include <proto/exec.h>
+#include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
 #include <proto/gadtools.h>
 #include <proto/cybergraphics.h>
+#include <dos/dos.h>
 #include <cybergraphx/cybergraphics.h>
 #include <stdlib.h>
 #include <string.h>
@@ -559,6 +561,118 @@ static void apply_filter_kind(AmigaApp *app, AimDocument *doc, FilterDlgKind kin
     case FDLG_TILE_OFFSET:    aim_filter_tile_offset(doc, vals[0], vals[1], mode_flag == 0); break;
     case FDLG_CLOUDS:         aim_filter_clouds(doc, vals[0], vals[1], vals[2],
                                                 app->editor.fg_color, app->editor.bg_color, mode_flag); break;
+    }
+}
+
+static void record_filter_kind(AmigaApp *app, FilterDlgKind kind,
+                               const int32_t vals[3], int32_t mode_flag,
+                               int32_t pivot_x, int32_t pivot_y) {
+    if (!app || !app->macro_rec.active) return;
+    AimMacroRecorder *r = &app->macro_rec;
+    switch (kind) {
+    case FDLG_BLUR:
+        aim_macro_recordf(r, "BLUR %ld.%d", (long)(vals[0] / 2), (vals[0] & 1) ? 5 : 0);
+        break;
+    case FDLG_BC:
+        aim_macro_recordf(r, "BC %ld %ld", (long)vals[0], (long)vals[1]);
+        break;
+    case FDLG_HSL:
+        aim_macro_recordf(r, "HSL %ld %ld %ld", (long)vals[0], (long)vals[1], (long)vals[2]);
+        break;
+    case FDLG_SHARPEN:
+        aim_macro_recordf(r, "SHARPEN %ld", (long)vals[0]);
+        break;
+    case FDLG_UNSHARP:
+        aim_macro_recordf(r, "UNSHARPMASK %ld.%d %ld %ld",
+                          (long)(vals[0] / 2), (vals[0] & 1) ? 5 : 0, (long)vals[1], (long)vals[2]);
+        break;
+    case FDLG_MOTION_BLUR:
+        aim_macro_recordf(r, "MOTIONBLUR %ld %ld", (long)vals[0], (long)vals[1]);
+        break;
+    case FDLG_RADIAL_BLUR:
+        aim_macro_recordf(r, "RADIALBLUR %ld %s %ld %ld",
+                          (long)vals[0], mode_flag ? "ZOOM" : "SPIN", (long)pivot_x, (long)pivot_y);
+        break;
+    case FDLG_TWIRL:
+        aim_macro_recordf(r, "TWIRL %ld %ld %ld", (long)vals[0], (long)pivot_x, (long)pivot_y);
+        break;
+    case FDLG_WAVE:
+        aim_macro_recordf(r, "WAVE %ld %ld", (long)vals[0], (long)vals[1]);
+        break;
+    case FDLG_PINCH:
+        aim_macro_recordf(r, "PINCH %ld %ld %ld", (long)vals[0], (long)pivot_x, (long)pivot_y);
+        break;
+    case FDLG_RIPPLE:
+        aim_macro_recordf(r, "RIPPLE %ld %ld %ld %ld",
+                          (long)vals[0], (long)vals[1], (long)pivot_x, (long)pivot_y);
+        break;
+    case FDLG_SHEAR:
+        aim_macro_recordf(r, "SHEAR %ld %ld %ld %ld",
+                          (long)vals[0], (long)vals[1], (long)pivot_x, (long)pivot_y);
+        break;
+    case FDLG_PIXELATE:
+        aim_macro_recordf(r, "PIXELATE %ld", (long)vals[0]);
+        break;
+    case FDLG_LENS_FLARE:
+        aim_macro_recordf(r, "LENSFLARE %ld %ld %ld %ld",
+                          (long)pivot_x, (long)pivot_y, (long)vals[0], (long)vals[1]);
+        break;
+    case FDLG_NOISE:
+        aim_macro_recordf(r, "NOISE %ld%s%s", (long)vals[0],
+                          (mode_flag & 1) ? " MONO" : "",
+                          (mode_flag & 2) ? " GAUSS" : "");
+        break;
+    case FDLG_BEVEL: {
+        static const char *bstyle[3] = { "INNER", "OUTER", "EMBOSS" };
+        int si = (mode_flag >= 0 && mode_flag <= 2) ? mode_flag : 0;
+        aim_macro_recordf(r, "BEVEL %ld %ld %ld %s",
+                          (long)vals[0], (long)vals[1], (long)vals[2], bstyle[si]);
+        break;
+    }
+    case FDLG_THRESHOLD:
+        aim_macro_recordf(r, "THRESHOLD %ld", (long)vals[0]);
+        break;
+    case FDLG_POSTERIZE:
+        aim_macro_recordf(r, "POSTERIZE %ld", (long)vals[0]);
+        break;
+    case FDLG_LENS_BLUR:
+        aim_macro_recordf(r, "LENSBLUR %ld %ld %ld", (long)vals[0], (long)vals[1], (long)vals[2]);
+        break;
+    case FDLG_SELECTIVE_BLUR:
+        aim_macro_recordf(r, "SELECTIVEBLUR %ld %ld", (long)vals[0], (long)vals[1]);
+        break;
+    case FDLG_MEDIAN:
+        aim_macro_recordf(r, "MEDIAN %ld %ld", (long)vals[0], (long)vals[1]);
+        break;
+    case FDLG_VIGNETTE:
+        aim_macro_recordf(r, "VIGNETTE %ld %ld %ld %ld",
+                          (long)vals[0], (long)vals[1], (long)pivot_x, (long)pivot_y);
+        break;
+    case FDLG_CHROMATIC:
+        aim_macro_recordf(r, "CHROMATIC %ld %ld %ld", (long)vals[0], (long)pivot_x, (long)pivot_y);
+        break;
+    case FDLG_HALFTONE: {
+        static const char *hmode[3] = { "BW", "COLOR", "BAYER" };
+        int hi = (mode_flag >= 0 && mode_flag <= 2) ? mode_flag : 0;
+        aim_macro_recordf(r, "HALFTONE %ld %ld %s", (long)vals[0], (long)vals[1], hmode[hi]);
+        break;
+    }
+    case FDLG_OIL_PAINT:
+        aim_macro_recordf(r, "OILPAINT %ld %ld", (long)vals[0], (long)vals[1]);
+        break;
+    case FDLG_TILE_OFFSET:
+        aim_macro_recordf(r, "TILEOFFSET %ld %ld %s",
+                          (long)vals[0], (long)vals[1], mode_flag == 0 ? "WRAP" : "CLEAR");
+        break;
+    case FDLG_CLOUDS: {
+        static const char *cmode[3] = { "CLOUDS", "PLASMA", "MARBLE" };
+        int ci = (mode_flag >= 0 && mode_flag <= 2) ? mode_flag : 0;
+        aim_macro_sync_fg(r, app->editor.fg_color);
+        aim_macro_sync_bg(r, app->editor.bg_color);
+        aim_macro_recordf(r, "CLOUDS %ld %ld %ld %s",
+                          (long)vals[0], (long)vals[1], (long)vals[2], cmode[ci]);
+        break;
+    }
     }
 }
 
@@ -1153,6 +1267,7 @@ static void run_slider_filter_dialog(AmigaApp *app, FilterDlgKind kind) {
     if (ok) {
         amiga_busy_begin(app, NULL, title);
         apply_filter_kind(app, doc, kind, vals, mode_flag, pivot_x, pivot_y);
+        record_filter_kind(app, kind, vals, mode_flag, pivot_x, pivot_y);
         amiga_panels_sync_layers(app);
         amiga_canvas_flush_dirty(app);
         amiga_busy_end(app, NULL);
@@ -1496,6 +1611,10 @@ void amiga_dialog_levels(AmigaApp *app) {
 
     if (ok) {
         aim_filter_levels(doc, (uint8_t)in_b, (uint8_t)in_w, gamma_x100, 0, 255);
+        if (app->macro_rec.active) {
+            aim_macro_recordf(&app->macro_rec, "LEVELS %ld %ld %ld 0 255",
+                              (long)in_b, (long)in_w, (long)gamma_x100);
+        }
         amiga_panels_sync_layers(app);
     }
     amiga_canvas_flush_dirty(app);
@@ -1764,6 +1883,9 @@ void amiga_dialog_rotate_layer(AmigaApp *app) {
     if (ok && angle_deg != 0) {
         amiga_busy_begin(app, NULL, "Rotating layer...");
         aim_transform_rotate_layer_free(doc, doc->active_layer, angle_deg * 10);
+        if (app->macro_rec.active) {
+            aim_macro_recordf(&app->macro_rec, "ROTATE %ld", (long)angle_deg);
+        }
         amiga_panels_sync_layers(app);
         amiga_canvas_flush_dirty(app);
         amiga_busy_end(app, NULL);
@@ -2019,6 +2141,9 @@ void amiga_dialog_scale_layer(AmigaApp *app) {
     if (ok && (cur_w != orig_w || cur_h != orig_h)) {
         amiga_busy_begin(app, NULL, "Scaling layer...");
         aim_transform_scale_layer(doc, doc->active_layer, cur_w, cur_h, bicubic != FALSE);
+        if (app->macro_rec.active) {
+            aim_macro_recordf(&app->macro_rec, "SCALELAYER %ld %ld", (long)cur_w, (long)cur_h);
+        }
         amiga_panels_sync_layers(app);
         amiga_canvas_flush_dirty(app);
         amiga_busy_end(app, NULL);
@@ -2215,6 +2340,10 @@ void amiga_dialog_resize_image(AmigaApp *app) {
         bool res = bicubic ? aim_transform_resize_image_bicubic(doc, cur_w, cur_h)
                            : aim_transform_resize_image(doc, cur_w, cur_h);
         if (res) {
+            if (app->macro_rec.active) {
+                aim_macro_recordf(&app->macro_rec, "RESIZE %ld %ld%s",
+                                  (long)cur_w, (long)cur_h, bicubic ? " BICUBIC" : "");
+            }
             amiga_panels_sync_layers(app);
             amiga_canvas_sync_scrollbars(app);
             amiga_canvas_update_title(app);
@@ -2405,6 +2534,11 @@ void amiga_dialog_color_to_alpha(AmigaApp *app) {
 
     if (ok) {
         aim_filter_color_to_alpha(doc, key_col, (uint8_t)trans_t, (uint8_t)opaq_t);
+        if (app->macro_rec.active) {
+            aim_macro_recordf(&app->macro_rec, "COLORTOALPHA %u %u %u %ld %ld",
+                              (unsigned)key_col.r, (unsigned)key_col.g, (unsigned)key_col.b,
+                              (long)trans_t, (long)opaq_t);
+        }
         amiga_panels_sync_layers(app);
     }
     amiga_canvas_flush_dirty(app);
@@ -2557,6 +2691,13 @@ void amiga_dialog_drop_shadow(AmigaApp *app) {
         AimPixel sh_col = use_fg ? app->editor.fg_color : aim_rgba(0, 0, 0, 255);
         uint8_t op = (uint8_t)((vals[3] * 255) / 100);
         aim_filter_drop_shadow(doc, vals[0], vals[1], vals[2] * 128, op, sh_col, new_layer != FALSE);
+        if (app->macro_rec.active) {
+            aim_macro_recordf(&app->macro_rec, "DROPSHADOW %ld %ld %ld.%d %u %u %u %u %s",
+                              (long)vals[0], (long)vals[1],
+                              (long)(vals[2] / 2), (vals[2] & 1) ? 5 : 0, (unsigned)op,
+                              (unsigned)sh_col.r, (unsigned)sh_col.g, (unsigned)sh_col.b,
+                              new_layer ? "NEWLAYER" : "INPLACE");
+        }
         amiga_panels_sync_layers(app);
         amiga_canvas_flush_dirty(app);
         amiga_busy_end(app, NULL);
@@ -3589,6 +3730,13 @@ void amiga_dialog_color_balance(AmigaApp *app) {
 
     if (ok) {
         aim_filter_color_balance(doc, &cb);
+        if (app->macro_rec.active) {
+            aim_macro_recordf(&app->macro_rec, "COLORBALANCE %ld %ld %ld %ld %ld %ld %ld %ld %ld %s",
+                              (long)cb.shadows[0], (long)cb.shadows[1], (long)cb.shadows[2],
+                              (long)cb.midtones[0], (long)cb.midtones[1], (long)cb.midtones[2],
+                              (long)cb.highlights[0], (long)cb.highlights[1], (long)cb.highlights[2],
+                              cb.preserve_luma ? "PRESERVE" : "NOLUMA");
+        }
         amiga_panels_draw_layers(app);
     }
     amiga_canvas_flush_dirty(app);
@@ -3775,6 +3923,13 @@ void amiga_dialog_channel_mixer(AmigaApp *app) {
 
     if (ok) {
         aim_filter_channel_mixer(doc, mix[0], mix[1], mix[2], mono != FALSE);
+        if (app->macro_rec.active) {
+            aim_macro_recordf(&app->macro_rec, "CHANNELMIXER %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld%s",
+                              (long)mix[0][0], (long)mix[0][1], (long)mix[0][2], (long)mix[0][3],
+                              (long)mix[1][0], (long)mix[1][1], (long)mix[1][2], (long)mix[1][3],
+                              (long)mix[2][0], (long)mix[2][1], (long)mix[2][2], (long)mix[2][3],
+                              mono ? " MONO" : "");
+        }
         amiga_panels_draw_layers(app);
     }
     amiga_canvas_flush_dirty(app);
@@ -3937,6 +4092,11 @@ void amiga_dialog_gradient_map(AmigaApp *app) {
 
     if (ok) {
         aim_filter_gradient_map(doc, &ramp, reverse != FALSE);
+        if (app->macro_rec.active) {
+            int32_t pidx = (src_idx >= 2 && src_idx - 2 < AIM_GRAD_PRESET_COUNT) ? (src_idx - 2) : 0;
+            aim_macro_recordf(&app->macro_rec, "GRADIENTMAP %ld%s",
+                              (long)pidx, reverse ? " REVERSE" : "");
+        }
         amiga_panels_draw_layers(app);
     }
     amiga_canvas_flush_dirty(app);
@@ -4466,6 +4626,13 @@ void amiga_dialog_free_transform(AmigaApp *app) {
     if (ok) {
         amiga_busy_begin(app, NULL, "Applying Free Transform...");
         aim_transform_quad_warp(doc, doc->active_layer, corners, true);
+        if (app->macro_rec.active) {
+            aim_macro_recordf(&app->macro_rec, "PERSPECTIVE %ld %ld %ld %ld %ld %ld %ld %ld BILINEAR",
+                              (long)corners[0].x, (long)corners[0].y,
+                              (long)corners[1].x, (long)corners[1].y,
+                              (long)corners[2].x, (long)corners[2].y,
+                              (long)corners[3].x, (long)corners[3].y);
+        }
         amiga_panels_sync_layers(app);
         amiga_canvas_flush_dirty(app);
         amiga_busy_end(app, NULL);
@@ -4821,36 +4988,33 @@ static void draw_export_options_dlg(struct Window *dlg, AimFileFormat fmt,
     }
 }
 
-void amiga_dialog_export_options(AmigaApp *app, AimFileFormat fmt) {
-    AimDocument *doc = app ? app->editor.doc : NULL;
-    if (!doc) return;
+BOOL amiga_dialog_configure_export_options(AmigaApp *app, AimFileFormat fmt) {
+    if (!app) return FALSE;
 
     AimExportOptions *o = &app->export_opts;
     g_opt_backup = *o;
 
     const char *title = amiga_loc_str(MSG_EXPORT_TITLE, "Export Options");
-    const char *def_file = "export.png";
-    const char *asl_title = "Export Image";
     int32_t body_h = 192;
 
     switch (fmt) {
     case AIM_FMT_JPEG:
-        title = "Export JPEG Options"; def_file = "export.jpg"; asl_title = "Export JPEG Image"; body_h = 192;
+        title = "Export JPEG Options"; body_h = 192;
         break;
     case AIM_FMT_PNG:
-        title = "Export PNG Options"; def_file = "export.png"; asl_title = "Export PNG Image"; body_h = 192;
+        title = "Export PNG Options"; body_h = 192;
         break;
     case AIM_FMT_TIFF:
-        title = "Export TIFF Options"; def_file = "export.tif"; asl_title = "Export TIFF Image"; body_h = 158;
+        title = "Export TIFF Options"; body_h = 158;
         break;
     case AIM_FMT_GIF:
-        title = "Export GIF89a Options"; def_file = "export.gif"; asl_title = "Export GIF Image"; body_h = 178;
+        title = "Export GIF89a Options"; body_h = 178;
         break;
     case AIM_FMT_ILBM_IDX:
-        title = "Export Indexed IFF-ILBM"; def_file = "export_idx.iff"; asl_title = "Export Indexed IFF-ILBM"; body_h = 178;
+        title = "Export Indexed IFF-ILBM"; body_h = 178;
         break;
     default:
-        return;
+        return FALSE;
     }
 
     int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
@@ -4871,7 +5035,7 @@ void amiga_dialog_export_options(AmigaApp *app, AimFileFormat fmt) {
         WA_IDCMP,     IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW |
                       IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY,
         TAG_DONE);
-    if (!dlg) return;
+    if (!dlg) return FALSE;
 
     draw_export_options_dlg(dlg, fmt, o, lx, top_off, cw);
 
@@ -5010,16 +5174,427 @@ void amiga_dialog_export_options(AmigaApp *app, AimFileFormat fmt) {
 
     if (!do_export) {
         *o = g_opt_backup;
-        return;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+void amiga_dialog_export_options(AmigaApp *app, AimFileFormat fmt) {
+    AimDocument *doc = app ? app->editor.doc : NULL;
+    if (!doc) return;
+    if (!amiga_dialog_configure_export_options(app, fmt)) return;
+
+    const char *def_file = "export.png";
+    const char *asl_title = "Export Image";
+    switch (fmt) {
+    case AIM_FMT_JPEG:     def_file = "export.jpg";     asl_title = "Export JPEG Image";       break;
+    case AIM_FMT_PNG:      def_file = "export.png";     asl_title = "Export PNG Image";        break;
+    case AIM_FMT_TIFF:     def_file = "export.tif";     asl_title = "Export TIFF Image";       break;
+    case AIM_FMT_GIF:      def_file = "export.gif";     asl_title = "Export GIF Image";        break;
+    case AIM_FMT_ILBM_IDX: def_file = "export_idx.iff"; asl_title = "Export Indexed IFF-ILBM"; break;
+    default: break;
     }
 
     char path[256];
     if (amiga_asl_request_file(app, asl_title, TRUE, def_file, path, sizeof(path))) {
         amiga_busy_begin(app, NULL, "Exporting image...");
-        AimError err = aim_io_save_ex(doc, path, fmt, o);
+        AimError err = aim_io_save_ex(doc, path, fmt, &app->export_opts);
         amiga_busy_end(app, NULL);
         if (err != AIM_OK) {
             amiga_show_message(app, "Export Failed", "Could not write exported image file.");
         }
     }
+}
+
+/* =========================================================================
+ * Module 2: Interactive Batch Process Dialog (ARexx -> Batch Process...)
+ * ========================================================================= */
+
+static const AimFileFormat g_batch_fmts[12] = {
+    AIM_FMT_PNG, AIM_FMT_JPEG, AIM_FMT_TIFF, AIM_FMT_GIF,
+    AIM_FMT_ILBM24, AIM_FMT_ILBM_IDX, AIM_FMT_HAM8, AIM_FMT_HAM6,
+    AIM_FMT_EHB, AIM_FMT_TGA, AIM_FMT_BMP, AIM_FMT_AIM
+};
+
+static const char *g_batch_fmt_lbls[12] = {
+    "PNG (32/24/8-bit)", "JPEG (JFIF)", "TIFF (RGB/RGBA)", "GIF89a (Indexed)",
+    "IFF-ILBM 24-bit", "Indexed IFF-ILBM", "AGA HAM8 (IFF)", "OCS HAM6 (IFF)",
+    "EHB 64-Color (IFF)", "Truevision TGA", "Windows BMP", "AIM Layered (.aim)"
+};
+
+static BOOL batch_has_image_ext(const char *fn) {
+    if (!fn) return FALSE;
+    const char *dot = strrchr(fn, '.');
+    if (!dot || dot == fn) return FALSE;
+    static const char *exts[] = {
+        ".aim", ".psd", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
+        ".gif", ".tga", ".bmp", ".ppm", ".iff", ".ilbm"
+    };
+    for (size_t i = 0; i < sizeof(exts) / sizeof(exts[0]); i++) {
+        const char *a = dot, *b = exts[i];
+        BOOL eq = TRUE;
+        while (*a && *b) {
+            unsigned char ca = (unsigned char)*a++, cb = (unsigned char)*b++;
+            if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + 32);
+            if (ca != cb) { eq = FALSE; break; }
+        }
+        if (eq && *a == '\0' && *b == '\0') return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL batch_fmt_has_options(AimFileFormat fmt) {
+    return fmt == AIM_FMT_PNG || fmt == AIM_FMT_JPEG || fmt == AIM_FMT_TIFF ||
+           fmt == AIM_FMT_GIF || fmt == AIM_FMT_ILBM_IDX;
+}
+
+static void draw_batch_progress(struct Window *dlg, int32_t lx, int32_t py, int32_t cw,
+                                int32_t cur, int32_t total, const char *status) {
+    struct RastPort *rp = dlg->RPort;
+    FillPixelArray(rp, (UWORD)lx, (UWORD)py, (UWORD)cw, 36, AIM_UI_BG);
+    dlg_label(rp, lx, py + 10, status ? status : "Ready.");
+
+    int32_t by = py + 16;
+    int32_t bh = 16;
+    FillPixelArray(rp, (UWORD)lx, (UWORD)by, (UWORD)cw, (UWORD)bh, AIM_UI_WELL);
+    if (total > 0 && cur > 0) {
+        int32_t fw = (cur * (cw - 2)) / total;
+        if (fw > cw - 2) fw = cw - 2;
+        if (fw > 0) {
+            FillPixelArray(rp, (UWORD)(lx + 1), (UWORD)(by + 1), (UWORD)fw, (UWORD)(bh - 2), AIM_UI_ACCENT);
+        }
+    }
+    char pct[32];
+    if (total > 0) {
+        snprintf(pct, sizeof(pct), "%ld / %ld (%ld%%)",
+                 (long)cur, (long)total, (long)((cur * 100) / total));
+    } else {
+        snprintf(pct, sizeof(pct), "0%%");
+    }
+    dlg_label(rp, lx + cw / 2 - (int32_t)(strlen(pct) * 4), by + 11, pct);
+}
+
+static void draw_batch_dialog(struct Window *dlg, struct Gadget *glist,
+                              int32_t lx, int32_t top_off, int32_t cw,
+                              int32_t fmt_idx, BOOL running,
+                              int32_t cur, int32_t total, const char *status) {
+    struct RastPort *rp = dlg->RPort;
+    dlg_fill_bg(dlg);
+
+    dlg_label(rp, lx, top_off + 9, "Input Drawer:");
+    dlg_button(rp, lx + cw - 72, top_off + 13, 72, 18, "Browse...", FALSE);
+
+    dlg_label(rp, lx, top_off + 47, "Output Drawer:");
+    dlg_button(rp, lx + cw - 72, top_off + 51, 72, 18, "Browse...", FALSE);
+
+    dlg_label(rp, lx, top_off + 85, "Filename Pattern ({name}, {num}, {ext}):");
+
+    dlg_label(rp, lx, top_off + 123, "ARexx Macro Script (optional .rexx):");
+    dlg_button(rp, lx + cw - 122, top_off + 127, 68, 18, "Browse...", FALSE);
+    dlg_button(rp, lx + cw - 50,  top_off + 127, 50, 18, "Clear", FALSE);
+
+    dlg_label(rp, lx, top_off + 161, "Target Export Format:");
+    amiga_dropdown_draw(dlg, lx, top_off + 165, cw - 100, 20, g_batch_fmt_lbls[fmt_idx]);
+    dlg_button(rp, lx + cw - 92, top_off + 165, 92, 20,
+               batch_fmt_has_options(g_batch_fmts[fmt_idx]) ? "Options..." : "(No Opts)", FALSE);
+
+    draw_batch_progress(dlg, lx, top_off + 196, cw, cur, total, status);
+
+    int32_t by = top_off + 242;
+    dlg_button(rp, lx, by, 140, 22, running ? "Running..." : "Start Batch", !running);
+    dlg_button(rp, lx + cw - 110, by, 110, 22, running ? "Cancel Batch" : "Close", FALSE);
+
+    RefreshGList(glist, dlg, NULL, -1);
+    GT_RefreshWindow(dlg, NULL);
+}
+
+static BOOL batch_poll_cancel(struct Window *dlg, int32_t lx, int32_t top_off, int32_t cw) {
+    int32_t by = top_off + 242;
+    BOOL cancelled = FALSE;
+    struct IntuiMessage *imsg;
+    while ((imsg = GT_GetIMsg(dlg->UserPort)) != NULL) {
+        ULONG cl   = imsg->Class;
+        UWORD code = imsg->Code;
+        WORD  mx   = imsg->MouseX;
+        WORD  my   = imsg->MouseY;
+        GT_ReplyIMsg(imsg);
+        if (cl == IDCMP_CLOSEWINDOW) {
+            cancelled = TRUE;
+        } else if (cl == IDCMP_RAWKEY && code == 0x45) {
+            cancelled = TRUE;
+        } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+            if (mx >= lx + cw - 110 && mx < lx + cw && my >= by && my < by + 22) {
+                cancelled = TRUE;
+            }
+        }
+    }
+    return cancelled;
+}
+
+void amiga_dialog_batch_process(AmigaApp *app) {
+    if (!app || !app->screen || !app->visual_info) return;
+
+    static char s_in_dir[256]  = "Samples";
+    static char s_out_dir[256] = "RAM:AIM_Batch";
+    static char s_pattern[96]  = "{name}_batch.{ext}";
+    static char s_macro[256]   = "";
+    static int32_t s_fmt_idx   = 0;
+
+    struct Gadget *glist = NULL;
+    struct Gadget *gad = CreateContext(&glist);
+    if (!gad) return;
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 10;
+    const int32_t cw = 380;
+
+    struct NewGadget ng;
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_TextAttr   = &app->font_attr;
+    ng.ng_VisualInfo = app->visual_info;
+    ng.ng_LeftEdge   = lx;
+    ng.ng_Height     = 18;
+    ng.ng_GadgetText = NULL;
+
+    ng.ng_TopEdge  = top_off + 13;
+    ng.ng_Width    = cw - 78;
+    ng.ng_GadgetID = 1;
+    struct Gadget *g_in = CreateGadget(STRING_KIND, gad, &ng,
+        GTST_String, (ULONG)s_in_dir, GTST_MaxChars, sizeof(s_in_dir) - 1, TAG_DONE);
+    gad = g_in;
+
+    ng.ng_TopEdge  = top_off + 51;
+    ng.ng_Width    = cw - 78;
+    ng.ng_GadgetID = 2;
+    struct Gadget *g_out = CreateGadget(STRING_KIND, gad, &ng,
+        GTST_String, (ULONG)s_out_dir, GTST_MaxChars, sizeof(s_out_dir) - 1, TAG_DONE);
+    gad = g_out;
+
+    ng.ng_TopEdge  = top_off + 89;
+    ng.ng_Width    = cw;
+    ng.ng_GadgetID = 3;
+    struct Gadget *g_pat = CreateGadget(STRING_KIND, gad, &ng,
+        GTST_String, (ULONG)s_pattern, GTST_MaxChars, sizeof(s_pattern) - 1, TAG_DONE);
+    gad = g_pat;
+
+    ng.ng_TopEdge  = top_off + 127;
+    ng.ng_Width    = cw - 128;
+    ng.ng_GadgetID = 4;
+    struct Gadget *g_mac = CreateGadget(STRING_KIND, gad, &ng,
+        GTST_String, (ULONG)s_macro, GTST_MaxChars, sizeof(s_macro) - 1, TAG_DONE);
+    gad = g_mac;
+
+    if (!gad) { FreeGadgets(glist); return; }
+
+    int32_t ww = cw + lx * 2;
+    int32_t wh = top_off + 276;
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,      (app->screen->Width - ww) / 2,
+        WA_Top,       (app->screen->Height - wh) / 2,
+        WA_Width,     ww,
+        WA_Height,    wh,
+        WA_Title,     (ULONG)"Interactive Batch Processor",
+        WA_Gadgets,   (ULONG)glist,
+        WA_Flags,     WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SMART_REFRESH,
+        WA_IDCMP,     IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS |
+                      IDCMP_REFRESHWINDOW | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) { FreeGadgets(glist); return; }
+
+    char status[128] = "Choose drawers & options, then click Start Batch.";
+    int32_t prog_cur = 0, prog_tot = 0;
+    draw_batch_dialog(dlg, glist, lx, top_off, cw, s_fmt_idx, FALSE, prog_cur, prog_tot, status);
+
+    BOOL done = FALSE;
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = GT_GetIMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            GT_ReplyIMsg(imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) {
+                done = TRUE;
+            } else if (cl == IDCMP_RAWKEY && code == 0x45) {
+                done = TRUE;
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                GT_BeginRefresh(dlg); GT_EndRefresh(dlg, TRUE);
+                draw_batch_dialog(dlg, glist, lx, top_off, cw, s_fmt_idx, FALSE, prog_cur, prog_tot, status);
+            } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                snprintf(s_in_dir,  sizeof(s_in_dir),  "%s", (const char *)((struct StringInfo *)g_in->SpecialInfo)->Buffer);
+                snprintf(s_out_dir, sizeof(s_out_dir), "%s", (const char *)((struct StringInfo *)g_out->SpecialInfo)->Buffer);
+                snprintf(s_pattern, sizeof(s_pattern), "%s", (const char *)((struct StringInfo *)g_pat->SpecialInfo)->Buffer);
+                snprintf(s_macro,   sizeof(s_macro),   "%s", (const char *)((struct StringInfo *)g_mac->SpecialInfo)->Buffer);
+
+                if (mx >= lx + cw - 72 && mx < lx + cw && my >= top_off + 13 && my < top_off + 31) {
+                    char pick[256];
+                    if (amiga_asl_request_drawer(app, "Select Input Drawer", s_in_dir, pick, sizeof(pick))) {
+                        snprintf(s_in_dir, sizeof(s_in_dir), "%s", pick);
+                        GT_SetGadgetAttrs(g_in, dlg, NULL, GTST_String, (ULONG)s_in_dir, TAG_DONE);
+                    }
+                } else if (mx >= lx + cw - 72 && mx < lx + cw && my >= top_off + 51 && my < top_off + 69) {
+                    char pick[256];
+                    if (amiga_asl_request_drawer(app, "Select Output Drawer", s_out_dir, pick, sizeof(pick))) {
+                        snprintf(s_out_dir, sizeof(s_out_dir), "%s", pick);
+                        GT_SetGadgetAttrs(g_out, dlg, NULL, GTST_String, (ULONG)s_out_dir, TAG_DONE);
+                    }
+                } else if (mx >= lx + cw - 122 && mx < lx + cw - 54 && my >= top_off + 127 && my < top_off + 145) {
+                    char pick[256];
+                    if (amiga_asl_request_file(app, "Select ARexx Macro (.rexx)", FALSE, "Scripts/", pick, sizeof(pick))) {
+                        snprintf(s_macro, sizeof(s_macro), "%s", pick);
+                        GT_SetGadgetAttrs(g_mac, dlg, NULL, GTST_String, (ULONG)s_macro, TAG_DONE);
+                    }
+                } else if (mx >= lx + cw - 50 && mx < lx + cw && my >= top_off + 127 && my < top_off + 145) {
+                    s_macro[0] = '\0';
+                    GT_SetGadgetAttrs(g_mac, dlg, NULL, GTST_String, (ULONG)s_macro, TAG_DONE);
+                } else if (mx >= lx && mx < lx + cw - 100 && my >= top_off + 165 && my < top_off + 185) {
+                    int32_t sel = amiga_dropdown_popup(app, dlg, lx, top_off + 185, cw - 100,
+                                                       g_batch_fmt_lbls, 12, s_fmt_idx);
+                    if (sel >= 0 && sel < 12) {
+                        s_fmt_idx = sel;
+                        draw_batch_dialog(dlg, glist, lx, top_off, cw, s_fmt_idx, FALSE, prog_cur, prog_tot, status);
+                    }
+                } else if (mx >= lx + cw - 92 && mx < lx + cw && my >= top_off + 165 && my < top_off + 185) {
+                    if (batch_fmt_has_options(g_batch_fmts[s_fmt_idx])) {
+                        amiga_dialog_configure_export_options(app, g_batch_fmts[s_fmt_idx]);
+                    }
+                } else if (mx >= lx + cw - 110 && mx < lx + cw && my >= top_off + 242 && my < top_off + 264) {
+                    done = TRUE;
+                } else if (mx >= lx && mx < lx + 140 && my >= top_off + 242 && my < top_off + 264) {
+                    if (!s_in_dir[0] || !s_out_dir[0]) {
+                        snprintf(status, sizeof(status), "Error: Specify both Input and Output drawers.");
+                        draw_batch_progress(dlg, lx, top_off + 196, cw, 0, 0, status);
+                        continue;
+                    }
+
+                    char **files = NULL;
+                    int32_t fcount = 0, fcap = 0;
+                    BPTR dlock = Lock((STRPTR)s_in_dir, ACCESS_READ);
+                    if (!dlock) {
+                        snprintf(status, sizeof(status), "Error: Input drawer not found.");
+                        draw_batch_progress(dlg, lx, top_off + 196, cw, 0, 0, status);
+                        continue;
+                    }
+                    struct FileInfoBlock *fib = (struct FileInfoBlock *)AllocDosObject(DOS_FIB, NULL);
+                    if (fib) {
+                        if (Examine(dlock, fib) && fib->fib_DirEntryType > 0) {
+                            while (ExNext(dlock, fib)) {
+                                if (fib->fib_DirEntryType >= 0) continue;
+                                const char *fn = (const char *)fib->fib_FileName;
+                                if (!batch_has_image_ext(fn)) continue;
+                                if (fcount >= fcap) {
+                                    int32_t ncap = (fcap == 0) ? 32 : fcap * 2;
+                                    char **nf = (char **)realloc(files, (size_t)ncap * sizeof(char *));
+                                    if (!nf) break;
+                                    files = nf;
+                                    fcap = ncap;
+                                }
+                                size_t flen = strlen(fn) + 1;
+                                files[fcount] = (char *)malloc(flen);
+                                if (files[fcount]) {
+                                    memcpy(files[fcount], fn, flen);
+                                    fcount++;
+                                }
+                            }
+                        }
+                        FreeDosObject(DOS_FIB, fib);
+                    }
+                    UnLock(dlock);
+
+                    if (fcount == 0) {
+                        free(files);
+                        snprintf(status, sizeof(status), "No supported image files found in input drawer.");
+                        draw_batch_progress(dlg, lx, top_off + 196, cw, 0, 0, status);
+                        continue;
+                    }
+
+                    BPTR olock = Lock((STRPTR)s_out_dir, ACCESS_READ);
+                    if (!olock) olock = CreateDir((STRPTR)s_out_dir);
+                    if (olock) UnLock(olock);
+
+                    AimEditorState *bed = (AimEditorState *)calloc(1, sizeof(AimEditorState));
+                    if (!bed) {
+                        for (int32_t i = 0; i < fcount; i++) free(files[i]);
+                        free(files);
+                        continue;
+                    }
+                    aim_editor_init(bed, 16, 16);
+                    bed->fg_color = app->editor.fg_color;
+                    bed->bg_color = app->editor.bg_color;
+                    AimScriptCtx bctx;
+                    aim_script_init(&bctx, bed, &app->export_opts, NULL);
+                    bctx.batch_mode = true;
+
+                    AimFileFormat target_fmt = g_batch_fmts[s_fmt_idx];
+                    const char *ext = aim_batch_format_ext(target_fmt);
+                    int32_t ok_n = 0, fail_n = 0;
+                    BOOL cancelled = FALSE;
+                    prog_tot = fcount;
+                    prog_cur = 0;
+                    draw_batch_dialog(dlg, glist, lx, top_off, cw, s_fmt_idx, TRUE, 0, fcount, "Starting batch...");
+
+                    for (int32_t i = 0; i < fcount; i++) {
+                        if (batch_poll_cancel(dlg, lx, top_off, cw)) {
+                            cancelled = TRUE;
+                            break;
+                        }
+                        snprintf(status, sizeof(status), "Processing %ld/%ld: %.32s",
+                                 (long)(i + 1), (long)fcount, files[i]);
+                        draw_batch_progress(dlg, lx, top_off + 196, cw, i, fcount, status);
+
+                        char in_path[320];
+                        snprintf(in_path, sizeof(in_path), "%s", s_in_dir);
+                        AddPart((STRPTR)in_path, (STRPTR)files[i], sizeof(in_path));
+
+                        AimDocument *bdoc = aim_io_load(in_path, NULL);
+                        if (!bdoc) {
+                            fail_n++;
+                        } else {
+                            aim_editor_set_doc(bed, bdoc);
+                            if (s_macro[0]) {
+                                int32_t merr = 0;
+                                aim_script_run_rexx_file(&bctx, s_macro, &merr);
+                            }
+                            char out_name[160];
+                            aim_batch_format_output_name(s_pattern, files[i], i + 1, ext,
+                                                         out_name, sizeof(out_name));
+                            char out_path[320];
+                            snprintf(out_path, sizeof(out_path), "%s", s_out_dir);
+                            AddPart((STRPTR)out_path, (STRPTR)out_name, sizeof(out_path));
+
+                            if (bed->doc && aim_io_save_ex(bed->doc, out_path, target_fmt, &app->export_opts) == AIM_OK) {
+                                ok_n++;
+                            } else {
+                                fail_n++;
+                            }
+                        }
+
+                        prog_cur = i + 1;
+                        draw_batch_progress(dlg, lx, top_off + 196, cw, prog_cur, fcount, status);
+                    }
+
+                    aim_editor_shutdown(bed);
+                    free(bed);
+                    for (int32_t i = 0; i < fcount; i++) free(files[i]);
+                    free(files);
+
+                    if (cancelled) {
+                        snprintf(status, sizeof(status), "Cancelled: %ld ok, %ld failed (of %ld).",
+                                 (long)ok_n, (long)fail_n, (long)fcount);
+                    } else {
+                        snprintf(status, sizeof(status), "Finished: %ld ok, %ld failed -> %.24s",
+                                 (long)ok_n, (long)fail_n, s_out_dir);
+                    }
+                    draw_batch_dialog(dlg, glist, lx, top_off, cw, s_fmt_idx, FALSE, prog_cur, prog_tot, status);
+                }
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    FreeGadgets(glist);
 }

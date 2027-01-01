@@ -6,12 +6,15 @@
 #include "aim_tools.h"
 #include "aim_transform.h"
 
+struct AimMacroRecorder;
+
 /*
  * Shared platform-independent editor state used by both the AmigaOS 3
  * Intuition/GadTools/CyberGraphX frontend and the Linux SDL2 frontend.
  */
 typedef struct AimEditorState {
     AimDocument *doc;
+    struct AimMacroRecorder *macro_rec;
     AimToolType active_tool;
     AimBrush brush;
     AimClipboard clipboard;
