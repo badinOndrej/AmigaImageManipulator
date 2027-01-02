@@ -56,6 +56,11 @@ void aim_editor_init(AimEditorState *ed, int32_t doc_w, int32_t doc_h) {
     snprintf(ed->font_name, sizeof(ed->font_name), "helvetica.font");
     ed->font_size = 24;
     ed->text_align = AIM_TEXT_ALIGN_LEFT;
+    ed->text_line_spacing = 120;
+    ed->text_letter_spacing = 0;
+    ed->text_style = 0;
+    ed->text_outline_width = 1;
+    ed->text_outline_color = aim_rgba(0, 0, 0, 0);
     ed->zoom_pct = 100;
     ed->pan_x = 0;
     ed->pan_y = 0;
@@ -536,13 +541,24 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
         aim_doc_undo_begin_lazy_region(ed->doc, ed->doc->active_layer, "Smudge");
         aim_tool_smudge_begin(ed->doc, &ed->brush, &ed->smudge, doc_x, doc_y);
         break;
-    case AIM_TOOL_TEXT:
-        aim_text_render_layer_ex(ed->doc, ed->text_string, ed->font_name, ed->font_size,
-                                 doc_x, doc_y, ed->fg_color, ed->text_align);
+    case AIM_TOOL_TEXT: {
+        AimTextProps tp;
+        aim_text_props_defaults(&tp);
+        tp.text           = ed->text_string;
+        tp.font_name      = ed->font_name;
+        tp.font_size      = ed->font_size;
+        tp.color          = ed->fg_color;
+        tp.align          = ed->text_align;
+        tp.line_spacing   = ed->text_line_spacing;
+        tp.letter_spacing = ed->text_letter_spacing;
+        tp.style_flags    = ed->text_style;
+        tp.outline_width  = ed->text_outline_width;
+        tp.outline_color  = ed->text_outline_color;
+        aim_text_render_layer_props(ed->doc, &tp, doc_x, doc_y);
         if (ed->macro_rec && ed->macro_rec->active) {
-            static const char *al_names[3] = { "LEFT", "CENTER", "RIGHT" };
+            static const char *al_names[AIM_TEXT_ALIGN_COUNT] = { "LEFT", "CENTER", "RIGHT", "JUSTIFY" };
             int ai = (int)ed->text_align;
-            if (ai < 0 || ai > 2) ai = 0;
+            if (ai < 0 || ai >= AIM_TEXT_ALIGN_COUNT) ai = 0;
             aim_macro_sync_fg(ed->macro_rec, ed->fg_color);
             aim_macro_recordf(ed->macro_rec, "TEXT %ld %ld \"%s\" %s %ld %s",
                               (long)doc_x, (long)doc_y, ed->text_string,
@@ -551,6 +567,7 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
         }
         ed->dragging = false;
         break;
+    }
     case AIM_TOOL_FILL:
         aim_doc_undo_begin_region(ed->doc, ed->doc->active_layer,
                                   aim_doc_effective_clip(ed->doc), "Fill");

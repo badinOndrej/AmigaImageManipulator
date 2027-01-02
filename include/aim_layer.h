@@ -48,15 +48,22 @@ typedef struct AimLayer {
     bool mask_enabled;       /* Active during compositing when mask != NULL */
     bool editing_mask;       /* Tools/filters target mask instead of pixels */
 
-    /* Editable Text Layer metadata (Module 2, persisted in .AIM v4) */
+    /* Editable Text Layer metadata (Module 2 + Module 6, persisted in .AIM v4..v6) */
     bool is_text_layer;
-    char text_string[128];
+    char text_string[AIM_TEXT_MAX_LEN];
     char text_font[48];
     int32_t text_size;
-    int32_t text_x;          /* Anchor X in layer-local coordinates */
-    int32_t text_y;          /* Anchor Y in layer-local coordinates */
+    int32_t text_x;          /* Anchor/Frame X in layer-local coordinates */
+    int32_t text_y;          /* Anchor/Frame Y in layer-local coordinates */
     AimPixel text_color;
     AimTextAlign text_align;
+    int32_t text_box_w;      /* 0 = point text, >0 = resizable word-wrapping frame width */
+    int32_t text_box_h;      /* 0 = auto height, >0 = resizable frame height */
+    int32_t text_line_spacing;   /* Line height % of font_size (60..300, default 120) */
+    int32_t text_letter_spacing; /* Extra horizontal tracking in px (-4..+32, default 0) */
+    uint8_t text_style;          /* AIM_TEXT_STYLE_* bitmask (Bold/Italic/Underline/Outline) */
+    uint8_t text_outline_width;  /* Outline stroke width in px (1..8, default 1) */
+    AimPixel text_outline_color; /* Outline stroke RGBA */
 
     /* Layer Groups, Clipping Masks & Adjustment Layers (Module 4, .AIM v5) */
     bool is_group;           /* Group folder header (sits directly above its children) */

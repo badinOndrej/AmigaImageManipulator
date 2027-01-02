@@ -437,7 +437,7 @@ const char *aim_symmetry_name(AimSymmetryMode mode) {
 
 const char *aim_text_align_name(AimTextAlign align) {
     static const char *names[AIM_TEXT_ALIGN_COUNT] = {
-        "Left", "Center", "Right"
+        "Left", "Center", "Right", "Justify"
     };
     if ((int)align < 0 || align >= AIM_TEXT_ALIGN_COUNT) return "Left";
     return names[align];

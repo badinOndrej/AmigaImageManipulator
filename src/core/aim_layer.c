@@ -33,6 +33,9 @@ AimLayer *aim_layer_create(const char *name, int32_t w, int32_t h, AimPixel fill
     layer->mask = NULL;
     layer->mask_enabled = false;
     layer->editing_mask = false;
+    layer->text_line_spacing = 120;
+    layer->text_outline_width = 1;
+    layer->text_outline_color = aim_rgba(0, 0, 0, 0);
     aim_layer_style_defaults(&layer->style);
     layer->style_dirty = false;
 
@@ -67,6 +70,13 @@ AimLayer *aim_layer_clone(const AimLayer *src, const char *new_name) {
     copy->text_y     = src->text_y;
     copy->text_color = src->text_color;
     copy->text_align = src->text_align;
+    copy->text_box_w          = src->text_box_w;
+    copy->text_box_h          = src->text_box_h;
+    copy->text_line_spacing   = src->text_line_spacing;
+    copy->text_letter_spacing = src->text_letter_spacing;
+    copy->text_style          = src->text_style;
+    copy->text_outline_width  = src->text_outline_width;
+    copy->text_outline_color  = src->text_outline_color;
     copy->is_group        = src->is_group;
     copy->group_collapsed = src->group_collapsed;
     copy->group_id        = src->group_id;

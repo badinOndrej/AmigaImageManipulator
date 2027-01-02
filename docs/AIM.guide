@@ -1,14 +1,14 @@
 @database AIM.guide
 @master AIM.guide
-@$VER: AIM.guide 2.1 (31.12.2026)
+@$VER: AIM.guide 2.2 (02.01.2027)
 @author "AIM Contributors"
-@remark "Complete AmigaGuide User Manual for AIM -- Amiga Image Manipulator v2.1.0"
+@remark "Complete AmigaGuide User Manual for AIM -- Amiga Image Manipulator v2.2.0"
 
-@node Main "AIM -- Amiga Image Manipulator v2.1.0"
+@node Main "AIM -- Amiga Image Manipulator v2.2.0"
 @next Overview
 
                   @{b}=========================================@{ub}
-                  @{b}   AIM -- Amiga Image Manipulator 2.1.0  @{ub}
+                  @{b}   AIM -- Amiga Image Manipulator 2.2.0  @{ub}
                   @{b}=========================================@{ub}
          Photoshop-Class Multi-Layer 32-Bit RGBA RTG Paint & Compositor
                    for AmigaOS 3.0+ with Optional 68881+ FPU
@@ -20,7 +20,7 @@
 
     @{b}Workspace & Tools@{ub}
       @{"  4. Studio Workspace & Themes    " link Workspace}
-      @{"  5. Tools Reference (All 23)     " link Tools}
+      @{"  5. Tools Reference (All 24)     " link Tools}
       @{"  6. Selections & Quick Mask      " link Selections}
       @{"  7. Layers, Masks & Groups       " link Layers}
 
@@ -51,24 +51,29 @@ editor engineered specifically for @{b}AmigaOS 3.0+ RTG systems@{ub} using
 CyberGraphX or Picasso96, with zero external GUI library dependencies (pure
 Intuition + GadTools + CyberGraphX).
 
-@{b}What Makes AIM 2.1.0 Special:@{ub}
- * True 32-bit RGBA compositing (up to 64 layers, 12 Photoshop blend modes,
-   8-bit alpha masks, collapsible Layer Groups, Clipping Masks, and live
-   Non-Destructive Adjustment Layers).
+@{b}What Makes AIM 2.2.0 Special:@{ub}
+ * True 32-bit RGBA compositing (up to 64 layers, 18 Photoshop blend modes,
+   8-bit alpha masks, collapsible Layer Groups, Clipping Masks, Live Layer
+   Styles -- Drop Shadow, Outer Glow, Stroke -- and Adjustment Layers).
  * Multi-Document MDI studio workspace (up to 8 open canvas windows with
-   drag-and-drop layer transfer, Rulers, Snap Guides, 400%+ Pixel Grid,
-   Live Status Bar, Bird's-Eye Navigator, Visual Undo History, and 3 UI
-   Themes including Classic Workbench 3.x).
- * 23 dedicated tools including Editable Text Layers, Bezier Pen/Paths,
-   Healing Brush, Dodge/Burn/Sponge, Symmetry Painting, .abr brush tips,
-   and a Multi-Stop Gradient Editor.
- * Interactive live-preview filters with clickable on-canvas pivot points,
-   4-corner Perspective Free Transform, monotone cubic Curves, Lens Blur
-   (Bokeh), Selective Gaussian, Median Denoise, Oil Paint, and Clouds.
- * Zero-dependency native I/O for .AIM v5, multi-layer Adobe .PSD, PNG,
-   JPEG, TIFF, GIF89a, IFF-ILBM (24-bit, HAM8, HAM6, EHB, 2..256c Indexed
-   with a 16x16 Palette Editor), TGA, BMP, PPM, AmigaOS clipboard.device,
-   ARexx scripting, and locale.library catalogs.
+   Window Tile/Cascade, F6 cycling, live Document Switcher, drag-and-drop
+   layer transfer, Rulers, Snap Guides, Tile/Pixel Grid, Live Status Bar,
+   Bird's-Eye Navigator, Visual Undo History, and 3 UI Themes).
+ * 24 dedicated tools including Resizable Text Boxes (synthetic Bold/Italic
+   /Underline/Outline, multi-line wrapping, direct on-canvas typing),
+   Measure/Ruler, Pixel-Perfect & Bayer Dither brushes, Bezier Pen/Paths,
+   Healing Brush, Dodge/Burn/Sponge, Symmetry, .abr tips, and Multi-Stop
+   Gradient Editor.
+ * Retro Amiga & Animation suite: Sprite Sheet Import/Export, Flipbook
+   Preview with Onion Skinning, Animated GIF89a & Amiga IFF-ANIM5 export,
+   Live AGA/OCS/HAM8/HAM6/EHB Soft-Proofing, and Amiga Workbench Icon
+   (.info) loading/saving (GlowIcons, NewIcons, Classic OS3 & MagicWB).
+ * 90+ ARexx automation commands (BATCH ON/OFF/FLUSH, procedural drawing,
+   all filters/layers/exports), live ARexx Macro Recorder, and Interactive
+   Folder Batch Processor.
+ * Zero-dependency native I/O for .AIM v6, multi-layer Adobe .PSD, PNG,
+   JPEG, TIFF, GIF89a, IFF-ILBM/ANIM5, Amiga .info icons, TGA, BMP, PPM,
+   AmigaOS clipboard.device, and locale.library catalogs.
 
 @{b}60-Second Quick Start:@{ub}
  1. Double-click the @{b}AIM@{ub} icon on Workbench (or launch from Shell).
@@ -315,15 +320,22 @@ controls appear directly below the icon grid.
  * @{b}Line / Rectangle / Ellipse [U]@{ub}
    Press @{b}U@{ub} to cycle. Live rubber-band preview; toggle @{b}Filled@{ub} or stroked
    @{b}Border Width@{ub} (Line uses active Brush diameter).
- * @{b}Editable Text [T]@{ub}
-   Click @{b}Font...@{ub} to choose any Amiga bitmap or Compugraphic outline font
-   via native ASL Font Requester, set Size (8-96px) and Alignment (Left /
-   Center / Right), and type your string. Hovering shows a live true-color
-   cursor preview! Click empty canvas to create an @{b}Editable Text Layer@{ub}
-   (marked with a @{b}T@{ub} badge, preserved in .AIM v4/v5). Click any existing
-   text layer to re-edit its text, font, size, alignment, or color live!
-   Click @{b}+New@{ub} to place another text layer, or @{b}Raster@{ub} to convert to pixels
-   (painting on a text layer also auto-rasterizes it cleanly with Undo).
+ * @{b}Editable Text & Resizable Text Boxes [T]@{ub}
+   Click the font button to choose any Amiga bitmap or Compugraphic font
+   via native ASL Font Requester, set Size (8-128px), Alignment (@{b}Left@{ub},
+   @{b}Center@{ub}, @{b}Right@{ub}, @{b}Justify@{ub}), Synthetic Styles (@{b}Bold@{ub}, @{b}Italic@{ub}, @{b}Underline@{ub},
+   @{b}Outline@{ub} -- algorithmic thickening & smooth anti-aliased slant work on
+   ANY diskfont.library font!), Leading (line spacing %), and Tracking
+   (letter spacing px).
+   - @{b}Drag on canvas@{ub} to draw a resizable word-wrapping Text Box (or click
+     once for point text), then type directly on the canvas with Return
+     for new lines, Arrow keys, Backspace/Delete, and Esc to finish.
+   - Grab any of the @{b}8 corner/edge handles@{ub} on an existing text layer to
+     resize and live-reflow the paragraph (Alt+drag inside moves the box).
+   - Click @{b}Edit@{ub} in Tools & Options to open the full @{b}Multi-Line Paragraph
+     & Typography Editor@{ub} dialog with Outline width/color controls.
+   - Preserved losslessly in .AIM v6 (backward compatible with v4/v5).
+   - Click @{b}+New@{ub} to place another text layer, or @{b}Rast@{ub} to rasterize.
 
 @{b}--- Symmetry Painting (@{i}View -> Symmetry@{ui}) ---@{ub}
  Enable @{b}Horizontal@{ub}, @{b}Vertical@{ub}, @{b}Quad (4-Way)@{ub}, @{b}Radial 6-Way@{ub}, or @{b}Radial 8-Way@{ub}
@@ -1034,6 +1046,34 @@ Use @{b}OPTIONS RESULTS@{ub} in your scripts whenever reading query commands.
 
 @{b}15. RELEASE HISTORY, CREDITS & LICENSE@{ub}
 ===========================================================================
+
+@{b}AIM v2.2.0 (02.01.2027) -- Automation, Pixel Art, Styles, Icons & Typography:@{ub}
+ * Expanded ARexx Engine (90+ Commands), Macro Recorder & Batch Processor:
+   Full filter/color/transform/layer/mask/selection/export/drawing script
+   coverage, BATCH ON/OFF/FLUSH deferred compositing, live ARexx Macro
+   Recorder (.rexx generation), dynamic ARexx menu script scanner, and
+   Interactive Folder Batch Processor with custom filename patterns.
+ * Pixel Art, Retro Amiga & Animation Tools: Pixel-Perfect 1px L-corner
+   removal, Bayer 4x4 Pattern Dither brush, configurable Tile Grid, Sprite
+   Sheet Import/Export, Flipbook Animation Preview with Onion Skinning,
+   Animated GIF89a & Amiga IFF-ANIM5 export, and Live non-destructive
+   Soft-Proofing (AGA 256c, OCS 32c, HAM8, HAM6, EHB).
+ * Non-Destructive Layer Styles & Canvas Polish (.AIM v6): Live Drop
+   Shadow, Outer Glow, and Stroke/Outline attached to any raster or text
+   layer; 6 new blend modes (Color Burn, Exclusion, Hue, Saturation,
+   Color, Luminosity -- 18 total); Edit -> Stroke Selection; anchor-grid
+   Canvas Size dialog; Transform -> Trim Transparent Borders; Measure /
+   Ruler tool [R]; and compact 5x5 Tools & Options icon grid.
+ * AmigaOS Workbench Icon (.info) Editor & Window Management: Load & save
+   OS 3.5+ GlowIcons (FORM ICON), NewIcons (IM1=/IM2=), Classic OS3 (4c),
+   and MagicWB (8c) directly as Normal/Selected layers; plus Window menu
+   (Tile Grid/Horiz/Vert, Cascade, F6/Shift+F6 cycling, Document Switcher).
+ * Extended Typography & Resizable Text Boxes: Drag-to-create and 8-handle
+   resizable word-wrapping text frames, multi-line paragraphs with direct
+   on-canvas caret typing (keymap.library) + Multi-Line Typography Editor
+   dialog, Left/Center/Right/Justify alignment, Leading & Tracking, and
+   algorithmic Synthetic Bold, smooth anti-aliased Italic, Underline, and
+   hollow Outline stroke for any Amiga diskfont.library font.
 
 @{b}AIM v2.1.0 (31.12.2026) -- Deep 68040/060 & RTG Performance Release:@{ub}
  * RTG Blitter & Native Pixel Format: Screen-native RTG pixel packing

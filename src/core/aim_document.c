@@ -172,6 +172,13 @@ static AimCompressedLayer *comp_layer_capture(const AimLayer *src) {
     cl->text_y     = src->text_y;
     cl->text_color = src->text_color;
     cl->text_align = src->text_align;
+    cl->text_box_w          = src->text_box_w;
+    cl->text_box_h          = src->text_box_h;
+    cl->text_line_spacing   = src->text_line_spacing;
+    cl->text_letter_spacing = src->text_letter_spacing;
+    cl->text_style          = src->text_style;
+    cl->text_outline_width  = src->text_outline_width;
+    cl->text_outline_color  = src->text_outline_color;
     cl->is_group        = src->is_group;
     cl->group_collapsed = src->group_collapsed;
     cl->clipped         = src->clipped;
@@ -215,6 +222,13 @@ static AimLayer *comp_layer_restore(const AimCompressedLayer *cl) {
     l->text_y     = cl->text_y;
     l->text_color = cl->text_color;
     l->text_align = cl->text_align;
+    l->text_box_w          = cl->text_box_w;
+    l->text_box_h          = cl->text_box_h;
+    l->text_line_spacing   = cl->text_line_spacing > 0 ? cl->text_line_spacing : 120;
+    l->text_letter_spacing = cl->text_letter_spacing;
+    l->text_style          = cl->text_style;
+    l->text_outline_width  = cl->text_outline_width > 0 ? cl->text_outline_width : 1;
+    l->text_outline_color  = cl->text_outline_color;
     l->is_group        = cl->is_group;
     l->group_collapsed = cl->group_collapsed;
     l->clipped         = cl->clipped;
@@ -332,9 +346,16 @@ static bool write_snap_fp(FILE *fp, const AimDocSnapshot *s) {
         if (fwrite(adjp, sizeof(int32_t), 3, fp) != 3) return false;
         if (fwrite(&cl->style, sizeof(AimLayerStyle), 1, fp) != 1) return false;
         if (cl->is_text_layer) {
-            int32_t tdims[3] = { cl->text_size, cl->text_x, cl->text_y };
-            if (fwrite(tdims, sizeof(int32_t), 3, fp) != 3) return false;
+            int32_t tdims[7] = {
+                cl->text_size, cl->text_x, cl->text_y,
+                cl->text_box_w, cl->text_box_h,
+                cl->text_line_spacing, cl->text_letter_spacing
+            };
+            uint8_t tstyle[2] = { cl->text_style, cl->text_outline_width };
+            if (fwrite(tdims, sizeof(int32_t), 7, fp) != 7) return false;
+            if (fwrite(tstyle, 1, 2, fp) != 2) return false;
             if (fwrite(&cl->text_color, sizeof(AimPixel), 1, fp) != 1) return false;
+            if (fwrite(&cl->text_outline_color, sizeof(AimPixel), 1, fp) != 1) return false;
             if (fwrite(cl->text_font, 1, sizeof(cl->text_font), fp) != sizeof(cl->text_font)) return false;
             if (fwrite(cl->text_string, 1, sizeof(cl->text_string), fp) != sizeof(cl->text_string)) return false;
         }
@@ -380,10 +401,21 @@ static bool read_snap_fp(FILE *fp, AimDocSnapshot **out_s) {
         cl->group_id = gids[0]; cl->parent_group_id = gids[1];
         cl->adj_p0 = adjp[0]; cl->adj_p1 = adjp[1]; cl->adj_p2 = adjp[2];
         if (cl->is_text_layer) {
-            int32_t tdims[3];
-            if (fread(tdims, sizeof(int32_t), 3, fp) != 3) { snapshot_free(s); return false; }
-            cl->text_size = tdims[0]; cl->text_x = tdims[1]; cl->text_y = tdims[2];
+            int32_t tdims[7];
+            uint8_t tstyle[2];
+            if (fread(tdims, sizeof(int32_t), 7, fp) != 7) { snapshot_free(s); return false; }
+            if (fread(tstyle, 1, 2, fp) != 2) { snapshot_free(s); return false; }
+            cl->text_size           = tdims[0];
+            cl->text_x              = tdims[1];
+            cl->text_y              = tdims[2];
+            cl->text_box_w          = tdims[3];
+            cl->text_box_h          = tdims[4];
+            cl->text_line_spacing   = tdims[5];
+            cl->text_letter_spacing = tdims[6];
+            cl->text_style          = tstyle[0];
+            cl->text_outline_width  = tstyle[1];
             if (fread(&cl->text_color, sizeof(AimPixel), 1, fp) != 1) { snapshot_free(s); return false; }
+            if (fread(&cl->text_outline_color, sizeof(AimPixel), 1, fp) != 1) { snapshot_free(s); return false; }
             if (fread(cl->text_font, 1, sizeof(cl->text_font), fp) != sizeof(cl->text_font)) { snapshot_free(s); return false; }
             if (fread(cl->text_string, 1, sizeof(cl->text_string), fp) != sizeof(cl->text_string)) { snapshot_free(s); return false; }
         }

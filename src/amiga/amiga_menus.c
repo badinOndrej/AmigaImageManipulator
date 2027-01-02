@@ -308,6 +308,38 @@ void amiga_show_message(AmigaApp *app, const char *title, const char *body) {
     EasyRequestArgs(app->win_canvas, &es, NULL, NULL);
 }
 
+/* Resolve any relative AmigaOS path to a canonical absolute Volume:Dir/File path
+ * so Recent Files work reliably even when AIM is launched with a different CurrentDir (e.g. RAM:). */
+static void resolve_amiga_abs_path(const char *in_path, char *out_path, size_t out_sz) {
+    if (!in_path || !in_path[0] || !out_path || out_sz < 2) return;
+    snprintf(out_path, out_sz, "%s", in_path);
+
+    /* 1. Existing file/dir: Lock + NameFromLock yields exact canonical Volume:Path */
+    BPTR lk = Lock((STRPTR)in_path, ACCESS_READ);
+    if (lk) {
+        if (NameFromLock(lk, (STRPTR)out_path, (LONG)out_sz)) {
+            UnLock(lk);
+            return;
+        }
+        UnLock(lk);
+    }
+
+    /* 2. Already has a volume/assign prefix (e.g. Work:foo/newfile.aim) */
+    if (strchr(in_path, ':')) return;
+
+    /* 3. Relative path (not yet created or missing): prepend CurrentDir */
+    BPTR cur_lk = Lock((STRPTR)"", ACCESS_READ);
+    if (cur_lk) {
+        char base[256];
+        if (NameFromLock(cur_lk, (STRPTR)base, (LONG)sizeof(base))) {
+            if (AddPart((STRPTR)base, (STRPTR)in_path, (ULONG)sizeof(base))) {
+                snprintf(out_path, out_sz, "%s", base);
+            }
+        }
+        UnLock(cur_lk);
+    }
+}
+
 BOOL amiga_asl_request_file(AmigaApp *app, const char *title, BOOL save_mode,
                             const char *def_file, char *out_path, size_t out_sz) {
     if (!AslBase) return FALSE;
@@ -338,9 +370,11 @@ BOOL amiga_asl_request_file(AmigaApp *app, const char *title, BOOL save_mode,
 
     BOOL ok = AslRequest(req, NULL);
     if (ok && req->fr_File && req->fr_File[0]) {
-        strncpy(out_path, req->fr_Drawer ? (const char *)req->fr_Drawer : "", out_sz - 1);
-        out_path[out_sz - 1] = '\0';
-        AddPart((STRPTR)out_path, req->fr_File, (ULONG)out_sz);
+        char raw[256];
+        strncpy(raw, req->fr_Drawer ? (const char *)req->fr_Drawer : "", sizeof(raw) - 1);
+        raw[sizeof(raw) - 1] = '\0';
+        AddPart((STRPTR)raw, req->fr_File, (ULONG)sizeof(raw));
+        resolve_amiga_abs_path(raw, out_path, out_sz);
     } else {
         ok = FALSE;
     }
@@ -655,7 +689,9 @@ void amiga_menus_rebuild_recent(AmigaApp *app) {
 
 void amiga_record_recent_file(AmigaApp *app, const char *path) {
     if (!app || !path || !path[0]) return;
-    aim_prefs_add_recent(&app->prefs, path);
+    char abs_path[256];
+    resolve_amiga_abs_path(path, abs_path, sizeof(abs_path));
+    aim_prefs_add_recent(&app->prefs, abs_path);
     amiga_save_prefs(app);
     amiga_menus_rebuild_recent(app);
 }
@@ -1009,6 +1045,21 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                 if (!amiga_confirm_close_doc(app, app->active_doc_slot)) break;
                 amiga_busy_begin(app, NULL, "Opening recent file...");
                 AimDocument *loaded = aim_io_load(rpath, NULL);
+                /* Backward compatibility for older relative entries saved in ENVARC:AIM.prefs:
+                 * retry relative to AIM's own program drawer (PROGDIR:) and self-heal to absolute path! */
+                if (!loaded && !strchr(rpath, ':')) {
+                    BPTR pdir = GetProgramDir();
+                    if (pdir) {
+                        char ppath[256];
+                        if (NameFromLock(pdir, (STRPTR)ppath, (LONG)sizeof(ppath)) &&
+                            AddPart((STRPTR)ppath, (STRPTR)rpath, (ULONG)sizeof(ppath))) {
+                            loaded = aim_io_load(ppath, NULL);
+                            if (loaded) {
+                                snprintf(rpath, sizeof(rpath), "%s", ppath);
+                            }
+                        }
+                    }
+                }
                 if (loaded) {
                     amiga_busy_set_msg(app, "Rendering canvas...");
                     aim_editor_set_doc(&app->editor, loaded);

@@ -85,10 +85,10 @@ Allow ARexx scripts to draw procedural graphics, charts, badges, watermarks, and
 
 ---
 
-## 6. Extended Typography & Resizable Text Boxes
+## 6. Extended Typography & Resizable Text Boxes (Completed)
 Upgrade text layers from single-line point text into full Photoshop/DTP-style resizable text frames.
-- [ ] **Resizable On-Canvas Text Boxes**: Drag out a bounding box when placing text (or grab 8 corner/edge handles on any existing text layer to resize and reposition it directly on the canvas), with automatic word-wrapping and live reflow inside the frame.
-- [ ] **Multi-Line Text & Direct On-Canvas Editing**: Support multi-line paragraphs (`Return` for line breaks + automatic soft word-wrap) with direct on-canvas caret typing (arrows, Backspace/Delete) and a multi-line edit option in Tools & Options instead of a cramped single-line string gadget.
-- [ ] **Paragraph & Character Controls**: Adjustable line spacing (leading), letter spacing (tracking), and Left / Center / Right / Justified alignment (persisted in `.AIM` v6 with full backward compatibility for `.AIM` v4/v5 text layers).
-- [ ] **Synthetic Bold, Italic, Underline & Outline Styles**: Algorithmic/faked **Bold** (horizontal overstrike/thickening) and **Italic** (smooth anti-aliased slant shear, plus `SetSoftStyle` where supported) alongside **Underline** and **Outline** stroke, so *any* Amiga bitmap `diskfont.library` font can be styled Bold/Italic even when the font family has no dedicated bold/italic `.font` files.
+- [x] **Resizable On-Canvas Text Boxes**: Drag out a bounding box when placing text (or grab 8 corner/edge handles on any existing text layer to resize and reposition it directly on the canvas), with automatic word-wrapping and live reflow inside the frame.
+- [x] **Multi-Line Text & Direct On-Canvas Editing**: Support multi-line paragraphs (`Return` for line breaks + automatic soft word-wrap) with direct on-canvas caret typing (arrows, Backspace/Delete) and a multi-line edit option in Tools & Options instead of a cramped single-line string gadget.
+- [x] **Paragraph & Character Controls**: Adjustable line spacing (leading), letter spacing (tracking), and Left / Center / Right / Justified alignment (persisted in `.AIM` v6 with full backward compatibility for `.AIM` v4/v5 text layers).
+- [x] **Synthetic Bold, Italic, Underline & Outline Styles**: Algorithmic/faked **Bold** (horizontal overstrike/thickening) and **Italic** (smooth anti-aliased slant shear) alongside **Underline** and **Outline** stroke, so *any* Amiga bitmap `diskfont.library` font can be styled Bold/Italic even when the font family has no dedicated bold/italic `.font` files.
 

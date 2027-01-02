@@ -67,11 +67,16 @@ typedef struct AimEditorState {
     bool path_closed;
     int32_t path_active_node;
 
-    /* Text tool defaults */
-    char text_string[128];
+    /* Text tool defaults (Module 2 + Module 6 Extended Typography) */
+    char text_string[AIM_TEXT_MAX_LEN];
     char font_name[48];
     int32_t font_size;
     AimTextAlign text_align;
+    int32_t text_line_spacing;   /* % of font_size (60..300, default 120) */
+    int32_t text_letter_spacing; /* -4..+32 px (default 0) */
+    uint8_t text_style;          /* AIM_TEXT_STYLE_* bitmask */
+    uint8_t text_outline_width;  /* 1..8 px (default 1) */
+    AimPixel text_outline_color; /* Outline RGBA (default black) */
 
     /* Viewport zoom (100 = 1:1, 50 = 50%, 200 = 200%, 400 = 400%) & pan */
     int32_t zoom_pct;

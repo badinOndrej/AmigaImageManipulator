@@ -200,9 +200,13 @@ static bool parse_brush_shape(const char *tok, AimBrushShape *out) {
 
 static bool parse_text_align(const char *tok, AimTextAlign *out) {
     if (!tok || !tok[0]) return false;
-    if (cmd_eq(tok, "LEFT")   || cmd_eq(tok, "L") || cmd_eq(tok, "0")) { *out = AIM_TEXT_ALIGN_LEFT; return true; }
-    if (cmd_eq(tok, "CENTER") || cmd_eq(tok, "C") || cmd_eq(tok, "1")) { *out = AIM_TEXT_ALIGN_CENTER; return true; }
-    if (cmd_eq(tok, "RIGHT")  || cmd_eq(tok, "R") || cmd_eq(tok, "2")) { *out = AIM_TEXT_ALIGN_RIGHT; return true; }
+    if (cmd_eq(tok, "LEFT")      || cmd_eq(tok, "L") || cmd_eq(tok, "0")) { *out = AIM_TEXT_ALIGN_LEFT; return true; }
+    if (cmd_eq(tok, "CENTER")    || cmd_eq(tok, "C") || cmd_eq(tok, "1")) { *out = AIM_TEXT_ALIGN_CENTER; return true; }
+    if (cmd_eq(tok, "RIGHT")     || cmd_eq(tok, "R") || cmd_eq(tok, "2")) { *out = AIM_TEXT_ALIGN_RIGHT; return true; }
+    if (cmd_eq(tok, "JUSTIFY")   || cmd_eq(tok, "JUSTIFIED") || cmd_eq(tok, "J") || cmd_eq(tok, "3")) {
+        *out = AIM_TEXT_ALIGN_JUSTIFY;
+        return true;
+    }
     return false;
 }
 
@@ -605,6 +609,49 @@ AimScriptStatus aim_script_exec(AimScriptCtx *ctx, const char *cmdline,
         snprintf(ed->font_name, sizeof(ed->font_name), "%.47s", a1);
         ed->font_size  = fsz;
         ed->text_align = align;
+        script_note_ui(ctx, AIM_SCRIPT_UI_TOOLS);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "SETTEXTSTYLE")) {
+        /* SETTEXTSTYLE [NORMAL|BOLD|ITALIC|UNDERLINE|OUTLINE] [LEADING pct] [TRACKING px] [OUTLINEWIDTH px] */
+        bool saw_flag = false;
+        uint8_t new_style = 0;
+        bool clear_style = false;
+        for (;;) {
+            p = next_token(p, a1, sizeof(a1));
+            if (!a1[0]) break;
+            if (cmd_eq(a1, "NORMAL") || cmd_eq(a1, "NONE")) { clear_style = true; saw_flag = true; new_style = 0; }
+            else if (cmd_eq(a1, "BOLD"))      { new_style |= AIM_TEXT_STYLE_BOLD; saw_flag = true; }
+            else if (cmd_eq(a1, "ITALIC"))    { new_style |= AIM_TEXT_STYLE_ITALIC; saw_flag = true; }
+            else if (cmd_eq(a1, "UNDERLINE")) { new_style |= AIM_TEXT_STYLE_UNDERLINE; saw_flag = true; }
+            else if (cmd_eq(a1, "OUTLINE"))   { new_style |= AIM_TEXT_STYLE_OUTLINE; saw_flag = true; }
+            else if (cmd_eq(a1, "LEADING")) {
+                p = next_token(p, a2, sizeof(a2));
+                int32_t lv = 120;
+                if (!parse_i32(a2, &lv)) return AIM_SCRIPT_ERROR;
+                if (lv < 60) lv = 60;
+                if (lv > 300) lv = 300;
+                ed->text_line_spacing = lv;
+            } else if (cmd_eq(a1, "TRACKING")) {
+                p = next_token(p, a2, sizeof(a2));
+                int32_t tv = 0;
+                if (!parse_i32(a2, &tv)) return AIM_SCRIPT_ERROR;
+                if (tv < -4) tv = -4;
+                if (tv > 32) tv = 32;
+                ed->text_letter_spacing = tv;
+            } else if (cmd_eq(a1, "OUTLINEWIDTH")) {
+                p = next_token(p, a2, sizeof(a2));
+                int32_t ow = 1;
+                if (!parse_i32(a2, &ow)) return AIM_SCRIPT_ERROR;
+                if (ow < 1) ow = 1;
+                if (ow > 8) ow = 8;
+                ed->text_outline_width = (uint8_t)ow;
+            } else {
+                return AIM_SCRIPT_ERROR;
+            }
+        }
+        if (saw_flag || clear_style) ed->text_style = new_style;
         script_note_ui(ctx, AIM_SCRIPT_UI_TOOLS);
         return AIM_SCRIPT_OK;
     }
@@ -1938,11 +1985,79 @@ AimScriptStatus aim_script_exec(AimScriptCtx *ctx, const char *cmdline,
         if (fsz < 6) fsz = 6;
         if (fsz > 128) fsz = 128;
 
-        int32_t new_idx = aim_text_render_layer_ex(doc, txt, fname, fsz, tx, ty, ed->fg_color, align);
+        AimTextProps tp;
+        aim_text_props_defaults(&tp);
+        tp.text           = txt;
+        tp.font_name      = fname;
+        tp.font_size      = fsz;
+        tp.color          = ed->fg_color;
+        tp.align          = align;
+        tp.line_spacing   = ed->text_line_spacing;
+        tp.letter_spacing = ed->text_letter_spacing;
+        tp.style_flags    = ed->text_style;
+        tp.outline_width  = ed->text_outline_width;
+        tp.outline_color  = ed->text_outline_color;
+        int32_t new_idx = aim_text_render_layer_props(doc, &tp, tx, ty);
         if (new_idx < 0) return AIM_SCRIPT_ERROR;
         if (res_buf && res_sz > 0) {
             snprintf(res_buf, res_sz, "%ld", (long)new_idx);
         }
+        script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
+        return AIM_SCRIPT_OK;
+    }
+
+    if (cmd_eq(verb, "TEXTBOX")) {
+        /* TEXTBOX x y w h "text" [font] [size] [align] */
+        p = next_token(p, a1, sizeof(a1));
+        p = next_token(p, a2, sizeof(a2));
+        p = next_token(p, a3, sizeof(a3));
+        p = next_token(p, a4, sizeof(a4));
+        char txt[AIM_TEXT_MAX_LEN];
+        p = next_token(p, txt, sizeof(txt));
+        p = next_token(p, a5, sizeof(a5));
+        char a6[64] = "", a7[64] = "";
+        p = next_token(p, a6, sizeof(a6));
+        next_token(p, a7, sizeof(a7));
+        int32_t tx = 0, ty = 0, bw = 0, bh = 0;
+        if (!parse_i32(a1, &tx) || !parse_i32(a2, &ty) ||
+            !parse_i32(a3, &bw) || !parse_i32(a4, &bh) || bw <= 0) {
+            return AIM_SCRIPT_ERROR;
+        }
+        const char *fname = ed->font_name[0] ? ed->font_name : "topaz.font";
+        int32_t fsz = ed->font_size > 0 ? ed->font_size : 16;
+        AimTextAlign align = ed->text_align;
+        if (a5[0]) {
+            AimTextAlign maybe_al = align;
+            int32_t maybe_sz = 0;
+            if (parse_text_align(a5, &maybe_al)) align = maybe_al;
+            else if (parse_i32(a5, &maybe_sz)) {
+                fsz = maybe_sz;
+                if (a6[0] && !parse_text_align(a6, &align)) return AIM_SCRIPT_ERROR;
+            } else {
+                fname = a5;
+                if (a6[0] && !parse_i32(a6, &fsz)) return AIM_SCRIPT_ERROR;
+                if (a7[0] && !parse_text_align(a7, &align)) return AIM_SCRIPT_ERROR;
+            }
+        }
+        if (fsz < 8) fsz = 8;
+        if (fsz > 128) fsz = 128;
+        AimTextProps tp;
+        aim_text_props_defaults(&tp);
+        tp.text           = txt;
+        tp.font_name      = fname;
+        tp.font_size      = fsz;
+        tp.color          = ed->fg_color;
+        tp.align          = align;
+        tp.box_w          = bw;
+        tp.box_h          = bh > 0 ? bh : 0;
+        tp.line_spacing   = ed->text_line_spacing;
+        tp.letter_spacing = ed->text_letter_spacing;
+        tp.style_flags    = ed->text_style;
+        tp.outline_width  = ed->text_outline_width;
+        tp.outline_color  = ed->text_outline_color;
+        int32_t new_idx = aim_text_render_layer_props(doc, &tp, tx, ty);
+        if (new_idx < 0) return AIM_SCRIPT_ERROR;
+        if (res_buf && res_sz > 0) snprintf(res_buf, res_sz, "%ld", (long)new_idx);
         script_note_ui(ctx, AIM_SCRIPT_UI_LAYERS | AIM_SCRIPT_UI_REDRAW);
         return AIM_SCRIPT_OK;
     }

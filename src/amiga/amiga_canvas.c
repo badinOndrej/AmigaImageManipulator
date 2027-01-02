@@ -744,19 +744,27 @@ static void draw_bezier_path_overlay(AmigaApp *app) {
 static void draw_active_text_box(AmigaApp *app) {
     AimDocument *doc = app->editor.doc;
     struct Window *win = app->win_canvas;
-    if (!doc || !win || app->editor.active_tool != AIM_TOOL_TEXT || app->text_place_new) return;
-    AimLayer *act = aim_doc_active_layer(doc);
-    if (!act || !act->is_text_layer || !act->visible) return;
+    if (!doc || !win || app->editor.active_tool != AIM_TOOL_TEXT) return;
+
     AimRect r;
-    if (!aim_text_layer_bounds(act, &r)) return;
+    BOOL draw_caret = FALSE;
+    AimLayer *act = aim_doc_active_layer(doc);
+    if (app->text_box_dragging) {
+        r = app->text_drag_cur;
+        if (r.w < 2 && r.h < 2) return;
+    } else {
+        if (app->text_place_new || !act || !act->is_text_layer || !act->visible) return;
+        if (!aim_text_layer_frame(act, &r)) return;
+        draw_caret = app->text_edit_active;
+    }
 
     int32_t ox, oy, vw, vh;
     amiga_canvas_viewport_rect(app, win, &ox, &oy, &vw, &vh);
     int32_t max_x = ox + vw - 1;
     int32_t max_y = oy + vh - 1;
     int32_t vx0, vy0, vx1, vy1;
-    aim_editor_doc_to_view(&app->editor, r.x - 3, r.y - 3, &vx0, &vy0);
-    aim_editor_doc_to_view(&app->editor, r.x + r.w + 3, r.y + r.h + 3, &vx1, &vy1);
+    aim_editor_doc_to_view(&app->editor, r.x, r.y, &vx0, &vy0);
+    aim_editor_doc_to_view(&app->editor, r.x + r.w, r.y + r.h, &vx1, &vy1);
     int32_t x0 = ox + vx0, y0 = oy + vy0, x1 = ox + vx1, y1 = oy + vy1;
     if (x0 < ox) x0 = ox; else if (x0 > max_x) x0 = max_x;
     if (y0 < oy) y0 = oy; else if (y0 > max_y) y0 = max_y;
@@ -771,6 +779,46 @@ static void draw_active_text_box(AmigaApp *app) {
     Draw(rp, (WORD)x1, (WORD)y1); Draw(rp, (WORD)x0, (WORD)y1);
     Draw(rp, (WORD)x0, (WORD)y0);
     SetDrPt(rp, 0xFFFF);
+
+    /* 8 corner/edge resize handles (NW, N, NE, E, SE, S, SW, W) */
+    int32_t xm = (x0 + x1) / 2;
+    int32_t ym = (y0 + y1) / 2;
+    const int32_t hx[8] = { x0, xm, x1, x1, x1, xm, x0, x0 };
+    const int32_t hy[8] = { y0, y0, y0, ym, y1, y1, y1, ym };
+    for (int i = 0; i < 8; i++) {
+        int32_t bx0 = hx[i] - 3, by0 = hy[i] - 3;
+        int32_t bx1 = hx[i] + 3, by1 = hy[i] + 3;
+        if (bx0 < ox) bx0 = ox;
+        if (by0 < oy) by0 = oy;
+        if (bx1 > max_x) bx1 = max_x;
+        if (by1 > max_y) by1 = max_y;
+        if (bx1 >= bx0 && by1 >= by0) {
+            RectFill(rp, (WORD)bx0, (WORD)by0, (WORD)bx1, (WORD)by1);
+        }
+    }
+
+    /* Live text insertion caret when direct on-canvas typing is active */
+    if (draw_caret && act) {
+        int32_t cdx = 0, cdy = 0, cdh = 16;
+        if (aim_text_layout_caret(act, app->text_caret_pos, &cdx, &cdy, &cdh)) {
+            int32_t cvx0, cvy0, cvx1, cvy1;
+            aim_editor_doc_to_view(&app->editor, cdx, cdy, &cvx0, &cvy0);
+            aim_editor_doc_to_view(&app->editor, cdx, cdy + cdh, &cvx1, &cvy1);
+            int32_t sx = ox + cvx0;
+            int32_t sy0 = oy + cvy0;
+            int32_t sy1 = oy + cvy1;
+            if (sy1 < sy0 + 6) sy1 = sy0 + 6;
+            if (sx >= ox && sx <= max_x) {
+                if (sy0 < oy) sy0 = oy;
+                if (sy1 > max_y) sy1 = max_y;
+                if (sy1 >= sy0) {
+                    int32_t sx2 = (sx + 1 <= max_x) ? (sx + 1) : sx;
+                    RectFill(rp, (WORD)sx, (WORD)sy0, (WORD)sx2, (WORD)sy1);
+                }
+            }
+        }
+    }
+
     SetDrMd(rp, JAM1);
 }
 
@@ -1999,6 +2047,14 @@ static BOOL ensure_text_preview_cache(AmigaApp *app) {
                  app->text_prev_color.r == ed->fg_color.r &&
                  app->text_prev_color.g == ed->fg_color.g &&
                  app->text_prev_color.b == ed->fg_color.b &&
+                 app->text_prev_align == ed->text_align &&
+                 app->text_prev_leading == ed->text_line_spacing &&
+                 app->text_prev_tracking == ed->text_letter_spacing &&
+                 app->text_prev_style == ed->text_style &&
+                 app->text_prev_outw == ed->text_outline_width &&
+                 app->text_prev_outcol.r == ed->text_outline_color.r &&
+                 app->text_prev_outcol.g == ed->text_outline_color.g &&
+                 app->text_prev_outcol.b == ed->text_outline_color.b &&
                  strcmp(app->text_prev_str, ed->text_string) == 0 &&
                  strcmp(app->text_prev_font, ed->font_name) == 0);
     if (same) return TRUE;
@@ -2007,15 +2063,33 @@ static BOOL ensure_text_preview_cache(AmigaApp *app) {
     app->text_prev_pix = NULL;
     app->text_prev_w = app->text_prev_h = 0;
 
-    if (!aim_text_render_bitmap(ed->text_string, ed->font_name, ed->font_size,
-                                ed->fg_color, &app->text_prev_pix,
-                                &app->text_prev_w, &app->text_prev_h)) {
+    AimTextProps tp;
+    aim_text_props_defaults(&tp);
+    tp.text           = ed->text_string;
+    tp.font_name      = ed->font_name;
+    tp.font_size      = ed->font_size;
+    tp.color          = ed->fg_color;
+    tp.align          = ed->text_align;
+    tp.line_spacing   = ed->text_line_spacing;
+    tp.letter_spacing = ed->text_letter_spacing;
+    tp.style_flags    = ed->text_style;
+    tp.outline_width  = ed->text_outline_width;
+    tp.outline_color  = ed->text_outline_color;
+
+    if (!aim_text_render_bitmap_ex(&tp, &app->text_prev_pix,
+                                   &app->text_prev_w, &app->text_prev_h)) {
         return FALSE;
     }
     snprintf(app->text_prev_str, sizeof(app->text_prev_str), "%s", ed->text_string);
     snprintf(app->text_prev_font, sizeof(app->text_prev_font), "%s", ed->font_name);
-    app->text_prev_size  = ed->font_size;
-    app->text_prev_color = ed->fg_color;
+    app->text_prev_size     = ed->font_size;
+    app->text_prev_color    = ed->fg_color;
+    app->text_prev_align    = ed->text_align;
+    app->text_prev_leading  = ed->text_line_spacing;
+    app->text_prev_tracking = ed->text_letter_spacing;
+    app->text_prev_style    = ed->text_style;
+    app->text_prev_outw     = ed->text_outline_width;
+    app->text_prev_outcol   = ed->text_outline_color;
     return TRUE;
 }
 
@@ -2142,9 +2216,19 @@ void amiga_canvas_update_overlay(AmigaApp *app) {
     app->ov_has_clone = FALSE;
 
     /* Live true-color anti-aliased Text cursor preview when placing new text
-     * (suppressed while hovering inside an existing editable text layer you can click to edit) */
+     * (suppressed while typing, dragging a text box/handle, hovering an existing text layer,
+     * or when editor text fields belong to a previously selected text layer) */
     if (app->editor.active_tool == AIM_TOOL_TEXT && app->editor.hover_valid) {
-        BOOL over_existing = (!app->text_place_new && app->editor.doc &&
+        if (app->text_box_dragging || app->text_edit_active || app->text_from_existing_layer) return;
+        AimLayer *act_t = app->editor.doc ? aim_doc_active_layer(app->editor.doc) : NULL;
+        int32_t z = app->editor.zoom_pct > 0 ? app->editor.zoom_pct : 100;
+        int32_t htol = (7 * 100) / z;
+        if (htol < 5) htol = 5;
+        BOOL over_handle = (!app->text_place_new && act_t && act_t->is_text_layer &&
+                            aim_text_hit_handle(act_t, app->editor.hover_doc_x,
+                                                app->editor.hover_doc_y, htol) >= 0);
+        BOOL over_existing = over_handle ||
+                             (!app->text_place_new && app->editor.doc &&
                               aim_text_hit_test(app->editor.doc,
                                                 app->editor.hover_doc_x,
                                                 app->editor.hover_doc_y) >= 0);
@@ -2559,6 +2643,34 @@ void amiga_canvas_refine_draft(AmigaApp *app) {
         aim_doc_mark_dirty(app->editor.doc, dr);
         amiga_canvas_flush_dirty(app);
     }
+}
+
+void amiga_canvas_xor_text_box(AmigaApp *app) {
+    if (!app) return;
+    draw_active_text_box(app);
+}
+
+void amiga_canvas_flush_text_edit(AmigaApp *app) {
+    AimDocument *doc = app ? app->editor.doc : NULL;
+    struct Window *win = app ? app->win_canvas : NULL;
+    if (!app || !doc || !win) return;
+
+    AimRect vis = calc_visible_doc_rect(app, win, doc, app->editor.zoom_pct,
+                                        app->editor.pan_x, app->editor.pan_y);
+    if (!aim_rect_empty(doc->dirty) && !aim_rect_empty(vis)) {
+        AimRect dirty = aim_doc_composite_viewport(doc, vis, false);
+        if (!aim_rect_empty(dirty)) {
+            erase_overlay(app);
+            blit_doc_rect(app, dirty);
+            if ((app->prefs.show_guides && doc->guide_count > 0) ||
+                (app->prefs.show_pixel_grid && app->editor.zoom_pct >= 400) ||
+                app->prefs.show_tile_grid) {
+                draw_pixel_grid_and_guides(app);
+            }
+        }
+    }
+    draw_active_text_box(app);
+    amiga_defer_thumbs(app, TRUE, TRUE);
 }
 
 void amiga_canvas_flush_dirty(AmigaApp *app) {

@@ -35,6 +35,30 @@ AimPixel *aim_amiga_load_datatype(const char *path, int32_t *out_w, int32_t *out
     (void)path; (void)out_w; (void)out_h;
     return NULL;
 }
+AimAmigaFont *aim_amiga_font_open(const char *font_name, int32_t font_size) {
+    (void)font_name; (void)font_size;
+    return NULL;
+}
+void aim_amiga_font_close(AimAmigaFont *f) { (void)f; }
+int32_t aim_amiga_font_height(const AimAmigaFont *f) { (void)f; return 16; }
+int32_t aim_amiga_font_baseline(const AimAmigaFont *f) { (void)f; return 12; }
+int32_t aim_amiga_font_actual_size(const AimAmigaFont *f) { (void)f; return 12; }
+int32_t aim_amiga_font_char_width(const AimAmigaFont *f, uint8_t ch) { (void)f; (void)ch; return 8; }
+int32_t aim_amiga_font_measure_run(const AimAmigaFont *f, const char *text, int32_t len,
+                                   int32_t letter_spacing, int32_t justify_extra_px,
+                                   int32_t justify_spaces) {
+    (void)f; (void)text; (void)letter_spacing; (void)justify_extra_px; (void)justify_spaces;
+    return len * 8;
+}
+bool aim_amiga_font_render_run_alpha(const AimAmigaFont *f, const char *text, int32_t len,
+                                     int32_t letter_spacing, int32_t justify_extra_px,
+                                     int32_t justify_spaces,
+                                     uint8_t **out_alpha, int32_t *out_w, int32_t *out_h) {
+    (void)f; (void)text; (void)len; (void)letter_spacing;
+    (void)justify_extra_px; (void)justify_spaces;
+    (void)out_alpha; (void)out_w; (void)out_h;
+    return false;
+}
 bool aim_amiga_render_text_bitmap(const char *text, const char *font_name,
                                   int32_t font_size, AimPixel color,
                                   AimPixel **out_pixels, int32_t *out_w, int32_t *out_h) {
@@ -685,6 +709,45 @@ int main(void) {
             return 10;
         }
         printf("  Amiga .info Icons : OK (GlowIcon 2-state roundtrip)\n");
+    }
+
+    /* Smoke-test Module 6 Extended Typography & Resizable Text Boxes on m68k */
+    {
+        AimDocument *t6 = aim_doc_create(128, 80, true);
+        AimTextProps tp;
+        aim_text_props_defaults(&tp);
+        tp.text = "AMIGA RTG\nTYPOGRAPHY";
+        tp.font_name = "topaz.font";
+        tp.font_size = 12;
+        tp.color = aim_rgba(255, 240, 200, 255);
+        tp.align = AIM_TEXT_ALIGN_JUSTIFY;
+        tp.box_w = 96;
+        tp.box_h = 60;
+        tp.line_spacing = 130;
+        tp.letter_spacing = 1;
+        tp.style_flags = AIM_TEXT_STYLE_BOLD | AIM_TEXT_STYLE_ITALIC | AIM_TEXT_STYLE_UNDERLINE | AIM_TEXT_STYLE_OUTLINE;
+        tp.outline_width = 1;
+        tp.outline_color = aim_rgba(0, 0, 0, 255);
+        int32_t tidx = aim_text_render_layer_props(t6, &tp, 12, 8);
+        bool t6ok = (tidx == 1 && aim_text_hit_handle(t6->layers[tidx], 12, 8, 5) == 0);
+        if (t6ok) {
+            const char *t6path = "T:aim_m6_typo.aim";
+            t6ok = (aim_io_save(t6, t6path, AIM_FMT_AIM) == AIM_OK);
+            if (t6ok) {
+                AimDocument *re = aim_io_load(t6path, NULL);
+                t6ok = (re != NULL && re->layer_count == 2 &&
+                        re->layers[1]->text_box_w == 96 &&
+                        re->layers[1]->text_style == tp.style_flags);
+                aim_doc_destroy(re);
+                remove(t6path);
+            }
+        }
+        aim_doc_destroy(t6);
+        if (!t6ok) {
+            printf("ERROR: Module 6 Extended Typography m68k check failed!\n");
+            return 10;
+        }
+        printf("  Typography & Boxes: OK (Bold/Italic/Underline/Outline + .AIM v6)\n");
     }
 
     printf("AIM_TEST: PASS\n");

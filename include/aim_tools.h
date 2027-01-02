@@ -176,10 +176,31 @@ AimRect aim_tool_smudge_stroke(AimDocument *doc, AimBrush *brush, AimSmudgeState
                                int32_t x0, int32_t y0, int32_t x1, int32_t y1,
                                uint8_t strength);
 
+/* Extended Typography properties (Module 6) */
+typedef struct AimTextProps {
+    const char  *text;
+    const char  *font_name;
+    int32_t      font_size;
+    AimPixel     color;
+    AimTextAlign align;
+    int32_t      box_w;          /* 0 = point text (unwrapped), >0 = word-wrapping frame width */
+    int32_t      box_h;          /* 0 = auto height, >0 = resizable frame height */
+    int32_t      line_spacing;   /* Line height % of font_size (60..300, default 120) */
+    int32_t      letter_spacing; /* Extra horizontal tracking in px (-4..+32, default 0) */
+    uint8_t      style_flags;    /* AIM_TEXT_STYLE_* bitmask */
+    uint8_t      outline_width;  /* 1..8 px when AIM_TEXT_STYLE_OUTLINE is set */
+    AimPixel     outline_color;  /* Outline stroke RGBA */
+} AimTextProps;
+
+void aim_text_props_defaults(AimTextProps *props);
+void aim_text_props_from_layer(const AimLayer *layer, AimTextProps *out);
+
 /* Editable Text rendering (render to RGBA bitmap, create or update editable text layer) */
 bool aim_text_render_bitmap(const char *text, const char *font_name,
                             int32_t font_size, AimPixel color,
                             AimPixel **out_pixels, int32_t *out_w, int32_t *out_h);
+bool aim_text_render_bitmap_ex(const AimTextProps *props,
+                               AimPixel **out_pixels, int32_t *out_w, int32_t *out_h);
 int32_t aim_text_render_layer(AimDocument *doc, const char *text,
                               const char *font_name, int32_t font_size,
                               int32_t doc_x, int32_t doc_y, AimPixel color);
@@ -187,14 +208,41 @@ int32_t aim_text_render_layer_ex(AimDocument *doc, const char *text,
                                  const char *font_name, int32_t font_size,
                                  int32_t doc_x, int32_t doc_y, AimPixel color,
                                  AimTextAlign align);
+int32_t aim_text_render_layer_props(AimDocument *doc, const AimTextProps *props,
+                                    int32_t doc_x, int32_t doc_y);
 bool aim_text_update_layer(AimDocument *doc, int32_t layer_index,
                            const char *text, const char *font_name,
                            int32_t font_size, AimPixel color, AimTextAlign align);
+bool aim_text_update_layer_props(AimDocument *doc, int32_t layer_index,
+                                 const AimTextProps *props,
+                                 int32_t new_text_x, int32_t new_text_y,
+                                 bool record_undo);
 bool aim_text_layer_bounds(const AimLayer *layer, AimRect *out_doc_rect);
+bool aim_text_layer_frame(const AimLayer *layer, AimRect *out_doc_rect);
 int32_t aim_text_hit_test(const AimDocument *doc, int32_t doc_x, int32_t doc_y);
+/* Handle indices: 0=NW, 1=N, 2=NE, 3=E, 4=SE, 5=S, 6=SW, 7=W, 8=inside body, -1=miss */
+int32_t aim_text_hit_handle(const AimLayer *layer, int32_t doc_x, int32_t doc_y, int32_t tol);
+/* Caret layout helpers for direct on-canvas typing */
+bool aim_text_layout_caret(const AimLayer *layer, int32_t byte_pos,
+                           int32_t *out_doc_x, int32_t *out_doc_y, int32_t *out_h);
+int32_t aim_text_caret_from_point(const AimLayer *layer, int32_t doc_x, int32_t doc_y);
 
 #ifdef __AMIGA__
 /* AmigaOS diskfont.library / graphics.library anti-aliased text rasterizer */
+typedef struct AimAmigaFont AimAmigaFont;
+AimAmigaFont *aim_amiga_font_open(const char *font_name, int32_t font_size);
+void aim_amiga_font_close(AimAmigaFont *f);
+int32_t aim_amiga_font_height(const AimAmigaFont *f);
+int32_t aim_amiga_font_baseline(const AimAmigaFont *f);
+int32_t aim_amiga_font_actual_size(const AimAmigaFont *f);
+int32_t aim_amiga_font_char_width(const AimAmigaFont *f, uint8_t ch);
+int32_t aim_amiga_font_measure_run(const AimAmigaFont *f, const char *text, int32_t len,
+                                   int32_t letter_spacing, int32_t justify_extra_px,
+                                   int32_t justify_spaces);
+bool aim_amiga_font_render_run_alpha(const AimAmigaFont *f, const char *text, int32_t len,
+                                     int32_t letter_spacing, int32_t justify_extra_px,
+                                     int32_t justify_spaces,
+                                     uint8_t **out_alpha, int32_t *out_w, int32_t *out_h);
 bool aim_amiga_render_text_bitmap(const char *text, const char *font_name,
                                   int32_t font_size, AimPixel color,
                                   AimPixel **out_pixels, int32_t *out_w, int32_t *out_h);

@@ -171,23 +171,49 @@ static AmigaOptGroup tool_opt_group(AimToolType t) {
     }
 }
 
+void amiga_panels_reset_new_text_defaults(AmigaApp *app) {
+    if (!app) return;
+    app->text_from_existing_layer   = FALSE;
+    app->editor.text_string[0]      = '\0';
+    snprintf(app->editor.font_name, sizeof(app->editor.font_name), "helvetica.font");
+    app->editor.font_size           = 24;
+    app->editor.text_align          = AIM_TEXT_ALIGN_LEFT;
+    app->editor.text_line_spacing   = 120;
+    app->editor.text_letter_spacing = 0;
+    app->editor.text_style          = 0;
+    app->editor.text_outline_width  = 1;
+    app->editor.text_outline_color  = aim_rgba(0, 0, 0, 0);
+    if (app->gad_opt_text_str && app->win_tools) {
+        GT_SetGadgetAttrs(app->gad_opt_text_str, app->win_tools, NULL,
+                          GTST_String, (ULONG)"", TAG_DONE);
+    }
+}
+
 void amiga_panels_sync_text_from_layer(AmigaApp *app, BOOL focus_gadget) {
     if (!app || !app->editor.doc) return;
     AimLayer *act = aim_doc_active_layer(app->editor.doc);
     if (!act || !act->is_text_layer) return;
     app->text_place_new = FALSE;
+    app->text_from_existing_layer = TRUE;
     snprintf(app->editor.text_string, sizeof(app->editor.text_string), "%s", act->text_string);
     snprintf(app->editor.font_name, sizeof(app->editor.font_name), "%s", act->text_font);
-    app->editor.font_size  = act->text_size;
-    app->editor.text_align = act->text_align;
-    app->editor.fg_color   = act->text_color;
+    app->editor.font_size           = act->text_size > 0 ? act->text_size : 24;
+    app->editor.text_align          = act->text_align;
+    app->editor.text_line_spacing   = act->text_line_spacing >= 60 ? act->text_line_spacing : 120;
+    app->editor.text_letter_spacing = act->text_letter_spacing;
+    app->editor.text_style          = act->text_style;
+    app->editor.text_outline_width  = act->text_outline_width > 0 ? act->text_outline_width : 1;
+    app->editor.text_outline_color  = act->text_outline_color;
+    app->editor.fg_color            = act->text_color;
     aim_rgb_to_hsv(app->editor.fg_color, &app->editor.fg_hue,
                    &app->editor.fg_sat, &app->editor.fg_val);
     amiga_colorwheel_redraw(app);
     if (app->gad_opt_text_str && app->win_tools) {
+        const char *disp = strchr(app->editor.text_string, '\n')
+                           ? "(Multi-line)" : app->editor.text_string;
         GT_SetGadgetAttrs(app->gad_opt_text_str, app->win_tools, NULL,
-                          GTST_String, (ULONG)app->editor.text_string, TAG_DONE);
-        if (focus_gadget) {
+                          GTST_String, (ULONG)disp, TAG_DONE);
+        if (focus_gadget && !strchr(app->editor.text_string, '\n')) {
             ActivateGadget(app->gad_opt_text_str, app->win_tools, NULL);
         }
     }
@@ -199,23 +225,42 @@ void amiga_panels_live_update_text(AmigaApp *app) {
     AimLayer *act = aim_doc_active_layer(app->editor.doc);
     if (!act || !act->is_text_layer || act->locked) return;
     amiga_panels_commit_strings(app);
-    if (!app->editor.text_string[0]) return;
     /* Skip redundant re-render if nothing changed */
     if (strcmp(act->text_string, app->editor.text_string) == 0 &&
         strcmp(act->text_font, app->editor.font_name) == 0 &&
         act->text_size == app->editor.font_size &&
         act->text_align == app->editor.text_align &&
+        act->text_line_spacing == app->editor.text_line_spacing &&
+        act->text_letter_spacing == app->editor.text_letter_spacing &&
+        act->text_style == app->editor.text_style &&
+        act->text_outline_width == app->editor.text_outline_width &&
+        act->text_outline_color.r == app->editor.text_outline_color.r &&
+        act->text_outline_color.g == app->editor.text_outline_color.g &&
+        act->text_outline_color.b == app->editor.text_outline_color.b &&
         act->text_color.r == app->editor.fg_color.r &&
         act->text_color.g == app->editor.fg_color.g &&
         act->text_color.b == app->editor.fg_color.b) {
         return;
     }
-    if (aim_text_update_layer(app->editor.doc, app->editor.doc->active_layer,
-                              app->editor.text_string, app->editor.font_name,
-                              app->editor.font_size, app->editor.fg_color,
-                              app->editor.text_align)) {
-        amiga_panels_sync_layers(app);
-        amiga_canvas_redraw_all(app);
+    AimTextProps tp;
+    aim_text_props_from_layer(act, &tp);
+    tp.text           = app->editor.text_string;
+    tp.font_name      = app->editor.font_name;
+    tp.font_size      = app->editor.font_size;
+    tp.color          = app->editor.fg_color;
+    tp.align          = app->editor.text_align;
+    tp.line_spacing   = app->editor.text_line_spacing;
+    tp.letter_spacing = app->editor.text_letter_spacing;
+    tp.style_flags    = app->editor.text_style;
+    tp.outline_width  = app->editor.text_outline_width;
+    tp.outline_color  = app->editor.text_outline_color;
+
+    amiga_canvas_xor_text_box(app);
+    if (aim_text_update_layer_props(app->editor.doc, app->editor.doc->active_layer,
+                                    &tp, act->text_x, act->text_y, true)) {
+        amiga_canvas_flush_text_edit(app);
+    } else {
+        amiga_canvas_xor_text_box(app);
     }
 }
 
@@ -298,12 +343,14 @@ static void rebuild_tool_options_gadgets(AmigaApp *app) {
             ng.ng_Flags      = PLACETEXT_ABOVE;
             ng.ng_LeftEdge   = gx;
             ng.ng_TopEdge    = oy + 12;
-            ng.ng_Width      = 152;
+            ng.ng_Width      = 108;
             ng.ng_Height     = 18;
             ng.ng_GadgetText = NULL; /* Drawn in crisp white Pen 2 on AIM_UI_BG */
             ng.ng_GadgetID   = GID_OPT_TEXT_STR;
+            const char *disp = strchr(app->editor.text_string, '\n')
+                               ? "(Multi-line)" : app->editor.text_string;
             gad = CreateGadget(STRING_KIND, gad, &ng,
-                GTST_String,   (ULONG)app->editor.text_string,
+                GTST_String,   (ULONG)disp,
                 GTST_MaxChars, sizeof(app->editor.text_string) - 1, TAG_DONE);
             app->gad_opt_text_str = gad;
             if (gad) {
@@ -423,28 +470,47 @@ static void draw_tool_options_area(AmigaApp *app) {
     } else if (app->active_opt_group == AOG_TEXT) {
         AimLayer *act_l = app->editor.doc ? aim_doc_active_layer(app->editor.doc) : NULL;
         BOOL editing_text = (act_l && act_l->is_text_layer && !app->text_place_new);
-        ui_draw_label(rp, gx, oy + 9, editing_text ? "Edit Text (Ret=Ok)" : "New Text");
-        ui_draw_label(rp, gx, oy + 41, "Font (ASL Selector)");
+        const char *hdr = app->text_edit_active ? "Typing (Esc=End)"
+                          : (editing_text ? "Edit Text" : "New Text");
+        ui_draw_label(rp, gx, oy + 9, hdr);
+        ui_draw_button(rp, gx + 112, oy + 12, 40, 18, "Edit", FALSE);
+
         char flbl[48];
         format_font_button(app->editor.font_name, app->editor.font_size, flbl, sizeof(flbl));
-        amiga_dropdown_draw(win, gx, oy + 44, 152, 18, flbl);
+        amiga_dropdown_draw(win, gx, oy + 34, 152, 18, flbl);
 
         snprintf(lbl, sizeof(lbl), "Size: %ldpx", (long)app->editor.font_size);
-        ui_draw_slider(rp, gx, oy + 78, 152, lbl, app->editor.font_size, 8, 96);
+        ui_draw_slider(rp, gx, oy + 65, 152, lbl, app->editor.font_size, 8, 96);
 
-        ui_draw_button(rp, gx,       oy + 98, 48, 18, "Left",
+        ui_draw_button(rp, gx,       oy + 81, 36, 17, "Lft",
                        app->editor.text_align == AIM_TEXT_ALIGN_LEFT);
-        ui_draw_button(rp, gx + 52,  oy + 98, 48, 18, "Ctr",
+        ui_draw_button(rp, gx + 38,  oy + 81, 36, 17, "Ctr",
                        app->editor.text_align == AIM_TEXT_ALIGN_CENTER);
-        ui_draw_button(rp, gx + 104, oy + 98, 48, 18, "Rgt",
+        ui_draw_button(rp, gx + 76,  oy + 81, 36, 17, "Rgt",
                        app->editor.text_align == AIM_TEXT_ALIGN_RIGHT);
+        ui_draw_button(rp, gx + 114, oy + 81, 38, 17, "Jst",
+                       app->editor.text_align == AIM_TEXT_ALIGN_JUSTIFY);
+
+        ui_draw_button(rp, gx,       oy + 101, 36, 17, "B",
+                       (app->editor.text_style & AIM_TEXT_STYLE_BOLD) != 0);
+        ui_draw_button(rp, gx + 38,  oy + 101, 36, 17, "I",
+                       (app->editor.text_style & AIM_TEXT_STYLE_ITALIC) != 0);
+        ui_draw_button(rp, gx + 76,  oy + 101, 36, 17, "U",
+                       (app->editor.text_style & AIM_TEXT_STYLE_UNDERLINE) != 0);
+        ui_draw_button(rp, gx + 114, oy + 101, 38, 17, "O",
+                       (app->editor.text_style & AIM_TEXT_STYLE_OUTLINE) != 0);
+
+        snprintf(lbl, sizeof(lbl), "Ld:%ld%%", (long)app->editor.text_line_spacing);
+        ui_draw_slider(rp, gx, oy + 132, 72, lbl, app->editor.text_line_spacing, 60, 250);
+        snprintf(lbl, sizeof(lbl), "Trk:%+ld", (long)app->editor.text_letter_spacing);
+        ui_draw_slider(rp, gx + 80, oy + 132, 72, lbl, app->editor.text_letter_spacing, -4, 24);
 
         if (editing_text) {
-            ui_draw_button(rp, gx,       oy + 122, 48, 20, "Apply",  TRUE);
-            ui_draw_button(rp, gx + 52,  oy + 122, 48, 20, "+New",   FALSE);
-            ui_draw_button(rp, gx + 104, oy + 122, 48, 20, "Raster", FALSE);
+            ui_draw_button(rp, gx,       oy + 150, 48, 20, "Type", app->text_edit_active);
+            ui_draw_button(rp, gx + 52,  oy + 150, 48, 20, "+New", FALSE);
+            ui_draw_button(rp, gx + 104, oy + 150, 48, 20, "Rast", FALSE);
         } else {
-            ui_draw_label(rp, gx, oy + 135, "Click canvas=Place");
+            ui_draw_label(rp, gx, oy + 163, "Drag box / Click");
         }
 
         if (app->glist_tools) {
@@ -576,7 +642,7 @@ static BOOL open_tools_window(AmigaApp *app) {
     app->tools_drag_slider = 0;
 
     int32_t ww = 186;
-    int32_t wh = app->screen->WBorTop + app->screen->Font->ta_YSize + 354;
+    int32_t wh = app->screen->WBorTop + app->screen->Font->ta_YSize + 374;
     int32_t max_h = app->screen->Height - app->screen->BarHeight - 2;
     if (wh > max_h && max_h >= 240) wh = max_h;
     int32_t left = app->prefs.win_tools.x;
@@ -982,9 +1048,9 @@ void amiga_panels_close(AmigaApp *app) {
 
 void amiga_panels_commit_strings(AmigaApp *app) {
     if (!app) return;
-    if (app->gad_opt_text_str) {
+    if (app->gad_opt_text_str && !strchr(app->editor.text_string, '\n')) {
         struct StringInfo *si = (struct StringInfo *)app->gad_opt_text_str->SpecialInfo;
-        if (si && si->Buffer) {
+        if (si && si->Buffer && strcmp((const char *)si->Buffer, "(Multi-line)") != 0) {
             snprintf(app->editor.text_string, sizeof(app->editor.text_string),
                      "%s", (const char *)si->Buffer);
         }
@@ -1008,8 +1074,10 @@ void amiga_panels_sync_tools(AmigaApp *app) {
         rebuild_tool_options_gadgets(app);
     } else {
         if (app->gad_opt_text_str) {
+            const char *disp = strchr(app->editor.text_string, '\n')
+                               ? "(Multi-line)" : app->editor.text_string;
             GT_SetGadgetAttrs(app->gad_opt_text_str, app->win_tools, NULL,
-                              GTST_String, (ULONG)app->editor.text_string, TAG_DONE);
+                              GTST_String, (ULONG)disp, TAG_DONE);
         }
         amiga_panels_draw_tools(app);
     }
@@ -1103,8 +1171,14 @@ static void apply_tools_slider(AmigaApp *app, int32_t slider_id, WORD mx, int32_
         else app->editor.fill_tolerance = v;
     } else if (app->active_opt_group == AOG_SHAPE && slider_id == 1) {
         app->editor.shape_border = ui_slider_value_at(mx, gx, 152, 1, 32);
-    } else if (app->active_opt_group == AOG_TEXT && slider_id == 1) {
-        app->editor.font_size = ui_slider_value_at(mx, gx, 152, 8, 96);
+    } else if (app->active_opt_group == AOG_TEXT) {
+        if (slider_id == 1) {
+            app->editor.font_size = ui_slider_value_at(mx, gx, 152, 8, 96);
+        } else if (slider_id == 2) {
+            app->editor.text_line_spacing = ui_slider_value_at(mx, gx, 72, 60, 250);
+        } else if (slider_id == 3) {
+            app->editor.text_letter_spacing = ui_slider_value_at(mx, gx + 80, 72, -4, 24);
+        }
     }
     draw_tool_options_area(app);
 }
@@ -1114,9 +1188,9 @@ void amiga_panels_handle_tools_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD m
     tools_grid_origin(app, &gx, &gy, &oy);
 
     if (cl == IDCMP_MOUSEBUTTONS && code == SELECTUP) {
-        BOOL was_text_size = (app->active_opt_group == AOG_TEXT && app->tools_drag_slider == 1);
+        BOOL was_text_sl = (app->active_opt_group == AOG_TEXT && app->tools_drag_slider != 0);
         app->tools_drag_slider = 0;
-        if (was_text_size) amiga_panels_live_update_text(app);
+        if (was_text_sl) amiga_panels_live_update_text(app);
         return;
     }
 
@@ -1161,11 +1235,17 @@ void amiga_panels_handle_tools_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD m
                 if (prev != (AimToolType)idx) {
                     aim_editor_poly_cancel(&app->editor);
                     aim_editor_crop_cancel(&app->editor);
+                    if (app->text_edit_active) app->text_edit_active = FALSE;
                 }
                 app->editor.active_tool = (AimToolType)idx;
                 app->text_place_new = FALSE;
                 if (app->editor.active_tool == AIM_TOOL_TEXT) {
-                    amiga_panels_sync_text_from_layer(app, FALSE);
+                    AimLayer *act_t = app->editor.doc ? aim_doc_active_layer(app->editor.doc) : NULL;
+                    if (act_t && act_t->is_text_layer) {
+                        amiga_panels_sync_text_from_layer(app, FALSE);
+                    } else if (app->text_from_existing_layer) {
+                        amiga_panels_reset_new_text_defaults(app);
+                    }
                 }
                 rebuild_tool_options_gadgets(app);
                 amiga_canvas_update_title(app);
@@ -1313,32 +1393,63 @@ void amiga_panels_handle_tools_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD m
         }
     } else if (app->active_opt_group == AOG_TEXT) {
         amiga_panels_commit_strings(app);
-        if (my >= oy + 44 && my < oy + 62) {
+        if (my >= oy + 12 && my < oy + 30 && mx >= gx + 112) {
+            amiga_dialog_edit_text(app);
+        } else if (my >= oy + 34 && my < oy + 52) {
             if (amiga_asl_request_font(app, app->editor.font_name,
                                        sizeof(app->editor.font_name),
                                        &app->editor.font_size)) {
                 draw_tool_options_area(app);
                 amiga_panels_live_update_text(app);
+                if (app->text_edit_active && app->win_canvas) {
+                    ActivateWindow(app->win_canvas);
+                }
             }
-        } else if (my >= oy + 74 && my <= oy + 92) {
+        } else if (my >= oy + 60 && my <= oy + 78) {
             app->tools_drag_slider = 1;
             apply_tools_slider(app, 1, mx, gx);
-        } else if (my >= oy + 98 && my < oy + 116) {
-            if (mx < gx + 50)       app->editor.text_align = AIM_TEXT_ALIGN_LEFT;
-            else if (mx < gx + 102) app->editor.text_align = AIM_TEXT_ALIGN_CENTER;
-            else                    app->editor.text_align = AIM_TEXT_ALIGN_RIGHT;
+        } else if (my >= oy + 81 && my < oy + 98) {
+            if (mx < gx + 37)       app->editor.text_align = AIM_TEXT_ALIGN_LEFT;
+            else if (mx < gx + 75)  app->editor.text_align = AIM_TEXT_ALIGN_CENTER;
+            else if (mx < gx + 113) app->editor.text_align = AIM_TEXT_ALIGN_RIGHT;
+            else                    app->editor.text_align = AIM_TEXT_ALIGN_JUSTIFY;
             draw_tool_options_area(app);
             amiga_panels_live_update_text(app);
-        } else if (my >= oy + 122 && my < oy + 142 && app->editor.doc) {
+        } else if (my >= oy + 101 && my < oy + 118) {
+            if (mx < gx + 37)       app->editor.text_style ^= AIM_TEXT_STYLE_BOLD;
+            else if (mx < gx + 75)  app->editor.text_style ^= AIM_TEXT_STYLE_ITALIC;
+            else if (mx < gx + 113) app->editor.text_style ^= AIM_TEXT_STYLE_UNDERLINE;
+            else                    app->editor.text_style ^= AIM_TEXT_STYLE_OUTLINE;
+            draw_tool_options_area(app);
+            amiga_panels_live_update_text(app);
+        } else if (my >= oy + 126 && my <= oy + 146) {
+            if (mx < gx + 76) {
+                app->tools_drag_slider = 2;
+                apply_tools_slider(app, 2, mx, gx);
+            } else {
+                app->tools_drag_slider = 3;
+                apply_tools_slider(app, 3, mx, gx);
+            }
+        } else if (my >= oy + 150 && my < oy + 170 && app->editor.doc) {
             AimLayer *act_l = aim_doc_active_layer(app->editor.doc);
             if (act_l && act_l->is_text_layer && !app->text_place_new) {
                 if (mx < gx + 50) {
-                    amiga_panels_live_update_text(app);
+                    app->text_edit_active = !app->text_edit_active;
+                    app->text_edit_undo_saved = FALSE;
+                    if (app->text_edit_active) {
+                        app->text_caret_pos = (int32_t)strlen(act_l->text_string);
+                        if (app->win_canvas) ActivateWindow(app->win_canvas);
+                    }
+                    draw_tool_options_area(app);
+                    amiga_canvas_redraw_all(app);
                 } else if (mx < gx + 102) {
+                    app->text_edit_active = FALSE;
                     app->text_place_new = TRUE;
+                    amiga_panels_reset_new_text_defaults(app);
                     draw_tool_options_area(app);
                     amiga_canvas_redraw_all(app);
                 } else {
+                    app->text_edit_active = FALSE;
                     aim_doc_undo_begin_snapshot(app->editor.doc, "Rasterize Text");
                     aim_layer_rasterize(act_l);
                     aim_doc_undo_commit(app->editor.doc);
@@ -1617,6 +1728,11 @@ void amiga_panels_handle_layers_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD 
                 if (app->editor.active_tool == AIM_TOOL_TEXT) {
                     if (clicked->is_text_layer) {
                         amiga_panels_sync_text_from_layer(app, FALSE);
+                    } else {
+                        app->text_edit_active = FALSE;
+                        if (app->text_from_existing_layer) {
+                            amiga_panels_reset_new_text_defaults(app);
+                        }
                     }
                     draw_tool_options_area(app);
                     amiga_canvas_redraw_all(app);

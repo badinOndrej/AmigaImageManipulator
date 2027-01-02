@@ -27,7 +27,7 @@
 #include <string.h>
 #include <ctype.h>
 
-const char g_amiga_ver[] = "$VER: AIM " AIM_VERSION_STR " (31.12.2026) Amiga Image Manipulator RTG";
+const char g_amiga_ver[] = "$VER: AIM " AIM_VERSION_STR " (02.01.2027) Amiga Image Manipulator RTG";
 
 /* Request automatic 64 KB stack via libnix swapstack so launching from a
  * default 4 KB Workbench icon or Shell never overflows the stack! */
@@ -42,6 +42,7 @@ struct Library       *DataTypesBase = NULL;
 struct Library       *DiskfontBase  = NULL;
 struct Library       *IconBase      = NULL;
 struct Library       *WorkbenchBase = NULL;
+struct Library       *KeymapBase    = NULL;
 struct RxsLib        *RexxSysBase   = NULL;
 /* UtilityBase is auto-opened by libnix before main() (used by libnix strcasecmp);
  * defining it here would shadow libnix's auto-opener and leave it NULL during init! */
@@ -57,6 +58,7 @@ static BOOL open_libraries(void) {
     DiskfontBase  = OpenLibrary((STRPTR)"diskfont.library", 36);
     IconBase      = OpenLibrary((STRPTR)"icon.library", 36);
     WorkbenchBase = OpenLibrary((STRPTR)"workbench.library", 36);
+    KeymapBase    = OpenLibrary((STRPTR)"keymap.library", 36);
     amiga_locale_open();
 
     if (!IntuitionBase || !GfxBase || !GadToolsBase || !CyberGfxBase) {
@@ -77,6 +79,7 @@ static BOOL open_libraries(void) {
 static void close_libraries(void) {
     amiga_locale_close();
     if (RexxSysBase)   { CloseLibrary((struct Library *)RexxSysBase); RexxSysBase = NULL; }
+    if (KeymapBase)    { CloseLibrary(KeymapBase);    KeymapBase    = NULL; }
     if (WorkbenchBase) { CloseLibrary(WorkbenchBase); WorkbenchBase = NULL; }
     if (IconBase)      { CloseLibrary(IconBase);      IconBase      = NULL; }
     if (DiskfontBase)  { CloseLibrary(DiskfontBase);  DiskfontBase  = NULL; }
@@ -339,23 +342,80 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
             }
             bool shift_held = (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
             bool alt_held   = (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT)) != 0;
-            if (app->editor.active_tool == AIM_TOOL_TEXT) {
+            if (app->editor.active_tool == AIM_TOOL_TEXT && app->editor.doc) {
                 amiga_panels_commit_strings(app);
-                int32_t hit_txt = (!app->text_place_new && app->editor.doc)
+                AimLayer *act = aim_doc_active_layer(app->editor.doc);
+                int32_t z = app->editor.zoom_pct > 0 ? app->editor.zoom_pct : 100;
+                int32_t htol = (7 * 100) / z;
+                if (htol < 5) htol = 5;
+
+                /* 1. Check 8 resize handles (or Alt+drag move / click-to-type) on active text layer */
+                if (!app->text_place_new && act && act->is_text_layer && act->visible && !act->locked) {
+                    int32_t hhit = aim_text_hit_handle(act, dx, dy, htol);
+                    if (hhit >= 0 && hhit <= 7) {
+                        AimRect fr;
+                        if (aim_text_layer_frame(act, &fr)) {
+                            app->text_edit_active = FALSE;
+                            app->text_edit_undo_saved = FALSE;
+                            app->text_box_dragging = TRUE;
+                            app->text_drag_mode = hhit;
+                            app->text_drag_orig = fr;
+                            app->text_drag_cur  = fr;
+                            app->text_drag_start_dx = dx;
+                            app->text_drag_start_dy = dy;
+                            amiga_canvas_redraw_all(app);
+                            return;
+                        }
+                    } else if (hhit == 8) {
+                        if (alt_held) {
+                            AimRect fr;
+                            if (aim_text_layer_frame(act, &fr)) {
+                                app->text_edit_active = FALSE;
+                                app->text_edit_undo_saved = FALSE;
+                                app->text_box_dragging = TRUE;
+                                app->text_drag_mode = 8;
+                                app->text_drag_orig = fr;
+                                app->text_drag_cur  = fr;
+                                app->text_drag_start_dx = dx;
+                                app->text_drag_start_dy = dy;
+                                amiga_canvas_redraw_all(app);
+                                return;
+                            }
+                        }
+                        /* Direct on-canvas click-to-place-caret editing */
+                        app->text_edit_active = TRUE;
+                        app->text_edit_undo_saved = FALSE;
+                        app->text_caret_pos = aim_text_caret_from_point(act, dx, dy);
+                        amiga_panels_sync_text_from_layer(app, FALSE);
+                        amiga_panels_draw_tools(app);
+                        amiga_canvas_redraw_all(app);
+                        return;
+                    }
+                }
+
+                /* 2. Clicked another existing editable text layer -> select & begin direct typing */
+                int32_t hit_txt = (!app->text_place_new)
                                   ? aim_text_hit_test(app->editor.doc, dx, dy) : -1;
                 if (hit_txt >= 0) {
-                    /* Clicked an existing editable text layer -> select & live-edit it! */
                     app->editor.doc->active_layer = hit_txt;
-                    amiga_panels_sync_text_from_layer(app, TRUE);
+                    AimLayer *nl = aim_doc_active_layer(app->editor.doc);
+                    app->text_edit_active = TRUE;
+                    app->text_edit_undo_saved = FALSE;
+                    app->text_caret_pos = nl ? aim_text_caret_from_point(nl, dx, dy) : 0;
+                    amiga_panels_sync_text_from_layer(app, FALSE);
                     amiga_panels_sync_layers(app);
                     amiga_panels_draw_tools(app);
                     amiga_canvas_redraw_all(app);
                 } else {
-                    /* Clicked empty canvas (or after +New) -> place a new editable text layer */
-                    app->text_place_new = FALSE;
-                    aim_editor_pointer_down_mod(&app->editor, dx, dy, shift_held, alt_held);
-                    amiga_panels_sync_layers(app);
-                    amiga_panels_draw_tools(app);
+                    /* 3. Drag out a new resizable text box (or single-click for point text) */
+                    app->text_edit_active = FALSE;
+                    app->text_edit_undo_saved = FALSE;
+                    app->text_box_dragging = TRUE;
+                    app->text_drag_mode = -2;
+                    app->text_drag_orig = aim_rect_make(dx, dy, 0, 0);
+                    app->text_drag_cur  = aim_rect_make(dx, dy, 0, 0);
+                    app->text_drag_start_dx = dx;
+                    app->text_drag_start_dy = dy;
                     amiga_canvas_redraw_all(app);
                 }
                 return;
@@ -378,6 +438,69 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
             } else {
                 amiga_canvas_flush_dirty_interactive(app, FALSE);
             }
+        } else if (code == SELECTUP && app->text_box_dragging) {
+            int32_t mode = app->text_drag_mode;
+            AimRect cur  = app->text_drag_cur;
+            app->text_box_dragging = FALSE;
+            app->text_drag_mode = 0;
+
+            if (app->editor.doc) {
+                if (mode == -2) {
+                    /* Create new resizable text box (if dragged >= 14px) or point text (single click).
+                     * Never replicate settings from a previously selected text layer! */
+                    if (app->text_from_existing_layer) {
+                        amiga_panels_reset_new_text_defaults(app);
+                    }
+                    app->text_place_new = FALSE;
+                    AimTextProps tp;
+                    aim_text_props_defaults(&tp);
+                    tp.text           = app->editor.text_string;
+                    tp.font_name      = app->editor.font_name;
+                    tp.font_size      = app->editor.font_size;
+                    tp.color          = app->editor.fg_color;
+                    tp.align          = app->editor.text_align;
+                    tp.line_spacing   = app->editor.text_line_spacing;
+                    tp.letter_spacing = app->editor.text_letter_spacing;
+                    tp.style_flags    = app->editor.text_style;
+                    tp.outline_width  = app->editor.text_outline_width;
+                    tp.outline_color  = app->editor.text_outline_color;
+                    int32_t px = app->text_drag_start_dx;
+                    int32_t py = app->text_drag_start_dy;
+                    if (cur.w >= 14 || cur.h >= 14) {
+                        px = cur.x;
+                        py = cur.y;
+                        tp.box_w = cur.w >= 32 ? cur.w : 32;
+                        int32_t min_h = tp.font_size + 8;
+                        tp.box_h = cur.h >= min_h ? cur.h : min_h;
+                    }
+                    int32_t idx = aim_text_render_layer_props(app->editor.doc, &tp, px, py);
+                    if (idx >= 0) {
+                        AimLayer *nl = app->editor.doc->layers[idx];
+                        app->text_from_existing_layer = TRUE;
+                        app->text_edit_active = TRUE;
+                        app->text_edit_undo_saved = FALSE;
+                        app->text_caret_pos = nl ? (int32_t)strlen(nl->text_string) : 0;
+                    }
+                } else if (mode >= 0 && mode <= 8) {
+                    AimLayer *act = aim_doc_active_layer(app->editor.doc);
+                    if (act && act->is_text_layer && !act->locked) {
+                        AimTextProps tp;
+                        aim_text_props_from_layer(act, &tp);
+                        int32_t new_tx = cur.x - act->offset_x;
+                        int32_t new_ty = cur.y - act->offset_y;
+                        if (mode <= 7) {
+                            tp.box_w = cur.w >= 24 ? cur.w : 24;
+                            tp.box_h = cur.h >= 16 ? cur.h : 16;
+                        }
+                        aim_text_update_layer_props(app->editor.doc, app->editor.doc->active_layer,
+                                                    &tp, new_tx, new_ty, true);
+                    }
+                }
+                amiga_panels_sync_layers(app);
+                amiga_panels_draw_tools(app);
+                amiga_canvas_redraw_all(app);
+            }
+            return;
         } else if (code == SELECTUP && app->editor.dragging) {
             /* Multi-Document MDI: dragging active layer with Move tool and releasing over
              * another open AIM canvas window clones & drops the layer into that document! */
@@ -436,6 +559,41 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
         }
     } else if (cl == IDCMP_MOUSEMOVE) {
         aim_editor_pointer_hover(&app->editor, dx, dy, inside);
+        if (app->text_box_dragging) {
+            int32_t mode = app->text_drag_mode;
+            AimRect r = app->text_drag_orig;
+            if (mode == -2) {
+                int32_t x0 = app->text_drag_start_dx < dx ? app->text_drag_start_dx : dx;
+                int32_t y0 = app->text_drag_start_dy < dy ? app->text_drag_start_dy : dy;
+                int32_t x1 = app->text_drag_start_dx > dx ? app->text_drag_start_dx : dx;
+                int32_t y1 = app->text_drag_start_dy > dy ? app->text_drag_start_dy : dy;
+                r = aim_rect_make(x0, y0, x1 - x0, y1 - y0);
+            } else if (mode == 8) {
+                r.x += (dx - app->text_drag_start_dx);
+                r.y += (dy - app->text_drag_start_dy);
+            } else if (mode >= 0 && mode <= 7) {
+                int32_t x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h;
+                int32_t ddx = dx - app->text_drag_start_dx;
+                int32_t ddy = dy - app->text_drag_start_dy;
+                if (mode == 0 || mode == 6 || mode == 7) x0 += ddx;
+                if (mode == 2 || mode == 3 || mode == 4) x1 += ddx;
+                if (mode == 0 || mode == 1 || mode == 2) y0 += ddy;
+                if (mode == 4 || mode == 5 || mode == 6) y1 += ddy;
+                if (x1 - x0 < 24) {
+                    if (mode == 0 || mode == 6 || mode == 7) x0 = x1 - 24;
+                    else x1 = x0 + 24;
+                }
+                if (y1 - y0 < 16) {
+                    if (mode == 0 || mode == 1 || mode == 2) y0 = y1 - 16;
+                    else y1 = y0 + 16;
+                }
+                r = aim_rect_make(x0, y0, x1 - x0, y1 - y0);
+            }
+            amiga_canvas_xor_text_box(app);
+            app->text_drag_cur = r;
+            amiga_canvas_xor_text_box(app);
+            return;
+        }
         if (!app->editor.dragging) {
             amiga_canvas_draw_status_bar(app);
             if (app->prefs.show_rulers) amiga_canvas_draw_rulers(app);
@@ -468,18 +626,40 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
 
 static void select_tool_shortcut(AmigaApp *app, AimToolType tool) {
     if (!app || app->editor.active_tool == tool) return;
+    if (app->text_edit_active) amiga_text_stop_editing(app);
+    AimToolType prev = app->editor.active_tool;
     app->editor.active_tool = tool;
+    app->text_place_new = FALSE;
+    if (tool == AIM_TOOL_TEXT) {
+        AimLayer *act_t = app->editor.doc ? aim_doc_active_layer(app->editor.doc) : NULL;
+        if (act_t && act_t->is_text_layer) {
+            amiga_panels_sync_text_from_layer(app, FALSE);
+        } else if (app->text_from_existing_layer) {
+            amiga_panels_reset_new_text_defaults(app);
+        }
+    }
     amiga_panels_sync_tools(app);
     amiga_canvas_update_title(app);
     amiga_canvas_draw_status_bar(app);
-    amiga_canvas_update_overlay(app);
+    if (prev == AIM_TOOL_TEXT || tool == AIM_TOOL_TEXT) {
+        amiga_canvas_redraw_all(app);
+    } else {
+        amiga_canvas_update_overlay(app);
+    }
 }
 
 static void handle_rawkey(AmigaApp *app, UWORD code, UWORD qual) {
-    /* Spacebar down (0x40) / up (0xC0) for hand-panning */
-    if (code == 0x40) { app->space_held = TRUE; return; }
+    /* Spacebar up (0xC0) always clears hand-panning */
     if (code == 0xC0) { app->space_held = FALSE; app->panning = FALSE; return; }
     if (code & 0x80) return; /* Ignore other key-up transitions */
+
+    /* Direct on-canvas typing intercepts keys (including Space, Return, Arrows, Backspace, Delete, Esc) */
+    if (app->text_edit_active && amiga_text_handle_rawkey(app, code, qual)) {
+        return;
+    }
+
+    /* Spacebar down (0x40) for hand-panning */
+    if (code == 0x40) { app->space_held = TRUE; return; }
 
     /* Ctrl+0 -> Zoom Fit-to-Window */
     if (code == 0x0A && (qual & IEQUALIFIER_CONTROL)) {
@@ -722,6 +902,7 @@ int main(int argc, char **argv) {
 
     if (debug_trace) { printf("[AIM] 5: editor_init\n"); fflush(stdout); }
     aim_editor_init(&app.editor, 480, 360);
+    app.editor.text_string[0] = '\0'; /* Clean blank slate for new on-canvas text boxes */
     aim_macro_init(&app.macro_rec);
     aim_softproof_init(&app.soft_proof);
     app.editor.macro_rec = &app.macro_rec;

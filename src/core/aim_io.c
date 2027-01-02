@@ -222,12 +222,28 @@ static AimError save_aim(AimDocument *doc, const char *path) {
             thdr[13] = l->text_color.g;
             thdr[14] = l->text_color.b;
             thdr[15] = l->text_color.a;
-            thdr[16] = (uint8_t)l->text_align;
+            /* Bit 7 (0x80) signals Module 6 extended typography 20-byte block follows text_string */
+            thdr[16] = (uint8_t)(((uint8_t)l->text_align & 0x0FU) | 0x80U);
             thdr[17] = (uint8_t)flen;
             put_be16(thdr + 18, (uint16_t)tlen);
             ok = (fwrite(thdr, 1, sizeof(thdr), fp) == sizeof(thdr));
             if (ok && flen > 0) ok = (fwrite(l->text_font, 1, flen, fp) == flen);
             if (ok && tlen > 0) ok = (fwrite(l->text_string, 1, tlen, fp) == tlen);
+            if (ok) {
+                uint8_t text6[20];
+                memset(text6, 0, sizeof(text6));
+                put_be32(text6 + 0, (uint32_t)l->text_box_w);
+                put_be32(text6 + 4, (uint32_t)l->text_box_h);
+                put_be16(text6 + 8, (uint16_t)(l->text_line_spacing > 0 ? l->text_line_spacing : 120));
+                put_be16(text6 + 10, (uint16_t)(int16_t)l->text_letter_spacing);
+                text6[12] = l->text_style;
+                text6[13] = l->text_outline_width > 0 ? l->text_outline_width : 1;
+                text6[14] = l->text_outline_color.r;
+                text6[15] = l->text_outline_color.g;
+                text6[16] = l->text_outline_color.b;
+                text6[17] = l->text_outline_color.a;
+                ok = (fwrite(text6, 1, sizeof(text6), fp) == sizeof(text6));
+            }
         }
         if (ok && has_mod4) {
             uint8_t m4[20];
@@ -427,7 +443,16 @@ static AimDocument *load_aim(const char *path, AimError *err_out) {
             layer->text_y     = (int32_t)get_be32(thdr + 4);
             layer->text_size  = (int32_t)get_be32(thdr + 8);
             layer->text_color = aim_rgba(thdr[12], thdr[13], thdr[14], thdr[15]);
-            layer->text_align = (AimTextAlign)(thdr[16] < AIM_TEXT_ALIGN_COUNT ? thdr[16] : 0);
+            bool has_ext_typo = (ver >= 6) && ((thdr[16] & 0x80U) != 0);
+            uint8_t raw_align = (uint8_t)(thdr[16] & 0x0FU);
+            layer->text_align = (AimTextAlign)(raw_align < AIM_TEXT_ALIGN_COUNT ? raw_align : 0);
+            layer->text_box_w          = 0;
+            layer->text_box_h          = 0;
+            layer->text_line_spacing   = 120;
+            layer->text_letter_spacing = 0;
+            layer->text_style          = 0;
+            layer->text_outline_width  = 1;
+            layer->text_outline_color  = aim_rgba(0, 0, 0, 0);
             uint32_t flen = thdr[17];
             uint32_t tlen = get_be16(thdr + 18);
             memset(layer->text_font, 0, sizeof(layer->text_font));
@@ -449,6 +474,22 @@ static AimDocument *load_aim(const char *path, AimError *err_out) {
                     return NULL;
                 }
                 if (tlen > keep) fseek(fp, (long)(tlen - keep), SEEK_CUR);
+            }
+            if (has_ext_typo) {
+                uint8_t text6[20];
+                if (fread(text6, 1, sizeof(text6), fp) != sizeof(text6)) {
+                    aim_layer_destroy(layer); fclose(fp); aim_doc_destroy(doc);
+                    if (err_out) *err_out = AIM_ERR_IO;
+                    return NULL;
+                }
+                layer->text_box_w          = (int32_t)get_be32(text6 + 0);
+                layer->text_box_h          = (int32_t)get_be32(text6 + 4);
+                layer->text_line_spacing   = (int32_t)get_be16(text6 + 8);
+                if (layer->text_line_spacing < 60 || layer->text_line_spacing > 300) layer->text_line_spacing = 120;
+                layer->text_letter_spacing = (int32_t)(int16_t)get_be16(text6 + 10);
+                layer->text_style          = text6[12];
+                layer->text_outline_width  = text6[13] > 0 ? text6[13] : 1;
+                layer->text_outline_color  = aim_rgba(text6[14], text6[15], text6[16], text6[17]);
             }
         }
         if (ver >= 5 && (flags & 0x40)) {

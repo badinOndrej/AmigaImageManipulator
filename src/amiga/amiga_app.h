@@ -440,7 +440,16 @@ typedef struct AmigaApp {
     int32_t hovered_tool;
     int32_t tools_drag_slider; /* 0=none, 1..5=slider index */
     struct Gadget *gad_opt_text_str;
-    BOOL text_place_new;       /* TRUE = next canvas click always creates a new text layer */
+    BOOL text_place_new;       /* TRUE = next canvas click/drag creates a new text layer */
+    BOOL text_from_existing_layer; /* TRUE = editor text fields were synced from an existing text layer */
+    BOOL text_edit_active;     /* TRUE = direct on-canvas caret typing is active */
+    BOOL text_edit_undo_saved; /* TRUE = current typing session already pushed an Undo snapshot */
+    int32_t text_caret_pos;    /* Byte offset into active text layer string */
+    BOOL text_box_dragging;    /* TRUE = dragging new text box or resizing/moving handle */
+    int32_t text_drag_mode;    /* -2=create box, 0..7=resize handle, 8=move box */
+    AimRect text_drag_orig;
+    AimRect text_drag_cur;
+    int32_t text_drag_start_dx, text_drag_start_dy;
 
     /* Layers window: unified dark panel + custom visual thumbnail list + DnD reorder */
     struct Gadget *glist_layers;
@@ -506,10 +515,16 @@ typedef struct AmigaApp {
     /* Cached live Text brush cursor preview */
     AimPixel *text_prev_pix;
     int32_t text_prev_w, text_prev_h;
-    char text_prev_str[128];
+    char text_prev_str[AIM_TEXT_MAX_LEN];
     char text_prev_font[48];
     int32_t text_prev_size;
     AimPixel text_prev_color;
+    AimTextAlign text_prev_align;
+    int32_t text_prev_leading;
+    int32_t text_prev_tracking;
+    uint8_t text_prev_style;
+    uint8_t text_prev_outw;
+    AimPixel text_prev_outcol;
     AimPixel *text_prev_comp;
     int32_t text_prev_comp_cap;
     BOOL ov_has_text;
@@ -556,6 +571,8 @@ void amiga_canvas_redraw_all(AmigaApp *app);
 void amiga_canvas_flush_dirty(AmigaApp *app);
 void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_draft);
 void amiga_canvas_refine_draft(AmigaApp *app);
+void amiga_canvas_xor_text_box(AmigaApp *app);
+void amiga_canvas_flush_text_edit(AmigaApp *app);
 void amiga_defer_thumbs(AmigaApp *app, BOOL layers, BOOL nav);
 void amiga_canvas_update_title(AmigaApp *app);
 void amiga_canvas_update_overlay(AmigaApp *app);
@@ -593,6 +610,7 @@ void amiga_panels_handle_gadget(AmigaApp *app, struct Gadget *gad, UWORD code);
 void amiga_panels_commit_strings(AmigaApp *app);
 void amiga_panels_live_update_text(AmigaApp *app);
 void amiga_panels_sync_text_from_layer(AmigaApp *app, BOOL focus_gadget);
+void amiga_panels_reset_new_text_defaults(AmigaApp *app);
 void amiga_panels_handle_tools_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD mx, WORD my);
 void amiga_panels_handle_layers_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD mx, WORD my);
 void amiga_panels_scroll_layers(AmigaApp *app, int32_t delta);
@@ -698,6 +716,9 @@ BOOL amiga_dialog_palette_editor(AmigaApp *app);
 
 /* amiga_text.c */
 BOOL amiga_request_text_settings(AmigaApp *app);
+void amiga_dialog_edit_text(AmigaApp *app);
+void amiga_text_stop_editing(AmigaApp *app);
+BOOL amiga_text_handle_rawkey(AmigaApp *app, UWORD code, UWORD qual);
 
 /* main_amiga.c */
 void amiga_save_prefs(AmigaApp *app);

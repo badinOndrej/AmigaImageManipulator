@@ -3863,6 +3863,195 @@ static void test_module5_amiga_icons_all_formats(void) {
     printf("  [PASS] Module 5: Amiga .info Icon Codec (GlowIcons, NewIcons, Classic 4c & MagicWB 8c)\n");
 }
 
+static int32_t count_opaque_pixels(const AimPixel *pix, int32_t w, int32_t h) {
+    int32_t n = 0;
+    for (int32_t i = 0; i < w * h; i++) {
+        if (pix[i].a > 32U) n++;
+    }
+    return n;
+}
+
+static void test_module6_extended_typography_and_text_boxes(void) {
+    /* 1. Synthetic Bold, Italic, Underline, Outline & Tracking bitmap verification */
+    {
+        AimTextProps base;
+        aim_text_props_defaults(&base);
+        base.text      = "AMIGA";
+        base.font_name = "topaz.font";
+        base.font_size = 16;
+        base.color     = aim_rgba(240, 240, 255, 255);
+
+        AimPixel *p_reg = NULL, *p_bold = NULL, *p_ital = NULL, *p_ul = NULL, *p_out = NULL, *p_trk = NULL;
+        int32_t wr = 0, hr = 0, wb = 0, hb = 0, wi = 0, hi = 0, wu = 0, hu = 0, wo = 0, ho = 0, wt = 0, ht = 0;
+
+        EXPECT(aim_text_render_bitmap_ex(&base, &p_reg, &wr, &hr), "Rendered regular text bitmap");
+        int32_t cov_reg = count_opaque_pixels(p_reg, wr, hr);
+
+        AimTextProps pb = base; pb.style_flags = AIM_TEXT_STYLE_BOLD;
+        EXPECT(aim_text_render_bitmap_ex(&pb, &p_bold, &wb, &hb), "Rendered synthetic Bold bitmap");
+        int32_t cov_bold = count_opaque_pixels(p_bold, wb, hb);
+        EXPECT(cov_bold > cov_reg && wb > wr, "Synthetic Bold increases stroke coverage and width");
+
+        AimTextProps pi = base; pi.style_flags = AIM_TEXT_STYLE_ITALIC;
+        EXPECT(aim_text_render_bitmap_ex(&pi, &p_ital, &wi, &hi), "Rendered synthetic Italic bitmap");
+        EXPECT(wi > wr, "Synthetic Italic widens bitmap by slant overhang");
+        /* Check top half center-of-mass X shifts right relative to bottom half compared to regular text */
+        int64_t r_tx = 0, r_tc = 0, r_bx = 0, r_bc = 0;
+        for (int32_t y = 0; y < hr; y++) {
+            for (int32_t x = 0; x < wr; x++) {
+                if (p_reg[(size_t)y * (size_t)wr + (size_t)x].a > 64) {
+                    if (y < hr / 2) { r_tx += x; r_tc++; }
+                    else            { r_bx += x; r_bc++; }
+                }
+            }
+        }
+        int64_t i_tx = 0, i_tc = 0, i_bx = 0, i_bc = 0;
+        for (int32_t y = 0; y < hi; y++) {
+            for (int32_t x = 0; x < wi; x++) {
+                if (p_ital[(size_t)y * (size_t)wi + (size_t)x].a > 64) {
+                    if (y < hi / 2) { i_tx += x; i_tc++; }
+                    else            { i_bx += x; i_bc++; }
+                }
+            }
+        }
+        int64_t reg_diff_x10  = (r_tc && r_bc) ? ((r_tx * 10) / r_tc - (r_bx * 10) / r_bc) : 0;
+        int64_t ital_diff_x10 = (i_tc && i_bc) ? ((i_tx * 10) / i_tc - (i_bx * 10) / i_bc) : 0;
+        EXPECT(i_tc > 0 && i_bc > 0 && ital_diff_x10 >= reg_diff_x10 + 15,
+               "Synthetic Italic leans top of glyphs smoothly to the right");
+
+        AimTextProps pu = base; pu.style_flags = AIM_TEXT_STYLE_UNDERLINE;
+        EXPECT(aim_text_render_bitmap_ex(&pu, &p_ul, &wu, &hu), "Rendered Underline bitmap");
+        int32_t cov_ul = count_opaque_pixels(p_ul, wu, hu);
+        EXPECT(cov_ul > cov_reg, "Underline adds baseline bar pixels");
+
+        AimTextProps po = base;
+        po.style_flags = AIM_TEXT_STYLE_OUTLINE;
+        po.outline_width = 2;
+        po.outline_color = aim_rgba(220, 40, 30, 255);
+        EXPECT(aim_text_render_bitmap_ex(&po, &p_out, &wo, &ho), "Rendered Outline bitmap");
+        int32_t red_halo = 0, hollow_cleared = 0;
+        for (int32_t y = 0; y < hr && y + 2 < ho; y++) {
+            for (int32_t x = 0; x < wr && x + 2 < wo; x++) {
+                if (p_reg[(size_t)y * (size_t)wr + (size_t)x].a == 255U &&
+                    p_out[(size_t)(y + 2) * (size_t)wo + (size_t)(x + 2)].a == 0U) {
+                    hollow_cleared++;
+                }
+            }
+        }
+        for (int32_t i = 0; i < wo * ho; i++) {
+            if (p_out[i].a > 128 && p_out[i].r > 180 && p_out[i].b < 80) red_halo++;
+        }
+        EXPECT(red_halo > 20 && hollow_cleared > 20,
+               "Outline stroke draws hollow perimeter halo with transparent interior");
+
+        AimTextProps pt = base; pt.letter_spacing = 6;
+        EXPECT(aim_text_render_bitmap_ex(&pt, &p_trk, &wt, &ht), "Rendered tracked text bitmap");
+        EXPECT(wt >= wr + 20, "Positive letter spacing widens rendered run");
+
+        free(p_reg); free(p_bold); free(p_ital); free(p_ul); free(p_out); free(p_trk);
+    }
+
+    /* 2. Resizable Word-Wrapping Text Box, Multi-Line '\n', Justify, Leading, Handles, Caret & .AIM v6 */
+    {
+        AimDocument *doc = aim_doc_create(240, 160, true);
+        AimTextProps tp;
+        aim_text_props_defaults(&tp);
+        tp.text           = "HELLO AMIGA WORLD\nSECOND LINE TEST";
+        tp.font_name      = "topaz.font";
+        tp.font_size      = 12;
+        tp.color          = aim_rgba(20, 40, 180, 255);
+        tp.align          = AIM_TEXT_ALIGN_JUSTIFY;
+        tp.box_w          = 110;
+        tp.box_h          = 90;
+        tp.line_spacing   = 140;
+        tp.letter_spacing = 1;
+        tp.style_flags    = AIM_TEXT_STYLE_BOLD | AIM_TEXT_STYLE_ITALIC | AIM_TEXT_STYLE_UNDERLINE | AIM_TEXT_STYLE_OUTLINE;
+        tp.outline_width  = 2;
+        tp.outline_color  = aim_rgba(255, 220, 40, 255);
+
+        int32_t tidx = aim_text_render_layer_props(doc, &tp, 20, 16);
+        EXPECT(tidx == 1, "Created styled multi-line word-wrapping text box layer");
+        AimLayer *tl = doc->layers[tidx];
+        AimRect fr;
+        EXPECT(aim_text_layer_frame(tl, &fr) && fr.x == 20 && fr.y == 16 && fr.w == 110 && fr.h == 90,
+               "aim_text_layer_frame returns exact resizable text box bounds");
+
+        /* 8-handle hit testing: NW=0, NE=2, SE=4, SW=6, body=8, outside=-1 */
+        EXPECT(aim_text_hit_handle(tl, 20, 16, 6) == 0, "Hit NW resize handle");
+        EXPECT(aim_text_hit_handle(tl, 130, 16, 6) == 2, "Hit NE resize handle");
+        EXPECT(aim_text_hit_handle(tl, 130, 106, 6) == 4, "Hit SE resize handle");
+        EXPECT(aim_text_hit_handle(tl, 20, 106, 6) == 6, "Hit SW resize handle");
+        EXPECT(aim_text_hit_handle(tl, 75, 50, 6) == 8, "Hit interior text box body");
+        EXPECT(aim_text_hit_handle(tl, 4, 4, 6) == -1, "Missed outside text box");
+
+        /* Caret layout on line 1 vs after '\n' on later line */
+        int32_t c0x = 0, c0y = 0, c0h = 0, c1x = 0, c1y = 0, c1h = 0;
+        EXPECT(aim_text_layout_caret(tl, 0, &c0x, &c0y, &c0h) &&
+               aim_text_layout_caret(tl, 20, &c1x, &c1y, &c1h) &&
+               c1y > c0y,
+               "Caret Y advances cleanly across wrapped/newline lines");
+        int32_t picked = aim_text_caret_from_point(tl, c1x, c1y + c1h / 2);
+        EXPECT(picked >= 14, "aim_text_caret_from_point maps click back into lower line");
+
+        /* .AIM v6 persistence roundtrip */
+        const char *aim_path = "/tmp/aim_test_mod6_typo.aim";
+        EXPECT(aim_io_save(doc, aim_path, AIM_FMT_AIM) == AIM_OK, "Saved .AIM v6 with extended typography");
+        AimDocument *re = aim_io_load(aim_path, NULL);
+        EXPECT(re != NULL && re->layer_count == 2, "Reloaded .AIM v6 cleanly");
+        if (re && re->layer_count == 2) {
+            const AimLayer *rl = re->layers[1];
+            EXPECT(rl->is_text_layer &&
+                   strcmp(rl->text_string, tp.text) == 0 &&
+                   rl->text_align == AIM_TEXT_ALIGN_JUSTIFY &&
+                   rl->text_box_w == 110 && rl->text_box_h == 90 &&
+                   rl->text_line_spacing == 140 && rl->text_letter_spacing == 1 &&
+                   rl->text_style == tp.style_flags &&
+                   rl->text_outline_width == 2 &&
+                   rl->text_outline_color.r == 255 && rl->text_outline_color.g == 220,
+                   ".AIM v6 preserved all extended typography & resizable box fields");
+        }
+        aim_doc_destroy(re);
+        remove(aim_path);
+
+        /* Non-destructive resize + Undo/Redo */
+        AimTextProps tp_wide = tp;
+        tp_wide.box_w = 200;
+        tp_wide.box_h = 120;
+        EXPECT(aim_text_update_layer_props(doc, tidx, &tp_wide, 15, 12, true),
+               "Resized text box non-destructively");
+        EXPECT(doc->layers[tidx]->text_box_w == 200 && doc->layers[tidx]->text_x == 15,
+               "Updated box_w and text_x persisted");
+        EXPECT(aim_doc_undo(doc) && doc->layers[tidx]->text_box_w == 110 && doc->layers[tidx]->text_x == 20,
+               "Undo restored previous text box geometry");
+        EXPECT(aim_doc_redo(doc) && doc->layers[tidx]->text_box_w == 200 && doc->layers[tidx]->text_x == 15,
+               "Redo re-applied resized text box geometry");
+
+        /* ARexx SETTEXTSTYLE & TEXTBOX integration */
+        AimEditorState ed;
+        AimExportOptions eopt;
+        AimScriptCtx sc;
+        char sres[64];
+        aim_editor_init(&ed, 160, 120);
+        aim_export_options_defaults(&eopt);
+        aim_script_init(&sc, &ed, &eopt, NULL);
+        EXPECT(aim_script_exec(&sc, "SETTEXTSTYLE BOLD ITALIC LEADING 135 TRACKING 2 OUTLINEWIDTH 2", sres, sizeof(sres)) == AIM_SCRIPT_OK,
+               "ARexx SETTEXTSTYLE succeeded");
+        EXPECT((ed.text_style & (AIM_TEXT_STYLE_BOLD | AIM_TEXT_STYLE_ITALIC)) == (AIM_TEXT_STYLE_BOLD | AIM_TEXT_STYLE_ITALIC) &&
+               ed.text_line_spacing == 135 && ed.text_letter_spacing == 2,
+               "ARexx SETTEXTSTYLE updated editor state");
+        EXPECT(aim_script_exec(&sc, "TEXTBOX 10 10 120 80 \"HELLO AMIGA BOX\" topaz.font 12 JUSTIFY", sres, sizeof(sres)) == AIM_SCRIPT_OK,
+               "ARexx TEXTBOX created styled wrapped text layer");
+        EXPECT(ed.doc->layer_count == 2 && ed.doc->layers[1]->text_box_w == 120 &&
+               ed.doc->layers[1]->text_align == AIM_TEXT_ALIGN_JUSTIFY,
+               "ARexx TEXTBOX layer carries box_w and JUSTIFY alignment");
+        aim_editor_shutdown(&ed);
+
+        aim_doc_destroy(doc);
+    }
+
+    printf("  [PASS] Module 6: Extended Typography, Resizable Text Boxes, Caret, Synthetic Styles & .AIM v6\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -3895,6 +4084,7 @@ int main(void) {
     test_module3_pixel_art_sprites_anim_and_softproof();
     test_module4_layer_styles_blends_stroke_trim_and_measure();
     test_module5_amiga_icons_all_formats();
+    test_module6_extended_typography_and_text_boxes();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

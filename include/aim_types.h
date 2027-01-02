@@ -5,9 +5,10 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-#define AIM_VERSION_STR "2.1.0"
+#define AIM_VERSION_STR "2.2.0"
 #define AIM_MAX_LAYERS  64
 #define AIM_LAYER_NAME_LEN 48
+#define AIM_TEXT_MAX_LEN 512
 #define AIM_MAX_UNDO    20
 #define AIM_MAX_LASSO_PTS 2048
 
@@ -110,8 +111,15 @@ typedef enum AimTextAlign {
     AIM_TEXT_ALIGN_LEFT = 0,
     AIM_TEXT_ALIGN_CENTER,
     AIM_TEXT_ALIGN_RIGHT,
+    AIM_TEXT_ALIGN_JUSTIFY,
     AIM_TEXT_ALIGN_COUNT
 } AimTextAlign;
+
+/* Synthetic typography style bitmask (Module 6) */
+#define AIM_TEXT_STYLE_BOLD      0x01U
+#define AIM_TEXT_STYLE_ITALIC    0x02U
+#define AIM_TEXT_STYLE_UNDERLINE 0x04U
+#define AIM_TEXT_STYLE_OUTLINE   0x08U
 
 typedef enum AimToneRange {
     AIM_TONE_SHADOWS = 0,
