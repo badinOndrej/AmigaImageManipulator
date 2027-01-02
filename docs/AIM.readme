@@ -9,39 +9,7 @@ Requires:     68020+, OS 3.0+, CGFX V41+/P96, 4MB+ Fast RAM (accel/emu rec.)
 AIM (Amiga Image Manipulator) is a freeware Photoshop-style multi-layer
 32-bit RGBA image editor written in C99 natively for AmigaOS 3.0+ RTG systems
 with zero external GUI dependencies (pure Intuition + GadTools + CyberGraphX).
-This is the full, unrestricted release.
-
-Changes in 2.2.0 (since 2.1.0):
-- ARexx Expansion, Macro Recorder & Batch Processor: 90+ ARexx commands
-  (all filters, layers, masks, selections, export options & procedural
-  drawing), BATCH ON/OFF/FLUSH deferred compositing, live Macro Recorder
-  saving replayable .rexx scripts, dynamic Scripts drawer scanner, and an
-  interactive Folder Batch Processor with custom output naming patterns
-- Pixel Art, Retro Amiga & Animation Tools: Pixel-Perfect 1px brush mode,
-  Bayer 4x4 Pattern Dither brush, configurable Tile Grid, Sprite Sheet
-  Import & Export, Flipbook Animation Preview with Onion Skinning, Animated
-  GIF89a & Amiga IFF-ANIM5 export, and Live non-destructive Soft-Proofing
-  (AGA 256c, OCS 32c, HAM8, HAM6, EHB)
-- Live Layer Styles & Canvas Polish (.AIM v6): Non-destructive Drop Shadow,
-  Outer Glow, and Stroke/Outline attached to layers; 6 new blend modes
-  (Color Burn, Exclusion, Hue, Saturation, Color, Luminosity -- 18 total);
-  Stroke Selection; anchor-grid Canvas Size dialog; Trim Transparent
-  Borders; Measure/Ruler tool (R); and compact 5x5 Tools & Options grid
-- Amiga Workbench Icon (.info) Editor & Window Menu: Load & save OS 3.5+
-  GlowIcons, NewIcons, Classic OS3 (4c) & MagicWB (8c) as two-state
-  Normal/Selected layers; plus Window -> Tile (Grid/Horiz/Vert), Cascade,
-  F6/Shift+F6 cycling, and live open Document Switcher
-- Extended Typography & Resizable Text Boxes: Drag-to-create and 8-handle
-  resizable word-wrapping text boxes, multi-line direct on-canvas caret
-  typing + Multi-Line Typography Editor dialog, Left/Center/Right/Justify
-  alignment, Leading & Tracking, and algorithmic Synthetic Bold, smooth
-  anti-aliased Italic, Underline, and hollow Outline for any diskfont font
-
-Previous 2.1.0 highlights: Screen-native RTG pixel packing (13 formats) +
-hardware ClipBlit panning, 32x32 L1 micro-tile compositor, 0 FPSP/ISP trap
-68020-60 build, symmetric 32-bit true Gaussian blur, WA_BusyPointer wait
-indicators, 2x2 half-res proxy, lazy 32x32 tile undo, and C1 Bezier brush
-curve smoothing.
+This is the full, unrestricted release (MIT License).
 
 Performance Note:
 Although AIM runs on any 68020+ RTG Amiga, full 32-bit RGBA multi-layer
@@ -75,15 +43,84 @@ Features:
   animated), IFF-ILBM (24-bit/HAM8/HAM6/EHB/Indexed) & IFF-ANIM5, TGA,
   BMP, PPM, plus DataTypes & clipboard.device
 
-Contents:
-  AIM.info                       - Workbench drawer icon (Planar + GlowIcon)
-  AIM/AIM                        - AmigaOS 3 m68k RTG binary (68020+ / FPU)
-  AIM/AIM.info                   - Workbench icon (Stack=65536, ToolTypes)
-  AIM/AIM_Test                   - CLI self-test & EClock INT-vs-FPU bench
-  AIM/AIM.guide                  - AmigaGuide hypertext manual
-  AIM/AIM.guide.info             - MultiView guide icon
-  AIM/AIM.readme                 - This readme
-  AIM/AIM.cd                     - CatComp catalog descriptor (locale.library)
-  AIM/LICENSE                    - MIT License & sample image credits
-  AIM/Samples/                   - Multi-layer .AIM/.PSD projects, wallpaper,
-                                   exports & ARexx automation scripts
+Full Changelog:
+
+2.2.0 (02.01.2027) -- Automation, Pixel Art, Styles, Icons & Typography:
+- ARexx Expansion, Macro Recorder & Batch Processor: 90+ ARexx commands
+  (all filters, layers, masks, selections, export options & procedural
+  drawing), BATCH ON/OFF/FLUSH deferred compositing, live Macro Recorder
+  saving replayable .rexx scripts, dynamic Scripts drawer scanner, and an
+  interactive Folder Batch Processor with custom output naming patterns
+- Pixel Art, Retro Amiga & Animation Tools: Pixel-Perfect 1px brush mode,
+  Bayer 4x4 Pattern Dither brush, configurable Tile Grid, Sprite Sheet
+  Import & Export, Flipbook Animation Preview with Onion Skinning, Animated
+  GIF89a & Amiga IFF-ANIM5 export, and Live non-destructive Soft-Proofing
+  (AGA 256c, OCS 32c, HAM8, HAM6, EHB)
+- Live Layer Styles & Canvas Polish (.AIM v6): Non-destructive Drop Shadow,
+  Outer Glow, and Stroke/Outline attached to layers; 6 new blend modes
+  (Color Burn, Exclusion, Hue, Saturation, Color, Luminosity -- 18 total);
+  Stroke Selection; anchor-grid Canvas Size dialog; Trim Transparent
+  Borders; Measure/Ruler tool (R); and compact 5x5 Tools & Options grid
+- Amiga Workbench Icon (.info) Editor & Window Menu: Load & save OS 3.5+
+  GlowIcons, NewIcons, Classic OS3 (4c) & MagicWB (8c) as two-state
+  Normal/Selected layers; plus Window -> Tile (Grid/Horiz/Vert), Cascade,
+  F6/Shift+F6 cycling, and live open Document Switcher
+- Extended Typography & Resizable Text Boxes: Drag-to-create and 8-handle
+  resizable word-wrapping text boxes, multi-line direct on-canvas caret
+  typing + Multi-Line Typography Editor dialog, Left/Center/Right/Justify
+  alignment, Leading & Tracking, algorithmic Synthetic Bold, smooth
+  anti-aliased Italic, Underline, and hollow Outline for any diskfont font
+- Path & Performance Polish: Canonical absolute AmigaOS paths + PROGDIR:
+  fallback for Recent Files, and tight dirty-rect partial text redraws
+
+2.1.0 (31.12.2026) -- Deep 68040/060 & RTG Performance Release:
+- Screen-native RTG pixel packing (13 CGX/P96 formats) + hardware ClipBlit
+  panning (toggleable via Engine -> Toggle Native RTG Blit)
+- 32x32 L1 micro-tile compositor with 2 KB scratch bands, per-layer sparse
+  occupancy skip, split-stack cache across Groups/Clipping/Adjustments, and
+  zero-division 16-bit reciprocal LUT in SrcOver blending
+- Single -m68020-60 build with 0 FPSP/ISP traps (eliminated 176 040/060 FPU
+  traps), expanded 68020 ASM kernels, symmetric pure-32-bit true Gaussian
+  blur (~5.7x faster), and hybrid FPU/INT dispatch
+- Native WA_BusyPointer wait indicators, IDCMP_MOUSEMOVE coalescing, 2x2
+  half-res proxy (<=50% zoom), viewport-clipped lazy compositing, lazy
+  32x32 tile-backed brush undo, deferred idle thumbnails, C1 quadratic
+  Bezier curve smoothing, and persistent Live Drag Preview toggle
+- Fixed negative-indexed brush outline codegen for Amiberry-Lite AArch64 JIT
+
+2.0.0 (30.12.2026) -- Major Feature Release:
+- Interactive 4-corner Free Transform/Perspective (Amiga+T), on-canvas
+  clickable filter pivot (+Reset Pvt), Lens Blur (Bokeh), Selective
+  Gaussian, Median Denoise, Vignette, Chromatic Aberration, Halftone/Bayer,
+  Seamless Tile Offset, Clouds/Plasma/Marble, and Oil Paint (Kuwahara)
+- Interactive Export Options dialog (JPEG, PNG, TIFF, GIF89a, Indexed ILBM),
+  16x16 Indexed Palette Editor, multi-layer Adobe .PSD load/save (>64
+  layers & groups), clipboard.device IFF-ILBM, Unsaved-Changes guard + Open
+  Recent, ARexx menu + sample scripts, and locale.library catalog support
+- Single-key tool shortcuts, Rulers + draggable Snap Guides, 400%+ Pixel
+  Grid, live Status Bar, Zoom Fit (Amiga+0), Navigator minimap, Visual Undo
+  History panel, 3 UI Themes (Dark Studio, Classic WB 3.x, Midnight), and
+  expanded 16-node AmigaGuide manual
+
+1.5.0 (29.12.2026):
+- Split-stack composite cache + 64x64 tile dirty compositor, 68020 ASM hot
+  loops, draft live filter preview, and Undo RAM budget with T: disk swap
+- Editable Text Layers (.AIM v4), Dodge/Burn/Sponge, Healing Brush, Bezier
+  Pen/Paths, Symmetry Painting (5 modes), Brush Dynamics + .abr picker,
+  true 0% airbrush falloff, and Multi-Stop Gradient Editor (6 presets)
+- Monotone cubic Curves (RGB/R/G/B/A), Color Balance, Auto Levels/Contrast/
+  WB, Threshold, Posterize, Channel Mixer (+B&W), and Gradient Map
+- Selection modifiers (Shift/Alt/Shift+Alt), Grow/Shrink/Border/Smooth/From
+  Alpha, marching ants, Quick Mask (Q), collapsible Layer Groups, Clipping
+  Masks, drag-and-drop layer reorder, and Adjustment Layers (.AIM v5)
+
+1.1.0 (29.12.2026):
+- Color to Alpha, Interactive Crop, Polygon Selection, Add Noise, Lens
+  Flare, Drop Shadow, Bevel & Chamfer, Pinch, Concentric Ripple, Shear,
+  Pixelate, Multi-Doc MDI, .abr tips, HAM8/HAM6/EHB planar export, live
+  Text cursor preview, Tablet pressure, and initial ARexx port
+
+1.0.0 (28.12.2026):
+- Initial Aminet release: Multi-layer 32-bit RGBA compositor, 12 blend
+  modes, 8-bit masks, Dark Studio RTG UI, interactive filter dialogs,
+  68020/FPU dual backend, RLE Undo, .AIM v3, native PNG/JPEG/ILBM/TGA/BMP/PPM
