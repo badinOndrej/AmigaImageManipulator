@@ -550,8 +550,9 @@ static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
     int32_t sn = do_rot ? brush_sin_q8(angle_deg) : 0;
     int32_t cs = do_rot ? brush_sin_q8(angle_deg + 90) : 256;
 
-    /* Fast row-level path for standard painting (no mask/selection/rotation/erase/alpha-lock) */
-    if (!edit_qmask && !edit_mask && !erase && !layer->alpha_locked && !do_rot && !doc->has_selection) {
+    /* Fast row-level path for standard painting (no mask/selection/rotation/erase/alpha-lock/dither) */
+    if (!edit_qmask && !edit_mask && !erase && !layer->alpha_locked && !do_rot && !doc->has_selection &&
+        !brush->pattern_dither) {
         int32_t rx0 = target.x;
         int32_t rx1 = target.x + target.w;
         if (rx0 < layer->offset_x) rx0 = layer->offset_x;
@@ -650,6 +651,18 @@ static AimRect stamp_dab_rotated(AimDocument *doc, AimBrush *brush,
             uint32_t sa = div255(mask_a * eff_op);
             if (sel_a < 255U) sa = div255(sa * sel_a);
             if (sa == 0U) continue;
+
+            if (brush->pattern_dither) {
+                static const uint8_t bayer4[16] = {
+                     0,  8,  2, 10,
+                    12,  4, 14,  6,
+                     3, 11,  1,  9,
+                    15,  7, 13,  5
+                };
+                uint32_t thresh = (uint32_t)bayer4[((y & 3) << 2) | (x & 3)] * 16U + 8U;
+                if (sa <= thresh) continue;
+                sa = 255U;
+            }
 
             if (edit_qmask) {
                 uint32_t cur = qm_row[x];

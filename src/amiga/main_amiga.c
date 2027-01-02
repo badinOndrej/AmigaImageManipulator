@@ -708,6 +708,7 @@ int main(int argc, char **argv) {
     if (debug_trace) { printf("[AIM] 5: editor_init\n"); fflush(stdout); }
     aim_editor_init(&app.editor, 480, 360);
     aim_macro_init(&app.macro_rec);
+    aim_softproof_init(&app.soft_proof);
     app.editor.macro_rec = &app.macro_rec;
     memcpy(app.editor.swatches, app.prefs.swatches, sizeof(app.editor.swatches));
     if (initial_file[0]) {
@@ -739,6 +740,7 @@ int main(int argc, char **argv) {
         amiga_colorwheel_close(&app);
         amiga_panels_close(&app);
         amiga_canvas_close(&app);
+        aim_softproof_free(&app.soft_proof);
         if (app.app_port) { DeleteMsgPort(app.app_port); app.app_port = NULL; }
         aim_editor_shutdown(&app.editor);
         amiga_close_screen(&app);
@@ -1093,6 +1095,7 @@ int main(int argc, char **argv) {
     amiga_colorwheel_close(&app);
     amiga_panels_close(&app);
     amiga_canvas_close(&app);
+    aim_softproof_free(&app.soft_proof);
     if (app.macro_rec.active) aim_macro_stop(&app.macro_rec);
     if (app.app_port) { DeleteMsgPort(app.app_port); app.app_port = NULL; }
     aim_editor_shutdown(&app.editor);

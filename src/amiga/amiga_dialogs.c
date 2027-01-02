@@ -2742,6 +2742,13 @@ static void draw_brush_dyn_dlg(struct Window *dlg, AimBrush *b,
     snprintf(lbl, sizeof(lbl), "Opacity Jitter: %ld%%", (long)b->opacity_jitter);
     dlg_slider(rp, lx, sy + 170, 240, lbl, b->opacity_jitter, 0, 100);
 
+    dlg_button(rp, lx, by - 52, 240, 20,
+               b->pixel_perfect ? "Pixel-Perfect (1px): ON" : "Pixel-Perfect (1px): OFF",
+               b->pixel_perfect);
+    dlg_button(rp, lx, by - 28, 240, 20,
+               b->pattern_dither ? "Bayer 4x4 Dither: ON" : "Bayer 4x4 Dither: OFF",
+               b->pattern_dither);
+
     dlg_button(rp, lx,       by, 74, 22, "Reset",  FALSE);
     dlg_button(rp, lx + 83,  by, 74, 22, "OK",     TRUE);
     dlg_button(rp, lx + 166, by, 74, 22, "Cancel", FALSE);
@@ -2753,10 +2760,11 @@ void amiga_dialog_brush_dynamics(AmigaApp *app) {
     int32_t orig_sp = b->spacing_pct, orig_rot = b->rotation_deg;
     uint8_t orig_sc = b->scatter_pct, orig_aj = b->angle_jitter;
     uint8_t orig_sj = b->size_jitter, orig_oj = b->opacity_jitter;
+    bool    orig_pp = b->pixel_perfect, orig_pd = b->pattern_dither;
 
     int32_t ww = 268;
     int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 6;
-    int32_t wh = top_off + 306;
+    int32_t wh = top_off + 360;
     struct Window *dlg = OpenWindowTags(NULL,
         AIM_SCREEN_TAG(app), (ULONG)app->screen,
         WA_Left,   (app->screen->Width - ww) / 2,
@@ -2773,7 +2781,7 @@ void amiga_dialog_brush_dynamics(AmigaApp *app) {
 
     int32_t lx = dlg->BorderLeft + 10;
     int32_t sy = dlg->BorderTop + 68;
-    int32_t by = sy + 202;
+    int32_t by = sy + 254;
     draw_brush_dyn_dlg(dlg, b, lx, sy, by);
 
     BOOL ok = FALSE, done = FALSE;
@@ -2814,11 +2822,19 @@ void amiga_dialog_brush_dynamics(AmigaApp *app) {
                             break;
                         }
                     }
+                    if (mx >= lx && mx < lx + 240 && my >= by - 52 && my < by - 32) {
+                        b->pixel_perfect = !b->pixel_perfect;
+                        draw_brush_dyn_dlg(dlg, b, lx, sy, by);
+                    } else if (mx >= lx && mx < lx + 240 && my >= by - 28 && my < by - 8) {
+                        b->pattern_dither = !b->pattern_dither;
+                        draw_brush_dyn_dlg(dlg, b, lx, sy, by);
+                    }
                     if (my >= by && my < by + 22) {
                         if (mx >= lx && mx < lx + 74) {
                             b->spacing_pct = 20; b->rotation_deg = 0;
                             b->scatter_pct = 0; b->angle_jitter = 0;
                             b->size_jitter = 0; b->opacity_jitter = 0;
+                            b->pixel_perfect = false; b->pattern_dither = false;
                             draw_brush_dyn_dlg(dlg, b, lx, sy, by);
                         } else if (mx >= lx + 83 && mx < lx + 157) {
                             ok = TRUE; done = TRUE;
@@ -2849,6 +2865,7 @@ void amiga_dialog_brush_dynamics(AmigaApp *app) {
         b->spacing_pct = orig_sp; b->rotation_deg = orig_rot;
         b->scatter_pct = orig_sc; b->angle_jitter = orig_aj;
         b->size_jitter = orig_sj; b->opacity_jitter = orig_oj;
+        b->pixel_perfect = orig_pp; b->pattern_dither = orig_pd;
     }
 }
 
@@ -5597,4 +5614,792 @@ void amiga_dialog_batch_process(AmigaApp *app) {
 
     CloseWindow(dlg);
     FreeGadgets(glist);
+}
+
+/* =========================================================================
+ * Module 3: Tile Grid, Sprite Sheet Import/Export & Flipbook Animation UI
+ * ========================================================================= */
+
+static void draw_tile_grid_dlg(struct Window *dlg, struct Gadget *glist,
+                               int32_t lx, int32_t top_off, BOOL show_grid) {
+    struct RastPort *rp = dlg->RPort;
+    dlg_fill_bg(dlg);
+    dlg_label(rp, lx,       top_off + 9,  "Tile Width (px)");
+    dlg_label(rp, lx + 124, top_off + 9,  "Tile Height (px)");
+    dlg_label(rp, lx,       top_off + 47, "Presets");
+    dlg_button(rp, lx,       top_off + 52, 54, 20, "8x8",   FALSE);
+    dlg_button(rp, lx + 60,  top_off + 52, 54, 20, "16x16", FALSE);
+    dlg_button(rp, lx + 120, top_off + 52, 54, 20, "32x32", FALSE);
+    dlg_button(rp, lx + 180, top_off + 52, 54, 20, "64x64", FALSE);
+    dlg_button(rp, lx,       top_off + 80, 234, 20,
+               show_grid ? "Show Tile Grid: ON" : "Show Tile Grid: OFF", show_grid);
+    dlg_button(rp, lx,       top_off + 110, 112, 22, "OK",     TRUE);
+    dlg_button(rp, lx + 122, top_off + 110, 112, 22, "Cancel", FALSE);
+    if (glist) {
+        RefreshGList(glist, dlg, NULL, -1);
+        GT_RefreshWindow(dlg, NULL);
+    }
+}
+
+void amiga_dialog_tile_grid(AmigaApp *app) {
+    if (!app) return;
+    int32_t tw = app->prefs.tile_grid_w > 0 ? app->prefs.tile_grid_w : 16;
+    int32_t th = app->prefs.tile_grid_h > 0 ? app->prefs.tile_grid_h : 16;
+    BOOL show = app->prefs.show_tile_grid ? TRUE : FALSE;
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 10;
+    int32_t win_w = 234 + lx * 2;
+    int32_t win_h = top_off + 144;
+
+    struct Gadget *glist = NULL;
+    struct Gadget *g = CreateContext(&glist);
+    struct NewGadget ng;
+
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_TextAttr   = &app->font_attr;
+    ng.ng_VisualInfo = app->visual_info;
+    ng.ng_LeftEdge   = (WORD)lx;
+    ng.ng_TopEdge    = (WORD)(top_off + 14);
+    ng.ng_Width      = 110;
+    ng.ng_Height     = 18;
+    ng.ng_GadgetID   = 1;
+    struct Gadget *g_w = g = CreateGadget(INTEGER_KIND, g, &ng,
+                                          GTIN_Number, tw, GTIN_MaxChars, 4, TAG_DONE);
+    ng.ng_LeftEdge   = (WORD)(lx + 124);
+    ng.ng_GadgetID   = 2;
+    struct Gadget *g_h = g = CreateGadget(INTEGER_KIND, g, &ng,
+                                          GTIN_Number, th, GTIN_MaxChars, 4, TAG_DONE);
+    if (!g_w || !g_h) {
+        if (glist) FreeGadgets(glist);
+        return;
+    }
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,      (app->screen->Width - win_w) / 2,
+        WA_Top,       (app->screen->Height - win_h) / 2,
+        WA_Width,     win_w,
+        WA_Height,    win_h,
+        WA_Title,     (ULONG)"Tile Grid Size",
+        WA_Gadgets,   (ULONG)glist,
+        WA_Flags,     WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SMART_REFRESH,
+        WA_IDCMP,     IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
+                      IDCMP_GADGETUP | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) {
+        FreeGadgets(glist);
+        return;
+    }
+
+    draw_tile_grid_dlg(dlg, glist, lx, top_off, show);
+
+    BOOL ok = FALSE, done = FALSE;
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = GT_GetIMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            GT_ReplyIMsg(imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                GT_BeginRefresh(dlg); GT_EndRefresh(dlg, TRUE);
+                draw_tile_grid_dlg(dlg, glist, lx, top_off, show);
+            } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (my >= top_off + 52 && my < top_off + 72) {
+                    int32_t preset = 0;
+                    if (mx >= lx && mx < lx + 54) preset = 8;
+                    else if (mx >= lx + 60 && mx < lx + 114) preset = 16;
+                    else if (mx >= lx + 120 && mx < lx + 174) preset = 32;
+                    else if (mx >= lx + 180 && mx < lx + 234) preset = 64;
+                    if (preset > 0) {
+                        GT_SetGadgetAttrs(g_w, dlg, NULL, GTIN_Number, preset, TAG_DONE);
+                        GT_SetGadgetAttrs(g_h, dlg, NULL, GTIN_Number, preset, TAG_DONE);
+                    }
+                } else if (my >= top_off + 80 && my < top_off + 100 && mx >= lx && mx < lx + 234) {
+                    show = !show;
+                    draw_tile_grid_dlg(dlg, glist, lx, top_off, show);
+                } else if (my >= top_off + 110 && my < top_off + 132) {
+                    if (mx >= lx && mx < lx + 112) { ok = TRUE; done = TRUE; }
+                    else if (mx >= lx + 122 && mx < lx + 234) { done = TRUE; }
+                }
+            }
+        }
+    }
+
+    int32_t out_w = (int32_t)((struct StringInfo *)g_w->SpecialInfo)->LongInt;
+    int32_t out_h = (int32_t)((struct StringInfo *)g_h->SpecialInfo)->LongInt;
+    CloseWindow(dlg);
+    FreeGadgets(glist);
+
+    if (ok) {
+        if (out_w < 2) out_w = 2;
+        if (out_w > 512) out_w = 512;
+        if (out_h < 2) out_h = 2;
+        if (out_h > 512) out_h = 512;
+        app->prefs.tile_grid_w = out_w;
+        app->prefs.tile_grid_h = out_h;
+        app->prefs.show_tile_grid = show != FALSE;
+        amiga_canvas_redraw_all(app);
+    }
+}
+
+static void draw_import_sheet_dlg(struct Window *dlg, struct Gadget *glist,
+                                  int32_t lx, int32_t top_off,
+                                  int32_t sw, int32_t sh, int32_t tw, int32_t th,
+                                  BOOL skip_empty) {
+    struct RastPort *rp = dlg->RPort;
+    dlg_fill_bg(dlg);
+    char info[64];
+    snprintf(info, sizeof(info), "Sheet Image: %ldx%ld px", (long)sw, (long)sh);
+    dlg_label(rp, lx, top_off + 10, info);
+    dlg_label(rp, lx,       top_off + 28, "Tile Width (px)");
+    dlg_label(rp, lx + 124, top_off + 28, "Tile Height (px)");
+    dlg_button(rp, lx,       top_off + 60, 54, 20, "8x8",   FALSE);
+    dlg_button(rp, lx + 60,  top_off + 60, 54, 20, "16x16", FALSE);
+    dlg_button(rp, lx + 120, top_off + 60, 54, 20, "32x32", FALSE);
+    dlg_button(rp, lx + 180, top_off + 60, 54, 20, "64x64", FALSE);
+    dlg_button(rp, lx, top_off + 86, 234, 20,
+               skip_empty ? "Skip Empty Tiles: ON" : "Skip Empty Tiles: OFF", skip_empty);
+
+    int32_t cols = (tw > 0) ? (sw / tw) : 0;
+    int32_t rows = (th > 0) ? (sh / th) : 0;
+    int32_t total = cols * rows;
+    snprintf(info, sizeof(info), "Grid: %ldx%ld = %ld tiles (max %ld)",
+             (long)cols, (long)rows, (long)total, (long)AIM_MAX_LAYERS);
+    dlg_label(rp, lx, top_off + 122, info);
+
+    dlg_button(rp, lx,       top_off + 134, 112, 22, "Import", TRUE);
+    dlg_button(rp, lx + 122, top_off + 134, 112, 22, "Cancel", FALSE);
+    if (glist) {
+        RefreshGList(glist, dlg, NULL, -1);
+        GT_RefreshWindow(dlg, NULL);
+    }
+}
+
+void amiga_dialog_import_spritesheet(AmigaApp *app) {
+    if (!app) return;
+    char path[256];
+    if (!amiga_asl_request_file(app, "Import Sprite Sheet Image", FALSE, "", path, sizeof(path))) {
+        return;
+    }
+
+    amiga_busy_begin(app, NULL, "Loading sprite sheet...");
+    AimDocument *sheet_doc = aim_io_load(path, NULL);
+    amiga_busy_end(app, NULL);
+    if (!sheet_doc) {
+        amiga_show_message(app, "Import Failed", "Could not load the selected sprite sheet image.");
+        return;
+    }
+    aim_doc_mark_all_dirty(sheet_doc);
+    aim_doc_composite(sheet_doc);
+
+    int32_t sw = sheet_doc->width, sh = sheet_doc->height;
+    int32_t tw = app->prefs.tile_grid_w > 0 ? app->prefs.tile_grid_w : 16;
+    int32_t th = app->prefs.tile_grid_h > 0 ? app->prefs.tile_grid_h : 16;
+    if (tw > sw) tw = sw;
+    if (th > sh) th = sh;
+    BOOL skip_empty = TRUE;
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 10;
+    int32_t win_w = 234 + lx * 2;
+    int32_t win_h = top_off + 168;
+
+    struct Gadget *glist = NULL;
+    struct Gadget *g = CreateContext(&glist);
+    struct NewGadget ng;
+
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_TextAttr   = &app->font_attr;
+    ng.ng_VisualInfo = app->visual_info;
+    ng.ng_LeftEdge   = (WORD)lx;
+    ng.ng_TopEdge    = (WORD)(top_off + 34);
+    ng.ng_Width      = 110;
+    ng.ng_Height     = 18;
+    ng.ng_GadgetID   = 1;
+    struct Gadget *g_w = g = CreateGadget(INTEGER_KIND, g, &ng,
+                                          GTIN_Number, tw, GTIN_MaxChars, 4, TAG_DONE);
+    ng.ng_LeftEdge   = (WORD)(lx + 124);
+    ng.ng_GadgetID   = 2;
+    struct Gadget *g_h = g = CreateGadget(INTEGER_KIND, g, &ng,
+                                          GTIN_Number, th, GTIN_MaxChars, 4, TAG_DONE);
+    if (!g_w || !g_h) {
+        if (glist) FreeGadgets(glist);
+        aim_doc_destroy(sheet_doc);
+        return;
+    }
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,      (app->screen->Width - win_w) / 2,
+        WA_Top,       (app->screen->Height - win_h) / 2,
+        WA_Width,     win_w,
+        WA_Height,    win_h,
+        WA_Title,     (ULONG)"Import Sprite Sheet -> Layers",
+        WA_Gadgets,   (ULONG)glist,
+        WA_Flags,     WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SMART_REFRESH,
+        WA_IDCMP,     IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
+                      IDCMP_GADGETUP | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) {
+        FreeGadgets(glist);
+        aim_doc_destroy(sheet_doc);
+        return;
+    }
+
+    draw_import_sheet_dlg(dlg, glist, lx, top_off, sw, sh, tw, th, skip_empty);
+
+    BOOL ok = FALSE, done = FALSE;
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = GT_GetIMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            GT_ReplyIMsg(imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                GT_BeginRefresh(dlg); GT_EndRefresh(dlg, TRUE);
+                tw = (int32_t)((struct StringInfo *)g_w->SpecialInfo)->LongInt;
+                th = (int32_t)((struct StringInfo *)g_h->SpecialInfo)->LongInt;
+                draw_import_sheet_dlg(dlg, glist, lx, top_off, sw, sh, tw, th, skip_empty);
+            } else if (cl == IDCMP_GADGETUP) {
+                tw = (int32_t)((struct StringInfo *)g_w->SpecialInfo)->LongInt;
+                th = (int32_t)((struct StringInfo *)g_h->SpecialInfo)->LongInt;
+                draw_import_sheet_dlg(dlg, glist, lx, top_off, sw, sh, tw, th, skip_empty);
+            } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (my >= top_off + 60 && my < top_off + 80) {
+                    int32_t preset = 0;
+                    if (mx >= lx && mx < lx + 54) preset = 8;
+                    else if (mx >= lx + 60 && mx < lx + 114) preset = 16;
+                    else if (mx >= lx + 120 && mx < lx + 174) preset = 32;
+                    else if (mx >= lx + 180 && mx < lx + 234) preset = 64;
+                    if (preset > 0) {
+                        tw = preset; th = preset;
+                        GT_SetGadgetAttrs(g_w, dlg, NULL, GTIN_Number, tw, TAG_DONE);
+                        GT_SetGadgetAttrs(g_h, dlg, NULL, GTIN_Number, th, TAG_DONE);
+                        draw_import_sheet_dlg(dlg, glist, lx, top_off, sw, sh, tw, th, skip_empty);
+                    }
+                } else if (my >= top_off + 86 && my < top_off + 106 && mx >= lx && mx < lx + 234) {
+                    skip_empty = !skip_empty;
+                    tw = (int32_t)((struct StringInfo *)g_w->SpecialInfo)->LongInt;
+                    th = (int32_t)((struct StringInfo *)g_h->SpecialInfo)->LongInt;
+                    draw_import_sheet_dlg(dlg, glist, lx, top_off, sw, sh, tw, th, skip_empty);
+                } else if (my >= top_off + 134 && my < top_off + 156) {
+                    if (mx >= lx && mx < lx + 112) { ok = TRUE; done = TRUE; }
+                    else if (mx >= lx + 122 && mx < lx + 234) { done = TRUE; }
+                }
+            }
+        }
+    }
+
+    tw = (int32_t)((struct StringInfo *)g_w->SpecialInfo)->LongInt;
+    th = (int32_t)((struct StringInfo *)g_h->SpecialInfo)->LongInt;
+    CloseWindow(dlg);
+    FreeGadgets(glist);
+
+    if (ok && tw > 0 && th > 0 && tw <= sw && th <= sh) {
+        amiga_busy_begin(app, NULL, "Slicing sprite sheet...");
+        AimDocument *res = aim_spritesheet_import(sheet_doc->composite, sw, sh,
+                                                  tw, th, skip_empty != FALSE);
+        aim_doc_destroy(sheet_doc);
+        if (res) {
+            app->prefs.tile_grid_w = tw;
+            app->prefs.tile_grid_h = th;
+            if (amiga_mdi_open_doc(app, res) < 0) {
+                aim_editor_set_doc(&app->editor, res);
+                if (app->active_doc_slot >= 0) app->docs[app->active_doc_slot].doc = res;
+                amiga_panels_sync_layers(app);
+                amiga_canvas_sync_scrollbars(app);
+                amiga_canvas_redraw_all(app);
+            }
+            amiga_busy_end(app, NULL);
+        } else {
+            amiga_busy_end(app, NULL);
+            amiga_show_message(app, "Import Failed",
+                               "No tiles could be extracted (try smaller tile size or disable Skip Empty).");
+        }
+    } else {
+        aim_doc_destroy(sheet_doc);
+    }
+}
+
+static int32_t count_export_frames(const AimDocument *doc, BOOL vis_only) {
+    if (!doc) return 0;
+    int32_t n = 0;
+    for (int32_t i = 0; i < doc->layer_count; i++) {
+        const AimLayer *l = doc->layers[i];
+        if (!l || l->is_group || l->adj_kind != AIM_ADJ_NONE) continue;
+        if (vis_only && !l->visible) continue;
+        n++;
+    }
+    return n;
+}
+
+static void draw_export_sheet_dlg(struct Window *dlg, struct Gadget *glist,
+                                  int32_t lx, int32_t top_off,
+                                  const AimDocument *doc, int32_t cols, int32_t pad,
+                                  BOOL vis_only) {
+    struct RastPort *rp = dlg->RPort;
+    dlg_fill_bg(dlg);
+    int32_t n = count_export_frames(doc, vis_only);
+    int32_t use_cols = cols;
+    if (use_cols <= 0) {
+        use_cols = 1;
+        while (use_cols * use_cols < n) use_cols++;
+    }
+    if (use_cols > n && n > 0) use_cols = n;
+    int32_t rows = (n > 0 && use_cols > 0) ? ((n + use_cols - 1) / use_cols) : 0;
+    if (pad < 0) pad = 0;
+    int32_t out_w = (use_cols > 0) ? (use_cols * doc->width  + (use_cols - 1) * pad) : 0;
+    int32_t out_h = (rows > 0)     ? (rows     * doc->height + (rows - 1)     * pad) : 0;
+
+    char info[64];
+    snprintf(info, sizeof(info), "Frames: %ld | Output: %ldx%ld px (%ldx%ld)",
+             (long)n, (long)out_w, (long)out_h, (long)use_cols, (long)rows);
+    dlg_label(rp, lx, top_off + 10, info);
+    dlg_label(rp, lx,       top_off + 28, "Columns (0=Auto)");
+    dlg_label(rp, lx + 132, top_off + 28, "Padding (px)");
+
+    dlg_button(rp, lx,       top_off + 60, 58, 20, "Auto", FALSE);
+    dlg_button(rp, lx + 64,  top_off + 60, 58, 20, "4",    FALSE);
+    dlg_button(rp, lx + 128, top_off + 60, 58, 20, "8",    FALSE);
+    dlg_button(rp, lx + 192, top_off + 60, 58, 20, "16",   FALSE);
+
+    dlg_button(rp, lx, top_off + 88, 250, 20,
+               vis_only ? "Visible Layers Only: ON" : "Visible Layers Only: OFF", vis_only);
+
+    dlg_button(rp, lx,       top_off + 118, 82, 22, "Open Doc",    TRUE);
+    dlg_button(rp, lx + 86,  top_off + 118, 98, 22, "Save PNG...", FALSE);
+    dlg_button(rp, lx + 188, top_off + 118, 62, 22, "Cancel",      FALSE);
+    if (glist) {
+        RefreshGList(glist, dlg, NULL, -1);
+        GT_RefreshWindow(dlg, NULL);
+    }
+}
+
+void amiga_dialog_export_spritesheet(AmigaApp *app) {
+    AimDocument *doc = app ? app->editor.doc : NULL;
+    if (!doc) return;
+
+    int32_t cols = 0, pad = 0;
+    BOOL vis_only = TRUE;
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 10;
+    int32_t win_w = 250 + lx * 2;
+    int32_t win_h = top_off + 152;
+
+    struct Gadget *glist = NULL;
+    struct Gadget *g = CreateContext(&glist);
+    struct NewGadget ng;
+
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_TextAttr   = &app->font_attr;
+    ng.ng_VisualInfo = app->visual_info;
+    ng.ng_LeftEdge   = (WORD)lx;
+    ng.ng_TopEdge    = (WORD)(top_off + 34);
+    ng.ng_Width      = 120;
+    ng.ng_Height     = 18;
+    ng.ng_GadgetID   = 1;
+    struct Gadget *g_c = g = CreateGadget(INTEGER_KIND, g, &ng,
+                                          GTIN_Number, cols, GTIN_MaxChars, 3, TAG_DONE);
+    ng.ng_LeftEdge   = (WORD)(lx + 132);
+    ng.ng_Width      = 118;
+    ng.ng_GadgetID   = 2;
+    struct Gadget *g_p = g = CreateGadget(INTEGER_KIND, g, &ng,
+                                          GTIN_Number, pad, GTIN_MaxChars, 3, TAG_DONE);
+    if (!g_c || !g_p) {
+        if (glist) FreeGadgets(glist);
+        return;
+    }
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,      (app->screen->Width - win_w) / 2,
+        WA_Top,       (app->screen->Height - win_h) / 2,
+        WA_Width,     win_w,
+        WA_Height,    win_h,
+        WA_Title,     (ULONG)"Export Layers -> Sprite Sheet",
+        WA_Gadgets,   (ULONG)glist,
+        WA_Flags,     WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SMART_REFRESH,
+        WA_IDCMP,     IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
+                      IDCMP_GADGETUP | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) {
+        FreeGadgets(glist);
+        return;
+    }
+
+    draw_export_sheet_dlg(dlg, glist, lx, top_off, doc, cols, pad, vis_only);
+
+    int32_t action = 0; /* 0=cancel, 1=open doc, 2=save png */
+    BOOL done = FALSE;
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = GT_GetIMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            GT_ReplyIMsg(imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { action = 1; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW || cl == IDCMP_GADGETUP) {
+                if (cl == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(dlg); GT_EndRefresh(dlg, TRUE); }
+                cols = (int32_t)((struct StringInfo *)g_c->SpecialInfo)->LongInt;
+                pad  = (int32_t)((struct StringInfo *)g_p->SpecialInfo)->LongInt;
+                draw_export_sheet_dlg(dlg, glist, lx, top_off, doc, cols, pad, vis_only);
+            } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (my >= top_off + 60 && my < top_off + 80) {
+                    int32_t nc = -1;
+                    if (mx >= lx && mx < lx + 58) nc = 0;
+                    else if (mx >= lx + 64 && mx < lx + 122) nc = 4;
+                    else if (mx >= lx + 128 && mx < lx + 186) nc = 8;
+                    else if (mx >= lx + 192 && mx < lx + 250) nc = 16;
+                    if (nc >= 0) {
+                        cols = nc;
+                        GT_SetGadgetAttrs(g_c, dlg, NULL, GTIN_Number, cols, TAG_DONE);
+                        pad = (int32_t)((struct StringInfo *)g_p->SpecialInfo)->LongInt;
+                        draw_export_sheet_dlg(dlg, glist, lx, top_off, doc, cols, pad, vis_only);
+                    }
+                } else if (my >= top_off + 88 && my < top_off + 108 && mx >= lx && mx < lx + 250) {
+                    vis_only = !vis_only;
+                    cols = (int32_t)((struct StringInfo *)g_c->SpecialInfo)->LongInt;
+                    pad  = (int32_t)((struct StringInfo *)g_p->SpecialInfo)->LongInt;
+                    draw_export_sheet_dlg(dlg, glist, lx, top_off, doc, cols, pad, vis_only);
+                } else if (my >= top_off + 118 && my < top_off + 140) {
+                    if (mx >= lx && mx < lx + 82) { action = 1; done = TRUE; }
+                    else if (mx >= lx + 86 && mx < lx + 184) { action = 2; done = TRUE; }
+                    else if (mx >= lx + 188 && mx < lx + 250) { done = TRUE; }
+                }
+            }
+        }
+    }
+
+    cols = (int32_t)((struct StringInfo *)g_c->SpecialInfo)->LongInt;
+    pad  = (int32_t)((struct StringInfo *)g_p->SpecialInfo)->LongInt;
+    CloseWindow(dlg);
+    FreeGadgets(glist);
+
+    if (action == 0) return;
+    if (pad < 0) pad = 0;
+    if (pad > 64) pad = 64;
+
+    amiga_busy_begin(app, NULL, "Packing sprite sheet...");
+    AimDocument *sheet = aim_spritesheet_export_doc(doc, cols, pad, vis_only != FALSE);
+    amiga_busy_end(app, NULL);
+    if (!sheet) {
+        amiga_show_message(app, "Export Failed", "No renderable frames found to pack into a sprite sheet.");
+        return;
+    }
+
+    if (action == 1) {
+        if (amiga_mdi_open_doc(app, sheet) < 0) {
+            aim_doc_destroy(sheet);
+            amiga_show_message(app, "MDI Limit", "Maximum 8 open documents reached.");
+        }
+    } else if (action == 2) {
+        char path[256];
+        if (amiga_asl_request_file(app, "Save Sprite Sheet PNG", TRUE, "spritesheet.png", path, sizeof(path))) {
+            amiga_busy_begin(app, NULL, "Saving Sprite Sheet PNG...");
+            AimError err = aim_io_save_ex(sheet, path, AIM_FMT_PNG, &app->export_opts);
+            amiga_busy_end(app, NULL);
+            if (err != AIM_OK) {
+                amiga_show_message(app, "Save Failed", "Could not save sprite sheet PNG.");
+            }
+        }
+        aim_doc_destroy(sheet);
+    }
+}
+
+/* ==================== Flipbook Animation Preview & Export Dialog ==================== */
+
+#define FLIP_PREV_W 256
+#define FLIP_PREV_H 192
+
+static void draw_flipbook_preview(struct Window *dlg, const AimDocument *doc,
+                                  const int32_t *frames, int32_t fcount, int32_t cur_f,
+                                  BOOL onion, AimPixel *frame_buf, AimPixel *prev_buf,
+                                  int32_t px, int32_t py) {
+    struct RastPort *rp = dlg->RPort;
+    aim_anim_render_flipbook_frame(doc, frames, fcount, cur_f, onion != FALSE, frame_buf);
+
+    /* Aspect-fit doc into FLIP_PREV_W x FLIP_PREV_H well */
+    int32_t dw = doc->width, dh = doc->height;
+    int32_t rw = FLIP_PREV_W, rh = (dh * FLIP_PREV_W) / (dw > 0 ? dw : 1);
+    if (rh > FLIP_PREV_H) {
+        rh = FLIP_PREV_H;
+        rw = (dw * FLIP_PREV_H) / (dh > 0 ? dh : 1);
+    }
+    if (rw < 1) rw = 1;
+    if (rh < 1) rh = 1;
+    int32_t ox = (FLIP_PREV_W - rw) / 2;
+    int32_t oy = (FLIP_PREV_H - rh) / 2;
+
+    AimPixel bg = aim_rgba(32, 34, 42, 255);
+    for (int32_t i = 0; i < FLIP_PREV_W * FLIP_PREV_H; i++) prev_buf[i] = bg;
+
+    for (int32_t y = 0; y < rh; y++) {
+        int32_t sy = (y * dh) / rh;
+        if (sy >= dh) sy = dh - 1;
+        const AimPixel *srow = frame_buf + (size_t)sy * (size_t)dw;
+        AimPixel *drow = prev_buf + (size_t)(oy + y) * (size_t)FLIP_PREV_W + (size_t)ox;
+        for (int32_t x = 0; x < rw; x++) {
+            int32_t sx = (x * dw) / rw;
+            if (sx >= dw) sx = dw - 1;
+            drow[x] = srow[sx];
+        }
+    }
+
+    WritePixelArray((APTR)prev_buf, 0, 0, (UWORD)(FLIP_PREV_W * sizeof(AimPixel)),
+                    rp, (UWORD)px, (UWORD)py, FLIP_PREV_W, FLIP_PREV_H, RECTFMT_RGBA);
+}
+
+static void draw_flipbook_ui(struct Window *dlg, const AimDocument *doc,
+                             const int32_t *frames, int32_t fcount, int32_t cur_f,
+                             int32_t fps, BOOL playing, BOOL onion, BOOL loop,
+                             AimPixel *frame_buf, AimPixel *prev_buf,
+                             int32_t lx, int32_t top_off) {
+    struct RastPort *rp = dlg->RPort;
+    dlg_fill_bg(dlg);
+
+    draw_flipbook_preview(dlg, doc, frames, fcount, cur_f, onion, frame_buf, prev_buf,
+                          lx, top_off);
+
+    int32_t iy = top_off + FLIP_PREV_H + 8;
+    const char *lname = (fcount > 0 && frames[cur_f] >= 0 && frames[cur_f] < doc->layer_count)
+                        ? doc->layers[frames[cur_f]]->name : "(None)";
+    char info[64];
+    snprintf(info, sizeof(info), "Frame %ld/%ld: %.18s",
+             (long)(fcount > 0 ? cur_f + 1 : 0), (long)fcount, lname);
+    dlg_label(rp, lx, iy + 8, info);
+
+    /* Transport row */
+    int32_t ty = iy + 16;
+    dlg_button(rp, lx,       ty, 36, 20, "|<", FALSE);
+    dlg_button(rp, lx + 40,  ty, 36, 20, "<",  FALSE);
+    dlg_button(rp, lx + 80,  ty, 96, 20, playing ? "Pause" : "Play", playing);
+    dlg_button(rp, lx + 180, ty, 36, 20, ">",  FALSE);
+    dlg_button(rp, lx + 220, ty, 36, 20, ">|", FALSE);
+
+    /* FPS slider */
+    int32_t fy = ty + 34;
+    snprintf(info, sizeof(info), "Playback Speed: %ld FPS", (long)fps);
+    dlg_slider(rp, lx, fy, FLIP_PREV_W, info, fps, 1, 24);
+
+    /* Toggles */
+    int32_t oy = fy + 26;
+    dlg_button(rp, lx,       oy, 125, 20, onion ? "Onion: ON"  : "Onion: OFF", onion);
+    dlg_button(rp, lx + 131, oy, 125, 20, loop  ? "Loop: ON"   : "Loop: OFF",  loop);
+
+    /* Export & Close buttons */
+    int32_t ey = oy + 26;
+    dlg_button(rp, lx,       ey, 125, 22, "Save GIF89a...", FALSE);
+    dlg_button(rp, lx + 131, ey, 125, 22, "Save ANIM5...",  FALSE);
+    dlg_button(rp, lx,       ey + 28, FLIP_PREV_W, 22, "Close", TRUE);
+}
+
+void amiga_dialog_flipbook(AmigaApp *app) {
+    AimDocument *doc = app ? app->editor.doc : NULL;
+    if (!doc) return;
+
+    int32_t frames[AIM_MAX_LAYERS];
+    int32_t fcount = 0;
+    for (int32_t i = 0; i < doc->layer_count; i++) {
+        const AimLayer *l = doc->layers[i];
+        if (!l || !l->visible || l->is_group || l->adj_kind != AIM_ADJ_NONE) continue;
+        frames[fcount++] = i;
+    }
+    if (fcount == 0) {
+        amiga_show_message(app, "Flipbook Preview",
+                           "No visible raster layers to animate.\nMake at least one layer visible.");
+        return;
+    }
+
+    AimPixel *frame_buf = (AimPixel *)malloc((size_t)doc->width * (size_t)doc->height * sizeof(AimPixel));
+    AimPixel *prev_buf  = (AimPixel *)malloc((size_t)FLIP_PREV_W * (size_t)FLIP_PREV_H * sizeof(AimPixel));
+    if (!frame_buf || !prev_buf) {
+        free(frame_buf); free(prev_buf);
+        return;
+    }
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 10;
+    int32_t win_w = FLIP_PREV_W + lx * 2;
+    int32_t win_h = top_off + FLIP_PREV_H + 178;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,      (app->screen->Width - win_w) / 2,
+        WA_Top,       (app->screen->Height - win_h) / 2,
+        WA_Width,     win_w,
+        WA_Height,    win_h,
+        WA_Title,     (ULONG)"Flipbook Animation Preview",
+        WA_Flags,     WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                      WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
+        WA_IDCMP,     IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
+                      IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_INTUITICKS,
+        TAG_DONE);
+    if (!dlg) {
+        free(frame_buf); free(prev_buf);
+        return;
+    }
+
+    int32_t cur_f = 0, fps = 8, tick_acc = 0;
+    BOOL playing = (fcount > 1) ? TRUE : FALSE;
+    BOOL onion = FALSE, loop = TRUE, drag_fps = FALSE, done = FALSE;
+
+    int32_t iy = top_off + FLIP_PREV_H + 8;
+    int32_t ty = iy + 16;
+    int32_t fy = ty + 34;
+    int32_t oy = fy + 26;
+    int32_t ey = oy + 26;
+
+    draw_flipbook_ui(dlg, doc, frames, fcount, cur_f, fps, playing, onion, loop,
+                     frame_buf, prev_buf, lx, top_off);
+
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;          /* Esc */
+                else if (code == 0x40) {                /* Space -> Play/Pause */
+                    playing = !playing;
+                    tick_acc = 0;
+                    draw_flipbook_ui(dlg, doc, frames, fcount, cur_f, fps, playing, onion, loop,
+                                     frame_buf, prev_buf, lx, top_off);
+                } else if (code == 0x4F) {              /* Left */
+                    playing = FALSE;
+                    cur_f = (cur_f - 1 + fcount) % fcount;
+                    draw_flipbook_ui(dlg, doc, frames, fcount, cur_f, fps, playing, onion, loop,
+                                     frame_buf, prev_buf, lx, top_off);
+                } else if (code == 0x4E) {              /* Right */
+                    playing = FALSE;
+                    cur_f = (cur_f + 1) % fcount;
+                    draw_flipbook_ui(dlg, doc, frames, fcount, cur_f, fps, playing, onion, loop,
+                                     frame_buf, prev_buf, lx, top_off);
+                }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_flipbook_ui(dlg, doc, frames, fcount, cur_f, fps, playing, onion, loop,
+                                 frame_buf, prev_buf, lx, top_off);
+            } else if (cl == IDCMP_INTUITICKS && playing && fcount > 1) {
+                tick_acc += fps;
+                if (tick_acc >= 10) {
+                    int32_t steps = tick_acc / 10;
+                    tick_acc %= 10;
+                    int32_t nf = cur_f + steps;
+                    if (nf >= fcount) {
+                        if (loop) nf %= fcount;
+                        else { nf = fcount - 1; playing = FALSE; }
+                    }
+                    if (nf != cur_f) {
+                        cur_f = nf;
+                        draw_flipbook_preview(dlg, doc, frames, fcount, cur_f, onion,
+                                              frame_buf, prev_buf, lx, top_off);
+                        /* Update only the frame label strip for flicker-free playback */
+                        FillPixelArray(dlg->RPort, (UWORD)lx, (UWORD)iy, FLIP_PREV_W, 13, AIM_UI_BG);
+                        char info[64];
+                        snprintf(info, sizeof(info), "Frame %ld/%ld: %.18s",
+                                 (long)(cur_f + 1), (long)fcount, doc->layers[frames[cur_f]]->name);
+                        dlg_label(dlg->RPort, lx, iy + 8, info);
+                        if (!playing) {
+                            dlg_button(dlg->RPort, lx + 80, ty, 96, 20, "Play", FALSE);
+                        }
+                    }
+                }
+            } else if (cl == IDCMP_MOUSEBUTTONS) {
+                if (code == SELECTDOWN) {
+                    if (my >= ty && my < ty + 20) {
+                        if (mx >= lx && mx < lx + 36) { playing = FALSE; cur_f = 0; }
+                        else if (mx >= lx + 40 && mx < lx + 76) { playing = FALSE; cur_f = (cur_f - 1 + fcount) % fcount; }
+                        else if (mx >= lx + 80 && mx < lx + 176) { playing = !playing; tick_acc = 0; }
+                        else if (mx >= lx + 180 && mx < lx + 216) { playing = FALSE; cur_f = (cur_f + 1) % fcount; }
+                        else if (mx >= lx + 220 && mx < lx + 256) { playing = FALSE; cur_f = fcount - 1; }
+                        draw_flipbook_ui(dlg, doc, frames, fcount, cur_f, fps, playing, onion, loop,
+                                         frame_buf, prev_buf, lx, top_off);
+                    } else if (mx >= lx && mx < lx + FLIP_PREV_W && my >= fy - 4 && my <= fy + 18) {
+                        drag_fps = TRUE;
+                        fps = dlg_slider_at(mx, lx, FLIP_PREV_W, 1, 24);
+                        draw_flipbook_ui(dlg, doc, frames, fcount, cur_f, fps, playing, onion, loop,
+                                         frame_buf, prev_buf, lx, top_off);
+                    } else if (my >= oy && my < oy + 20) {
+                        if (mx >= lx && mx < lx + 125) onion = !onion;
+                        else if (mx >= lx + 131 && mx < lx + 256) loop = !loop;
+                        draw_flipbook_ui(dlg, doc, frames, fcount, cur_f, fps, playing, onion, loop,
+                                         frame_buf, prev_buf, lx, top_off);
+                    } else if (my >= ey && my < ey + 22) {
+                        char path[256];
+                        if (mx >= lx && mx < lx + 125) {
+                            BOOL was_p = playing; playing = FALSE;
+                            if (amiga_asl_request_file(app, "Export Animated GIF89a", TRUE,
+                                                       "animation.gif", path, sizeof(path))) {
+                                amiga_busy_begin(app, dlg, "Encoding Animated GIF...");
+                                AimError err = aim_save_gif_anim(path, doc, fps, loop != FALSE, &app->export_opts);
+                                amiga_busy_end(app, dlg);
+                                if (err != AIM_OK) {
+                                    amiga_show_message(app, "Export Failed", "Could not write Animated GIF89a.");
+                                }
+                            }
+                            playing = was_p;
+                        } else if (mx >= lx + 131 && mx < lx + 256) {
+                            BOOL was_p = playing; playing = FALSE;
+                            if (amiga_asl_request_file(app, "Export Amiga IFF-ANIM5", TRUE,
+                                                       "animation.anim", path, sizeof(path))) {
+                                amiga_busy_begin(app, dlg, "Encoding IFF-ANIM5...");
+                                AimError err = aim_save_iff_anim5(path, doc, fps, &app->export_opts);
+                                amiga_busy_end(app, dlg);
+                                if (err != AIM_OK) {
+                                    amiga_show_message(app, "Export Failed", "Could not write Amiga IFF-ANIM5.");
+                                }
+                            }
+                            playing = was_p;
+                        }
+                    } else if (my >= ey + 28 && my < ey + 50 && mx >= lx && mx < lx + FLIP_PREV_W) {
+                        done = TRUE;
+                    }
+                } else if (code == SELECTUP) {
+                    drag_fps = FALSE;
+                }
+            } else if (cl == IDCMP_MOUSEMOVE && drag_fps) {
+                int32_t nfps = dlg_slider_at(mx, lx, FLIP_PREV_W, 1, 24);
+                if (nfps != fps) {
+                    fps = nfps;
+                    draw_flipbook_ui(dlg, doc, frames, fcount, cur_f, fps, playing, onion, loop,
+                                     frame_buf, prev_buf, lx, top_off);
+                }
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    free(frame_buf);
+    free(prev_buf);
 }

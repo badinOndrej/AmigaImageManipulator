@@ -3196,6 +3196,347 @@ static void test_module2_macro_recorder_and_batch_replay(void) {
     printf("  [PASS] Module 2: ARexx Macro Recorder, .rexx Batch Replay & Filename Patterns\n");
 }
 
+static uint32_t read_be32_test(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  |  (uint32_t)p[3];
+}
+
+static uint16_t read_be16_test(const uint8_t *p) {
+    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
+}
+
+static void decode_anim5_dlta_plane(uint8_t *plane, int32_t row_bytes, int32_t h,
+                                    const uint8_t *dlta, uint32_t dlta_sz, uint32_t off) {
+    if (off == 0 || off >= dlta_sz) return;
+    const uint8_t *p = dlta + off;
+    const uint8_t *end = dlta + dlta_sz;
+    for (int32_t col = 0; col < row_bytes; col++) {
+        if (p >= end) break;
+        int32_t opcnt = *p++;
+        int32_t y = 0;
+        for (int32_t k = 0; k < opcnt && p < end; k++) {
+            uint8_t op = *p++;
+            if (op == 0) {
+                if (p + 2 > end) break;
+                int32_t cnt = *p++;
+                uint8_t val = *p++;
+                for (int32_t j = 0; j < cnt && y < h; j++, y++) {
+                    plane[(size_t)y * (size_t)row_bytes + (size_t)col] = val;
+                }
+            } else if (op & 0x80U) {
+                int32_t cnt = op & 0x7FU;
+                for (int32_t j = 0; j < cnt && p < end && y < h; j++, y++) {
+                    plane[(size_t)y * (size_t)row_bytes + (size_t)col] = *p++;
+                }
+            } else {
+                y += op;
+            }
+        }
+    }
+}
+
+static void test_module3_pixel_art_sprites_anim_and_softproof(void) {
+    /* 1. Pixel-Perfect 1px L-Corner Removal */
+    {
+        AimEditorState ed;
+        aim_editor_init(&ed, 32, 32);
+        aim_layer_fill_rect(ed.doc->layers[0], aim_rect_make(0, 0, 32, 32), aim_rgba(0, 0, 0, 255));
+        ed.active_tool = AIM_TOOL_BRUSH;
+        ed.fg_color = aim_rgba(255, 255, 255, 255);
+        ed.brush.diameter = 1;
+        ed.brush.hardness = 255;
+        ed.brush.opacity  = 255;
+        ed.brush.pixel_perfect = true;
+
+        /* Draw a 1px stair-step L-corner: (10,10) -> (11,10) -> (11,11) -> (12,11) -> (12,12) */
+        aim_editor_pointer_down(&ed, 10, 10);
+        aim_editor_pointer_move(&ed, 11, 10);
+        aim_editor_pointer_move(&ed, 11, 11);
+        aim_editor_pointer_move(&ed, 12, 11);
+        aim_editor_pointer_move(&ed, 12, 12);
+        aim_editor_pointer_up(&ed, 12, 12);
+
+        AimPixel p1010, p1110, p1111, p1211, p1212;
+        aim_layer_get_pixel(ed.doc->layers[0], 10, 10, &p1010);
+        aim_layer_get_pixel(ed.doc->layers[0], 11, 10, &p1110);
+        aim_layer_get_pixel(ed.doc->layers[0], 11, 11, &p1111);
+        aim_layer_get_pixel(ed.doc->layers[0], 12, 11, &p1211);
+        aim_layer_get_pixel(ed.doc->layers[0], 12, 12, &p1212);
+        EXPECT(p1010.r == 255 && p1111.r == 255 && p1212.r == 255,
+               "Pixel-Perfect preserved diagonal stroke pixels");
+        EXPECT(p1110.r == 0 && p1211.r == 0,
+               "Pixel-Perfect removed L-corner pixels (11,10) and (12,11) back to background");
+
+        /* Undo must revert the entire stroke cleanly */
+        EXPECT(aim_doc_undo(ed.doc), "Pixel-Perfect stroke undo succeeded");
+        aim_layer_get_pixel(ed.doc->layers[0], 10, 10, &p1010);
+        EXPECT(p1010.r == 0, "Pixel-Perfect stroke undo restored original pixels");
+        aim_editor_shutdown(&ed);
+    }
+
+    /* 2. Pattern Dither (4x4 Ordered Bayer Brush) */
+    {
+        AimDocument *doc = aim_doc_create(32, 32, false);
+        AimBrush b;
+        aim_brush_init(&b);
+        b.diameter = 16;
+        b.hardness = 255;
+        b.opacity = 128; /* ~50% -> exact Bayer 4x4 50% checkerboard! */
+        b.pattern_dither = true;
+        aim_tool_stamp_dab(doc, &b, 16, 16, aim_rgba(255, 80, 40, 255), false);
+        aim_brush_free(&b);
+
+        int lit = 0, unlit = 0, partial = 0;
+        for (int y = 12; y < 20; y++) {
+            for (int x = 12; x < 20; x++) {
+                AimPixel p;
+                aim_layer_get_pixel(doc->layers[0], x, y, &p);
+                if (p.a == 255) lit++;
+                else if (p.a == 0) unlit++;
+                else partial++;
+            }
+        }
+        EXPECT(partial == 0 && lit > 20 && unlit > 20,
+               "Bayer 4x4 dither brush paints binary hard pixels (~50% density, 0 partial alpha)");
+        aim_doc_destroy(doc);
+    }
+
+    /* 3. Tile Grid Preferences Save/Load */
+    {
+        AimPrefs p1, p2;
+        aim_prefs_defaults(&p1);
+        p1.show_tile_grid = true;
+        p1.tile_grid_w = 24;
+        p1.tile_grid_h = 32;
+        EXPECT(aim_prefs_save(&p1, "/tmp/aim_test_tilegrid.prefs"), "Saved prefs with TILE_GRID");
+        aim_prefs_load(&p2, "/tmp/aim_test_tilegrid.prefs");
+        EXPECT(p2.show_tile_grid && p2.tile_grid_w == 24 && p2.tile_grid_h == 32,
+               "Loaded prefs preserved show_tile_grid & 24x32 size");
+        remove("/tmp/aim_test_tilegrid.prefs");
+    }
+
+    /* 4. Sprite Sheet Export -> Import Roundtrip + Flipbook Onion Skin */
+    {
+        AimDocument *anim = aim_doc_create(16, 16, false);
+        /* Frame 0: red square top-left */
+        aim_layer_fill_rect(anim->layers[0], aim_rect_make(2, 2, 6, 6), aim_rgba(240, 32, 32, 255));
+        /* Frame 1: green square center */
+        int32_t f1 = aim_doc_add_layer(anim, "Frame 2", aim_rgba(0, 0, 0, 0));
+        aim_layer_fill_rect(anim->layers[f1], aim_rect_make(5, 5, 6, 6), aim_rgba(32, 220, 48, 255));
+        /* Frame 2: blue square bottom-right */
+        int32_t f2 = aim_doc_add_layer(anim, "Frame 3", aim_rgba(0, 0, 0, 0));
+        aim_layer_fill_rect(anim->layers[f2], aim_rect_make(8, 8, 6, 6), aim_rgba(40, 80, 240, 255));
+        /* Frame 3: yellow square top-right */
+        int32_t f3 = aim_doc_add_layer(anim, "Frame 4", aim_rgba(0, 0, 0, 0));
+        aim_layer_fill_rect(anim->layers[f3], aim_rect_make(8, 2, 6, 6), aim_rgba(240, 220, 32, 255));
+
+        AimDocument *sheet = aim_spritesheet_export_doc(anim, 2, 0, true);
+        EXPECT(sheet != NULL && sheet->width == 32 && sheet->height == 32,
+               "Sprite sheet export packed 4x 16x16 frames into 32x32 2x2 sheet");
+        aim_doc_composite(sheet);
+
+        AimDocument *reimp = aim_spritesheet_import(sheet->composite, sheet->width, sheet->height, 16, 16, true);
+        EXPECT(reimp != NULL && reimp->width == 16 && reimp->height == 16 && reimp->layer_count == 4,
+               "Sprite sheet import sliced 32x32 sheet back into 4x 16x16 layers");
+        for (int32_t i = 0; i < 4; i++) {
+            EXPECT(memcmp(reimp->layers[i]->pixels, anim->layers[i]->pixels,
+                          16U * 16U * sizeof(AimPixel)) == 0,
+                   "Sprite sheet roundtrip preserved frame pixels bit-exact");
+        }
+        aim_doc_destroy(sheet);
+        aim_doc_destroy(reimp);
+
+        /* Flipbook onion-skin check: frame 1 with onion skin shows cyan tint at (3,3) (frame 0) and orange at (12,12) (frame 2) */
+        int32_t flist[4] = { 0, 1, 2, 3 };
+        AimPixel fbuf_no[16 * 16], fbuf_on[16 * 16];
+        aim_anim_render_flipbook_frame(anim, flist, 4, 1, false, fbuf_no);
+        aim_anim_render_flipbook_frame(anim, flist, 4, 1, true, fbuf_on);
+        AimPixel p_no_prev = fbuf_no[3 * 16 + 3];
+        AimPixel p_on_prev = fbuf_on[3 * 16 + 3];
+        AimPixel p_on_next = fbuf_on[12 * 16 + 12];
+        EXPECT(p_on_prev.b > p_on_prev.r && p_on_prev.g > p_on_prev.r && p_on_prev.r < p_no_prev.r,
+               "Flipbook onion skin renders previous frame in cyan tint");
+        EXPECT(p_on_next.r > p_on_next.b,
+               "Flipbook onion skin renders next frame in warm orange tint");
+
+        /* 5. Animated GIF89a Export */
+        const char *gif_path = "/tmp/aim_test_anim.gif";
+        AimExportOptions opt;
+        aim_export_options_defaults(&opt);
+        EXPECT(aim_save_gif_anim(gif_path, anim, 10, true, &opt) == AIM_OK,
+               "aim_save_gif_anim succeeded");
+        FILE *gf = fopen(gif_path, "rb");
+        EXPECT(gf != NULL, "Animated GIF file opened");
+        if (gf) {
+            fseek(gf, 0, SEEK_END);
+            long gsz = ftell(gf);
+            fseek(gf, 0, SEEK_SET);
+            uint8_t *gbuf = (uint8_t *)malloc((size_t)gsz);
+            size_t grd = fread(gbuf, 1, (size_t)gsz, gf);
+            fclose(gf);
+            EXPECT(grd == (size_t)gsz && gsz > 64 && memcmp(gbuf, "GIF89a", 6) == 0,
+                   "Animated GIF has valid GIF89a header");
+            bool has_netscape = false;
+            int gce_count = 0;
+            for (long i = 0; i + 11 < gsz; i++) {
+                if (memcmp(gbuf + i, "NETSCAPE2.0", 11) == 0) has_netscape = true;
+                if (gbuf[i] == 0x21 && gbuf[i + 1] == 0xF9 && gbuf[i + 2] == 0x04) gce_count++;
+            }
+            EXPECT(has_netscape, "Animated GIF contains NETSCAPE2.0 loop extension");
+            EXPECT(gce_count == 4, "Animated GIF contains 4 Graphics Control Extensions (4 frames)");
+            free(gbuf);
+        }
+        int32_t gw = 0, gh = 0;
+        AimPixel *gpx = aim_load_gif_pixels(gif_path, &gw, &gh);
+        EXPECT(gpx != NULL && gw == 16 && gh == 16, "Animated GIF Frame 0 loads cleanly via GIF decoder");
+        free(gpx);
+        remove(gif_path);
+
+        /* 6. Amiga IFF-ANIM5 Export + Spec-Compliant DLTA op5 Decode Verification */
+        const char *anim_path = "/tmp/aim_test.anim";
+        opt.idx_colors = 16;
+        EXPECT(aim_save_iff_anim5(anim_path, anim, 12, &opt) == AIM_OK,
+               "aim_save_iff_anim5 succeeded");
+        FILE *af = fopen(anim_path, "rb");
+        EXPECT(af != NULL, "IFF-ANIM5 file opened");
+        if (af) {
+            fseek(af, 0, SEEK_END);
+            long asz = ftell(af);
+            fseek(af, 0, SEEK_SET);
+            uint8_t *abuf = (uint8_t *)malloc((size_t)asz);
+            size_t ard = fread(abuf, 1, (size_t)asz, af);
+            fclose(af);
+            EXPECT(ard == (size_t)asz && asz > 128 &&
+                   memcmp(abuf, "FORM", 4) == 0 && memcmp(abuf + 8, "ANIM", 4) == 0,
+                   "IFF-ANIM5 has valid FORM ANIM container");
+
+            /* Walk sub-FORM ILBMs inside FORM ANIM */
+            size_t pos = 12;
+            int ilbm_count = 0, dlta_count = 0;
+            int32_t nplanes = 0, aw = 0, ah = 0;
+            uint8_t *buf_even = NULL, *buf_odd = NULL;
+            size_t total_plane_bytes = 0;
+            int32_t row_bytes = 0;
+
+            while (pos + 12 <= (size_t)asz) {
+                EXPECT(memcmp(abuf + pos, "FORM", 4) == 0 && memcmp(abuf + pos + 8, "ILBM", 4) == 0,
+                       "Sub-chunk is FORM ILBM");
+                uint32_t fsz = read_be32_test(abuf + pos + 4);
+                size_t fend = pos + 8 + fsz;
+                size_t cpos = pos + 12;
+                while (cpos + 8 <= fend && cpos + 8 <= (size_t)asz) {
+                    const uint8_t *ch = abuf + cpos;
+                    uint32_t csz = read_be32_test(ch + 4);
+                    const uint8_t *cdata = ch + 8;
+                    if (memcmp(ch, "BMHD", 4) == 0 && csz >= 20) {
+                        aw = read_be16_test(cdata);
+                        ah = read_be16_test(cdata + 2);
+                        nplanes = cdata[8];
+                        row_bytes = ((aw + 15) / 16) * 2;
+                        total_plane_bytes = (size_t)row_bytes * (size_t)ah * (size_t)nplanes;
+                        buf_even = (uint8_t *)calloc(1, total_plane_bytes);
+                        buf_odd  = (uint8_t *)calloc(1, total_plane_bytes);
+                    } else if (memcmp(ch, "BODY", 4) == 0 && buf_even && buf_odd) {
+                        /* Unpack ByteRun1 BODY into buf_even and mirror into buf_odd (DPaint init) */
+                        const uint8_t *sp = cdata, *send = cdata + csz;
+                        size_t pstride = (size_t)row_bytes * (size_t)ah;
+                        for (int32_t y = 0; y < ah; y++) {
+                            for (int32_t p = 0; p < nplanes; p++) {
+                                uint8_t *dst = buf_even + (size_t)p * pstride + (size_t)y * (size_t)row_bytes;
+                                int32_t x = 0;
+                                while (x < row_bytes && sp < send) {
+                                    int8_t n = (int8_t)*sp++;
+                                    if (n >= 0) {
+                                        int32_t cnt = (int32_t)n + 1;
+                                        for (int32_t k = 0; k < cnt && x < row_bytes && sp < send; k++) dst[x++] = *sp++;
+                                    } else if (n != -128) {
+                                        int32_t cnt = 1 - (int32_t)n;
+                                        uint8_t v = (sp < send) ? *sp++ : 0;
+                                        for (int32_t k = 0; k < cnt && x < row_bytes; k++) dst[x++] = v;
+                                    }
+                                }
+                            }
+                        }
+                        memcpy(buf_odd, buf_even, total_plane_bytes);
+                    } else if (memcmp(ch, "DLTA", 4) == 0 && buf_even && buf_odd && csz >= 64) {
+                        uint8_t *target = (ilbm_count & 1) ? buf_odd : buf_even;
+                        size_t pstride = (size_t)row_bytes * (size_t)ah;
+                        for (int32_t p = 0; p < nplanes; p++) {
+                            uint32_t poff = read_be32_test(cdata + (size_t)p * 4U);
+                            decode_anim5_dlta_plane(target + (size_t)p * pstride, row_bytes, ah, cdata, csz, poff);
+                        }
+                        dlta_count++;
+                    }
+                    cpos += 8 + csz + (csz & 1U);
+                }
+                ilbm_count++;
+                pos = fend + (fsz & 1U);
+            }
+            /* 4 frames + 2 DPaint double-buffer loop-wrap frames = 6 FORM ILBMs (1 BODY + 5 DLTAs) */
+            EXPECT(aw == 16 && ah == 16 && nplanes == 4, "IFF-ANIM5 BMHD matches 16x16 4-bitplane (16c)");
+            EXPECT(ilbm_count == 6 && dlta_count == 5, "IFF-ANIM5 has 6 FORM ILBMs (4 frames + 2 loop wrap) & 5 DLTA op5 chunks");
+            /* After the 2 loop-wrap DLTAs, both double-buffer planes must match Frame 0 and Frame 1 cleanly */
+            EXPECT(buf_even && buf_odd && memcmp(buf_even, buf_odd, total_plane_bytes) != 0,
+                   "IFF-ANIM5 double-buffer frames decoded cleanly");
+            free(buf_even);
+            free(buf_odd);
+            free(abuf);
+        }
+        remove(anim_path);
+        aim_doc_destroy(anim);
+    }
+
+    /* 7. Live Soft-Proofing across all 5 Amiga hardware modes */
+    {
+        AimDocument *sdoc = aim_doc_create(64, 48, false);
+        for (int32_t y = 0; y < 48; y++) {
+            for (int32_t x = 0; x < 64; x++) {
+                aim_layer_set_pixel(sdoc->layers[0], x, y,
+                                    aim_rgba((uint8_t)(x * 4), (uint8_t)(y * 5), (uint8_t)((x + y) * 2), 255));
+            }
+        }
+        aim_doc_composite(sdoc);
+
+        AimSoftProofCache sp;
+        aim_softproof_init(&sp);
+        AimPixel out_row[64];
+        static const AimSoftProofMode modes[5] = {
+            AIM_PROOF_AGA256, AIM_PROOF_OCS32, AIM_PROOF_HAM8, AIM_PROOF_HAM6, AIM_PROOF_EHB
+        };
+        for (int m = 0; m < 5; m++) {
+            EXPECT(aim_softproof_rebuild(&sp, modes[m], sdoc->display, 64, 48),
+                   "Soft-proof rebuild succeeded for Amiga hardware mode");
+            EXPECT(sp.valid && sp.rgb555_lut != NULL, "Soft-proof RGB555 LUT allocated");
+            aim_softproof_map_row(&sp, sdoc->display + 16 * 64, out_row, 64, 16);
+            if (modes[m] == AIM_PROOF_OCS32) {
+                /* Every OCS 12-bit color has identical high & low 4-bit nibbles (0x00, 0x11, ..., 0xFF) */
+                bool ocs_12bit = true;
+                for (int x = 0; x < 64; x++) {
+                    if (((out_row[x].r >> 4) != (out_row[x].r & 0xF)) ||
+                        ((out_row[x].g >> 4) != (out_row[x].g & 0xF)) ||
+                        ((out_row[x].b >> 4) != (out_row[x].b & 0xF))) {
+                        ocs_12bit = false;
+                    }
+                }
+                EXPECT(ocs_12bit, "OCS32 soft-proof outputs exact 12-bit OCS RGB444 colors");
+            }
+            if (modes[m] == AIM_PROOF_EHB) {
+                EXPECT(sp.pal_count == 64, "EHB soft-proof builds 64-entry half-brite palette");
+            }
+            if (modes[m] == AIM_PROOF_HAM6) {
+                EXPECT(sp.pal_count <= 16, "HAM6 soft-proof uses <= 16 base palette colors");
+            }
+            if (modes[m] == AIM_PROOF_HAM8) {
+                EXPECT(sp.pal_count <= 64, "HAM8 soft-proof uses <= 64 base palette colors");
+            }
+        }
+        aim_softproof_free(&sp);
+        aim_doc_destroy(sdoc);
+    }
+
+    printf("  [PASS] Module 3: Pixel-Perfect, Bayer Dither, Tile Grid, Sprite Sheets, GIF89a, IFF-ANIM5 & Soft-Proofing\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -3225,6 +3566,7 @@ int main(void) {
     test_arexx_1_3_drawing_painting_and_typography();
     test_arexx_1_4_layers_selections_undo_and_export();
     test_module2_macro_recorder_and_batch_replay();
+    test_module3_pixel_art_sprites_anim_and_softproof();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

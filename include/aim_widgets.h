@@ -33,6 +33,9 @@ typedef struct AimPrefs {
     bool show_guides;
     bool snap_guides;
     bool show_pixel_grid;
+    bool show_tile_grid;      /* Module 3: WxH sprite tile grid overlay */
+    int32_t tile_grid_w;      /* Default 16 (4..256) */
+    int32_t tile_grid_h;      /* Default 16 (4..256) */
     bool show_status_bar;
     bool native_rtg_blit;     /* Use screen-native RTG pixel format + hardware ClipBlit panning */
     bool live_drag_preview;   /* Live-update canvas while dragging sliders/pivots (false=on release) */

@@ -39,6 +39,7 @@ static struct NewMenu g_new_menus[] = {
     { NM_SUB,   (STRPTR)"-",              NULL, NM_ITEMDISABLED, 0, (APTR)MID_RECENT_4 },
     { NM_SUB,   (STRPTR)"-",              NULL, NM_ITEMDISABLED, 0, (APTR)MID_RECENT_5 },
     { NM_ITEM,  (STRPTR)"Import Layer...",NULL, 0, 0, (APTR)MID_IMPORT_LAYER },
+    { NM_ITEM,  (STRPTR)"Import Sprite Sheet...",NULL, 0, 0, (APTR)MID_IMPORT_SPRITESHEET },
     { NM_ITEM,  (STRPTR)"Close Document", (STRPTR)"W", 0, 0, (APTR)MID_CLOSE_DOC },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Save .AIM...",   (STRPTR)"S", 0, 0, (APTR)MID_SAVE_AIM },
@@ -47,6 +48,9 @@ static struct NewMenu g_new_menus[] = {
     { NM_SUB,   (STRPTR)"Export JPEG (Options)...",NULL, 0, 0, (APTR)MID_EXPORT_JPEG },
     { NM_SUB,   (STRPTR)"Export TIFF (Options)...",NULL, 0, 0, (APTR)MID_EXPORT_TIFF },
     { NM_SUB,   (STRPTR)"Export GIF (Options)...", NULL, 0, 0, (APTR)MID_EXPORT_GIF },
+    { NM_SUB,   (STRPTR)"Export Animated GIF89a...",NULL,0, 0, (APTR)MID_EXPORT_GIF_ANIM },
+    { NM_SUB,   (STRPTR)"Export Amiga IFF-ANIM5...",NULL,0, 0, (APTR)MID_EXPORT_IFF_ANIM5 },
+    { NM_SUB,   (STRPTR)"Export Sprite Sheet...",  NULL, 0, 0, (APTR)MID_EXPORT_SPRITESHEET },
     { NM_SUB,   (STRPTR)"Export PSD (Multi-Layer)...",NULL,0,0,(APTR)MID_EXPORT_PSD },
     { NM_SUB,   NM_BARLABEL,                       NULL, 0, 0, NULL },
     { NM_SUB,   (STRPTR)"Export Indexed ILBM...",  NULL, 0, 0, (APTR)MID_EXPORT_ILBM_IDX },
@@ -90,6 +94,9 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Fill Layer FG",  NULL, 0, 0, (APTR)MID_FILL_FG },
     { NM_ITEM,  (STRPTR)"Clear Layer",    NULL, 0, 0, (APTR)MID_CLEAR_LAYER },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Toggle Pixel-Perfect Brush", NULL, 0, 0, (APTR)MID_BRUSH_PIXEL_PERFECT },
+    { NM_ITEM,  (STRPTR)"Toggle Bayer Dither Brush",  NULL, 0, 0, (APTR)MID_BRUSH_DITHER },
 
     { NM_TITLE, (STRPTR)"Layer",          NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"New Layer",      (STRPTR)"L", 0, 0, (APTR)MID_LAYER_NEW },
@@ -124,6 +131,8 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Crop Layer to Sel",     NULL, 0, 0, (APTR)MID_LAYER_CROP_SEL },
     { NM_ITEM,  (STRPTR)"Rasterize Text Layer",  NULL, 0, 0, (APTR)MID_LAYER_RASTERIZE_TEXT },
     { NM_ITEM,  (STRPTR)"Send Layer to Next Doc",NULL, 0, 0, (APTR)MID_LAYER_SEND_DOC },
+    { NM_ITEM,  NM_BARLABEL,                     NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Flipbook Animation...", NULL, 0, 0, (APTR)MID_FLIPBOOK_PREVIEW },
 
     { NM_TITLE, (STRPTR)"Transform",      NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Flip Layer Horiz",NULL, 0, 0, (APTR)MID_XFM_FLIP_H },
@@ -211,6 +220,22 @@ static struct NewMenu g_new_menus[] = {
     { NM_SUB,   NM_BARLABEL,                  NULL, 0, 0, NULL },
     { NM_SUB,   (STRPTR)"Clear All Guides",   NULL, 0, 0, (APTR)MID_CLEAR_GUIDES },
     { NM_ITEM,  (STRPTR)"Toggle Pixel Grid",  NULL, 0, 0, (APTR)MID_TOGGLE_PIXEL_GRID },
+    { NM_ITEM,  (STRPTR)"Tile Grid",          NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Toggle Tile Grid",   NULL, 0, 0, (APTR)MID_TOGGLE_TILE_GRID },
+    { NM_SUB,   NM_BARLABEL,                  NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"8x8 Tiles",          NULL, 0, 0, (APTR)MID_TILE_GRID_8 },
+    { NM_SUB,   (STRPTR)"16x16 Tiles",        NULL, 0, 0, (APTR)MID_TILE_GRID_16 },
+    { NM_SUB,   (STRPTR)"32x32 Tiles",        NULL, 0, 0, (APTR)MID_TILE_GRID_32 },
+    { NM_SUB,   (STRPTR)"64x64 Tiles",        NULL, 0, 0, (APTR)MID_TILE_GRID_64 },
+    { NM_SUB,   (STRPTR)"Custom Tile Size...",NULL, 0, 0, (APTR)MID_TILE_GRID_CUSTOM },
+    { NM_ITEM,  (STRPTR)"Soft-Proofing",      NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"Off (32-bit TrueColor)", NULL, 0, 0, (APTR)MID_PROOF_OFF },
+    { NM_SUB,   NM_BARLABEL,                      NULL, 0, 0, NULL },
+    { NM_SUB,   (STRPTR)"AGA 256 Colors",         NULL, 0, 0, (APTR)MID_PROOF_AGA256 },
+    { NM_SUB,   (STRPTR)"OCS 32 Colors (12-bit)", NULL, 0, 0, (APTR)MID_PROOF_OCS32 },
+    { NM_SUB,   (STRPTR)"AGA HAM8 (262K)",        NULL, 0, 0, (APTR)MID_PROOF_HAM8 },
+    { NM_SUB,   (STRPTR)"OCS HAM6 (4096)",        NULL, 0, 0, (APTR)MID_PROOF_HAM6 },
+    { NM_SUB,   (STRPTR)"OCS EHB (64 Colors)",    NULL, 0, 0, (APTR)MID_PROOF_EHB },
     { NM_ITEM,  (STRPTR)"Toggle Status Bar",  NULL, 0, 0, (APTR)MID_TOGGLE_STATUS_BAR },
     { NM_ITEM,  (STRPTR)"Toggle Checkerboard",NULL, 0, 0, (APTR)MID_TOGGLE_CHECKER },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
@@ -957,6 +982,9 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                 }
             }
             break;
+        case MID_IMPORT_SPRITESHEET:
+            amiga_dialog_import_spritesheet(app);
+            break;
         case MID_SAVE_AIM:
             if (doc && amiga_asl_request_file(app, "Save .AIM Layered Project", TRUE, "artwork.aim", path, sizeof(path))) {
                 amiga_busy_begin(app, NULL, "Saving .AIM project...");
@@ -982,6 +1010,29 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             break;
         case MID_EXPORT_GIF:
             if (doc) amiga_dialog_export_options(app, AIM_FMT_GIF);
+            break;
+        case MID_EXPORT_GIF_ANIM:
+            if (doc && amiga_asl_request_file(app, "Export Animated GIF89a", TRUE, "animation.gif", path, sizeof(path))) {
+                amiga_busy_begin(app, NULL, "Encoding Animated GIF89a...");
+                AimError err = aim_save_gif_anim(path, doc, 10, true, &app->export_opts);
+                amiga_busy_end(app, NULL);
+                if (err != AIM_OK) {
+                    amiga_show_message(app, "Export Failed", "Could not write Animated GIF89a file.");
+                }
+            }
+            break;
+        case MID_EXPORT_IFF_ANIM5:
+            if (doc && amiga_asl_request_file(app, "Export Amiga IFF-ANIM5", TRUE, "animation.anim", path, sizeof(path))) {
+                amiga_busy_begin(app, NULL, "Encoding Amiga IFF-ANIM5...");
+                AimError err = aim_save_iff_anim5(path, doc, 10, &app->export_opts);
+                amiga_busy_end(app, NULL);
+                if (err != AIM_OK) {
+                    amiga_show_message(app, "Export Failed", "Could not write Amiga IFF-ANIM5 file.");
+                }
+            }
+            break;
+        case MID_EXPORT_SPRITESHEET:
+            if (doc) amiga_dialog_export_spritesheet(app);
             break;
         case MID_EXPORT_ILBM_IDX:
             if (doc) amiga_dialog_export_options(app, AIM_FMT_ILBM_IDX);
@@ -1202,6 +1253,20 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                     amiga_canvas_flush_dirty(app);
                 }
             }
+            break;
+        case MID_BRUSH_PIXEL_PERFECT:
+            app->editor.brush.pixel_perfect = !app->editor.brush.pixel_perfect;
+            amiga_show_message(app, "Pixel-Perfect Brush",
+                               app->editor.brush.pixel_perfect
+                                   ? "Pixel-Perfect 1px L-corner removal: ENABLED\n(Active at 1-2px brush size)"
+                                   : "Pixel-Perfect mode: DISABLED");
+            break;
+        case MID_BRUSH_DITHER:
+            app->editor.brush.pattern_dither = !app->editor.brush.pattern_dither;
+            amiga_show_message(app, "Bayer Dither Brush",
+                               app->editor.brush.pattern_dither
+                                   ? "4x4 Ordered Bayer Dither brush mode: ENABLED\n(Use opacity/softness to control dither density)"
+                                   : "4x4 Ordered Bayer Dither brush mode: DISABLED");
             break;
 
         case MID_LAYER_NEW:
@@ -1724,6 +1789,42 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_TOGGLE_PIXEL_GRID:
             app->prefs.show_pixel_grid = !app->prefs.show_pixel_grid;
             amiga_canvas_redraw_all(app);
+            break;
+        case MID_TOGGLE_TILE_GRID:
+            app->prefs.show_tile_grid = !app->prefs.show_tile_grid;
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_TILE_GRID_8:
+            app->prefs.tile_grid_w = 8; app->prefs.tile_grid_h = 8;
+            app->prefs.show_tile_grid = true;
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_TILE_GRID_16:
+            app->prefs.tile_grid_w = 16; app->prefs.tile_grid_h = 16;
+            app->prefs.show_tile_grid = true;
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_TILE_GRID_32:
+            app->prefs.tile_grid_w = 32; app->prefs.tile_grid_h = 32;
+            app->prefs.show_tile_grid = true;
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_TILE_GRID_64:
+            app->prefs.tile_grid_w = 64; app->prefs.tile_grid_h = 64;
+            app->prefs.show_tile_grid = true;
+            amiga_canvas_redraw_all(app);
+            break;
+        case MID_TILE_GRID_CUSTOM:
+            amiga_dialog_tile_grid(app);
+            break;
+        case MID_PROOF_OFF:    amiga_canvas_set_softproof(app, AIM_PROOF_OFF);    break;
+        case MID_PROOF_AGA256: amiga_canvas_set_softproof(app, AIM_PROOF_AGA256); break;
+        case MID_PROOF_OCS32:  amiga_canvas_set_softproof(app, AIM_PROOF_OCS32);  break;
+        case MID_PROOF_HAM8:   amiga_canvas_set_softproof(app, AIM_PROOF_HAM8);   break;
+        case MID_PROOF_HAM6:   amiga_canvas_set_softproof(app, AIM_PROOF_HAM6);   break;
+        case MID_PROOF_EHB:    amiga_canvas_set_softproof(app, AIM_PROOF_EHB);    break;
+        case MID_FLIPBOOK_PREVIEW:
+            if (doc) amiga_dialog_flipbook(app);
             break;
         case MID_TOGGLE_STATUS_BAR:
             app->prefs.show_status_bar = !app->prefs.show_status_bar;

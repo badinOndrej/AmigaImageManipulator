@@ -609,6 +609,35 @@ int main(void) {
         printf("  Core Script Engine: OK (1.1..1.4 + Module 2 batch helpers)\n");
     }
 
+    /* Smoke-test Module 3 Sprite Sheet & Live Soft-Proofing on m68k */
+    {
+        AimDocument *sp_doc = aim_doc_create(16, 16, false);
+        aim_layer_fill_rect(sp_doc->layers[0], aim_rect_make(0, 0, 16, 16), aim_rgba(200, 60, 40, 255));
+        aim_doc_add_layer(sp_doc, "F2", aim_rgba(40, 180, 220, 255));
+        AimDocument *sheet = aim_spritesheet_export_doc(sp_doc, 2, 0, true);
+        bool m3ok = (sheet != NULL && sheet->width == 32 && sheet->height == 16);
+        if (m3ok) {
+            aim_doc_composite(sheet);
+            AimSoftProofCache spc;
+            aim_softproof_init(&spc);
+            static AimPixel sp_row[32];
+            m3ok = aim_softproof_rebuild(&spc, AIM_PROOF_OCS32, sheet->display, 32, 16) && spc.valid;
+            if (m3ok) {
+                aim_softproof_map_row(&spc, sheet->display, sp_row, 32, 0);
+                m3ok = aim_softproof_rebuild(&spc, AIM_PROOF_HAM8, sheet->display, 32, 16) && spc.valid;
+                if (m3ok) aim_softproof_map_row(&spc, sheet->display, sp_row, 32, 0);
+            }
+            aim_softproof_free(&spc);
+        }
+        aim_doc_destroy(sheet);
+        aim_doc_destroy(sp_doc);
+        if (!m3ok) {
+            printf("ERROR: Module 3 Sprite Sheet / Soft-Proof m68k check failed!\n");
+            return 10;
+        }
+        printf("  Pixel Art & Proof : OK (Sprite Sheet + OCS32/HAM8 Soft-Proof)\n");
+    }
+
     printf("AIM_TEST: PASS\n");
     return 0;
 }

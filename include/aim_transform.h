@@ -52,4 +52,20 @@ bool aim_transform_crop_to_selection(AimDocument *doc);
 bool aim_transform_quad_warp(AimDocument *doc, int32_t layer_index,
                              const AimPoint dst_corners[4], bool bilinear);
 
+/* Module 3: Sprite Sheet Import (slice sheet -> layers) & Export (layers -> sheet) */
+AimDocument *aim_spritesheet_import(const AimPixel *sheet_pixels, int32_t sheet_w, int32_t sheet_h,
+                                    int32_t tile_w, int32_t tile_h, bool skip_empty);
+AimDocument *aim_spritesheet_export_doc(const AimDocument *src_doc, int32_t columns,
+                                        int32_t padding_px, bool visible_only);
+
+/* Render a single layer frame onto a doc-sized RGBA buffer (respecting offset/mask/opacity) */
+void aim_anim_render_layer_frame(const AimDocument *doc, int32_t layer_index,
+                                 AimPixel *out_buf);
+
+/* Render flipbook frame with optional onion-skinning of prev (cyan) & next (orange) frames */
+void aim_anim_render_flipbook_frame(const AimDocument *doc,
+                                    const int32_t *frame_layers, int32_t frame_count,
+                                    int32_t frame_idx, bool onion_skin,
+                                    AimPixel *out_buf);
+
 #endif /* AIM_TRANSFORM_H */

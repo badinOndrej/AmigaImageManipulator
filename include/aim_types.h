@@ -152,6 +152,17 @@ typedef enum AimMathMode {
     AIM_MATH_FPU
 } AimMathMode;
 
+/* Module 3: Live non-destructive Indexed / AGA / OCS Soft-Proofing modes */
+typedef enum AimSoftProofMode {
+    AIM_PROOF_OFF = 0,
+    AIM_PROOF_AGA256,   /* 256-color AGA 24-bit palette */
+    AIM_PROOF_OCS32,    /* 32-color OCS/ECS 12-bit palette */
+    AIM_PROOF_HAM8,     /* AGA HAM8 (64-color base + 6-bit Hold-and-Modify) */
+    AIM_PROOF_HAM6,     /* OCS/ECS HAM6 (16-color base + 4-bit Hold-and-Modify) */
+    AIM_PROOF_EHB,      /* OCS/ECS 64-color Extra Half-Brite (32 + 32 half-bright) */
+    AIM_PROOF_COUNT
+} AimSoftProofMode;
+
 typedef enum AimError {
     AIM_OK = 0,
     AIM_ERR_NOMEM,

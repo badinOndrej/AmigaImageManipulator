@@ -64,11 +64,11 @@ Allow ARexx scripts to draw procedural graphics, charts, badges, watermarks, and
 
 ---
 
-## 3. Pixel Art, Retro Amiga & Animation Tools
-- [ ] **Sprite Sheet & Tile Grid**: Configurable `W×H` tile grid overlay (`8×8`, `16×16`, `32×32`, custom), Import Sprite Sheet → Layers, and Export Layers → Sprite Sheet.
-- [ ] **Flipbook Animation Preview & Animated GIF / IFF-ANIM Export**: Preview the layer stack as animation frames (adjustable FPS + onion-skinning overlay) and export directly to animated GIF89a or Amiga IFF-ANIM5.
-- [ ] **Live Indexed / AGA / OCS Soft-Proofing**: Non-destructive viewport preview showing how the 32-bit canvas maps to 256-color AGA, HAM8, HAM6, or EHB while painting.
-- [ ] **Pixel-Perfect & Pattern Dither Brushes**: 1-pixel L-corner removal for crisp pixel art + ordered Bayer dither brush mode.
+## 3. Pixel Art, Retro Amiga & Animation Tools (Completed)
+- [x] **Sprite Sheet & Tile Grid**: Configurable `W×H` tile grid overlay (`8×8`, `16×16`, `32×32`, `64×64`, custom), Import Sprite Sheet → Layers, and Export Layers → Sprite Sheet.
+- [x] **Flipbook Animation Preview & Animated GIF / IFF-ANIM Export**: Preview the layer stack as animation frames (adjustable 1–24 FPS + cyan/orange onion-skinning overlay) and export directly to animated GIF89a or Amiga IFF-ANIM5.
+- [x] **Live Indexed / AGA / OCS Soft-Proofing**: Non-destructive viewport preview showing how the 32-bit canvas maps to 256-color AGA, 32-color OCS, HAM8, HAM6, or EHB while painting.
+- [x] **Pixel-Perfect & Pattern Dither Brushes**: 1-pixel L-corner removal for crisp pixel art + ordered 4×4 Bayer dither brush mode.
 
 ---
 

@@ -337,6 +337,97 @@ void aim_editor_pointer_down_ex(AimEditorState *ed, int32_t doc_x, int32_t doc_y
     aim_editor_pointer_down_mod(ed, doc_x, doc_y, false, alt_held);
 }
 
+/* Module 3: Pixel-Perfect 1-pixel L-corner removal for crisp pixel art strokes */
+static void pp_paint_single(AimEditorState *ed, int32_t x, int32_t y, bool erase) {
+    AimDocument *doc = ed->doc;
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked || layer->is_group || layer->adj_kind != AIM_ADJ_NONE) return;
+    if (layer->is_text_layer) aim_layer_rasterize(layer);
+    if (x < 0 || y < 0 || x >= doc->width || y >= doc->height) return;
+    if (aim_doc_sel_alpha_at(doc, x, y) == 0) return;
+
+    AimRect r1 = aim_rect_make(x, y, 1, 1);
+    aim_doc_undo_touch_rect(doc, r1);
+
+    if (ed->brush.pattern_dither) {
+        static const uint8_t bayer4[16] = {
+             0,  8,  2, 10,
+            12,  4, 14,  6,
+             3, 11,  1,  9,
+            15,  7, 13,  5
+        };
+        uint32_t op = ((uint32_t)ed->fg_color.a * (uint32_t)ed->brush.opacity + 127U) / 255U;
+        uint32_t thresh = (uint32_t)bayer4[((y & 3) << 2) | (x & 3)] * 16U + 8U;
+        if (op <= thresh) return;
+    }
+
+    if (erase) {
+        if (!layer->alpha_locked) {
+            aim_layer_set_pixel(layer, x, y, aim_rgba(0, 0, 0, 0));
+        }
+    } else {
+        aim_layer_set_pixel(layer, x, y, ed->fg_color);
+    }
+    aim_doc_mark_dirty(doc, r1);
+    doc->modified = true;
+}
+
+static void pp_step_pixel(AimEditorState *ed, int32_t nx, int32_t ny, bool erase) {
+    if (!ed->pp_active) return;
+    if (nx == ed->pp_cur_x && ny == ed->pp_cur_y) return;
+
+    AimDocument *doc = ed->doc;
+    AimLayer *layer = aim_doc_active_layer(doc);
+    if (!layer || layer->locked) return;
+
+    if (ed->pp_has_prev) {
+        int32_t dx_pn = nx - ed->pp_prev_x; if (dx_pn < 0) dx_pn = -dx_pn;
+        int32_t dy_pn = ny - ed->pp_prev_y; if (dy_pn < 0) dy_pn = -dy_pn;
+        int32_t m_pc = (ed->pp_cur_x > ed->pp_prev_x ? ed->pp_cur_x - ed->pp_prev_x : ed->pp_prev_x - ed->pp_cur_x)
+                     + (ed->pp_cur_y > ed->pp_prev_y ? ed->pp_cur_y - ed->pp_prev_y : ed->pp_prev_y - ed->pp_cur_y);
+        int32_t m_cn = (nx > ed->pp_cur_x ? nx - ed->pp_cur_x : ed->pp_cur_x - nx)
+                     + (ny > ed->pp_cur_y ? ny - ed->pp_cur_y : ed->pp_cur_y - ny);
+        if (dx_pn == 1 && dy_pn == 1 && m_pc == 1 && m_cn == 1) {
+            bool saved_alock = layer->alpha_locked;
+            layer->alpha_locked = false;
+            aim_layer_set_pixel(layer, ed->pp_cur_x, ed->pp_cur_y, ed->pp_cur_backup);
+            layer->alpha_locked = saved_alock;
+            aim_doc_mark_dirty(doc, aim_rect_make(ed->pp_cur_x, ed->pp_cur_y, 1, 1));
+
+            ed->pp_cur_x = nx;
+            ed->pp_cur_y = ny;
+            ed->pp_cur_backup = aim_rgba(0, 0, 0, 0);
+            aim_layer_get_pixel(layer, nx, ny, &ed->pp_cur_backup);
+            pp_paint_single(ed, nx, ny, erase);
+            return;
+        }
+    }
+
+    ed->pp_prev_x = ed->pp_cur_x;
+    ed->pp_prev_y = ed->pp_cur_y;
+    ed->pp_has_prev = true;
+    ed->pp_cur_x = nx;
+    ed->pp_cur_y = ny;
+    ed->pp_cur_backup = aim_rgba(0, 0, 0, 0);
+    aim_layer_get_pixel(layer, nx, ny, &ed->pp_cur_backup);
+    pp_paint_single(ed, nx, ny, erase);
+}
+
+static void pp_move_line(AimEditorState *ed, int32_t x0, int32_t y0, int32_t x1, int32_t y1, bool erase) {
+    int32_t dx = x1 > x0 ? x1 - x0 : x0 - x1;
+    int32_t dy = y1 > y0 ? y1 - y0 : y0 - y1;
+    int32_t sx = x0 < x1 ? 1 : -1;
+    int32_t sy = y0 < y1 ? 1 : -1;
+    int32_t err = dx - dy;
+    int32_t cx = x0, cy = y0;
+    while (cx != x1 || cy != y1) {
+        int32_t e2 = err * 2;
+        if (e2 > -dy) { err -= dy; cx += sx; }
+        if (e2 <  dx) { err += dx; cy += sy; }
+        pp_step_pixel(ed, cx, cy, erase);
+    }
+}
+
 void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_y,
                                  bool shift_held, bool alt_held) {
     if (!ed || !ed->doc) return;
@@ -362,7 +453,19 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
     case AIM_TOOL_ERASER:
         aim_doc_undo_begin_lazy_region(ed->doc, ed->doc->active_layer,
                                        ed->active_tool == AIM_TOOL_ERASER ? "Eraser" : "Brush");
-        apply_pressure_dab(ed, doc_x, doc_y, ed->active_tool == AIM_TOOL_ERASER);
+        if (ed->brush.pixel_perfect && !ed->doc->quick_mask) {
+            AimLayer *al = aim_doc_active_layer(ed->doc);
+            ed->pp_active = true;
+            ed->pp_has_prev = false;
+            ed->pp_cur_x = doc_x;
+            ed->pp_cur_y = doc_y;
+            ed->pp_cur_backup = aim_rgba(0, 0, 0, 0);
+            if (al) aim_layer_get_pixel(al, doc_x, doc_y, &ed->pp_cur_backup);
+            pp_paint_single(ed, doc_x, doc_y, ed->active_tool == AIM_TOOL_ERASER);
+        } else {
+            ed->pp_active = false;
+            apply_pressure_dab(ed, doc_x, doc_y, ed->active_tool == AIM_TOOL_ERASER);
+        }
         if (ed->macro_rec && ed->macro_rec->active) {
             aim_macro_sync_brush(ed->macro_rec, &ed->brush);
             if (ed->active_tool == AIM_TOOL_BRUSH) aim_macro_sync_fg(ed->macro_rec, ed->fg_color);
@@ -652,6 +755,12 @@ void aim_editor_pointer_move(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
     switch (ed->active_tool) {
     case AIM_TOOL_BRUSH:
     case AIM_TOOL_ERASER:
+        if (ed->pp_active) {
+            pp_move_line(ed, ed->last_doc_x, ed->last_doc_y, doc_x, doc_y,
+                         ed->active_tool == AIM_TOOL_ERASER);
+            break;
+        }
+        /* fallthrough */
     case AIM_TOOL_CLONE:
     case AIM_TOOL_HEAL:
     case AIM_TOOL_DODGE:
@@ -746,7 +855,10 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
     case AIM_TOOL_DODGE:
     case AIM_TOOL_BURN:
     case AIM_TOOL_SPONGE:
-        if (ed->stroke_has_mid) {
+        if (ed->pp_active) {
+            ed->pp_active = false;
+            ed->pp_has_prev = false;
+        } else if (ed->stroke_has_mid) {
             stroke_active_segment(ed, ed->stroke_mid_x, ed->stroke_mid_y,
                                   ed->last_doc_x, ed->last_doc_y);
             ed->stroke_has_mid = false;

@@ -515,8 +515,8 @@ AimScriptStatus aim_script_exec(AimScriptCtx *ctx, const char *cmdline,
         p = next_token(p, a3, sizeof(a3));
         p = next_token(p, a4, sizeof(a4));
         p = next_token(p, a5, sizeof(a5));
-        char a6[32];
-        next_token(p, a6, sizeof(a6));
+        char a6[32], flag_tok[32];
+        p = next_token(p, a6, sizeof(a6));
 
         int32_t diam = 0;
         if (!parse_i32(a1, &diam)) return AIM_SCRIPT_ERROR;
@@ -528,6 +528,8 @@ AimScriptStatus aim_script_exec(AimScriptCtx *ctx, const char *cmdline,
         AimBrushShape shape = ed->brush.shape;
         int32_t spacing = ed->brush.spacing_pct;
         int32_t rot = ed->brush.rotation_deg;
+        bool pp = ed->brush.pixel_perfect;
+        bool pd = ed->brush.pattern_dither;
 
         if (a2[0] && !parse_i32(a2, &hard)) return AIM_SCRIPT_ERROR;
         if (a3[0] && !parse_i32(a3, &opac)) return AIM_SCRIPT_ERROR;
@@ -535,17 +537,27 @@ AimScriptStatus aim_script_exec(AimScriptCtx *ctx, const char *cmdline,
         if (a5[0] && !parse_i32(a5, &spacing)) return AIM_SCRIPT_ERROR;
         if (a6[0] && !parse_i32(a6, &rot)) return AIM_SCRIPT_ERROR;
 
+        while ((p = next_token(p, flag_tok, sizeof(flag_tok))), flag_tok[0]) {
+            if (cmd_eq(flag_tok, "PIXELPERFECT"))        pp = true;
+            else if (cmd_eq(flag_tok, "NOPIXELPERFECT")) pp = false;
+            else if (cmd_eq(flag_tok, "DITHER"))         pd = true;
+            else if (cmd_eq(flag_tok, "NODITHER"))       pd = false;
+            else return AIM_SCRIPT_ERROR;
+        }
+
         if (spacing < 10) spacing = 10;
         if (spacing > 200) spacing = 200;
         rot = rot % 360;
         if (rot < 0) rot += 360;
 
-        ed->brush.diameter     = diam;
-        ed->brush.hardness     = aim_clamp_u8(hard);
-        ed->brush.opacity      = aim_clamp_u8(opac);
-        ed->brush.shape        = shape;
-        ed->brush.spacing_pct  = spacing;
-        ed->brush.rotation_deg = rot;
+        ed->brush.diameter       = diam;
+        ed->brush.hardness       = aim_clamp_u8(hard);
+        ed->brush.opacity        = aim_clamp_u8(opac);
+        ed->brush.shape          = shape;
+        ed->brush.spacing_pct    = spacing;
+        ed->brush.rotation_deg   = rot;
+        ed->brush.pixel_perfect  = pp;
+        ed->brush.pattern_dither = pd;
         script_note_ui(ctx, AIM_SCRIPT_UI_TOOLS);
         return AIM_SCRIPT_OK;
     }

@@ -472,6 +472,9 @@ void aim_prefs_defaults(AimPrefs *p) {
     p->show_guides     = true;
     p->snap_guides     = true;
     p->show_pixel_grid = true;
+    p->show_tile_grid  = false;
+    p->tile_grid_w     = 16;
+    p->tile_grid_h     = 16;
     p->show_status_bar   = true;
     p->native_rtg_blit   = true;
     p->live_drag_preview = false;
@@ -511,6 +514,8 @@ bool aim_prefs_save(const AimPrefs *p, const char *path) {
             p->show_status_bar ? 1 : 0);
     fprintf(fp, "NATIVE_RTG %d\n", p->native_rtg_blit ? 1 : 0);
     fprintf(fp, "LIVE_PREVIEW %d\n", p->live_drag_preview ? 1 : 0);
+    fprintf(fp, "TILE_GRID %d %d %d\n",
+            p->show_tile_grid ? 1 : 0, (int)p->tile_grid_w, (int)p->tile_grid_h);
     for (int i = 0; i < AIM_SWATCH_COUNT; i++) {
         fprintf(fp, "SWATCH %d %u %u %u\n", i, p->swatches[i].r, p->swatches[i].g, p->swatches[i].b);
     }
@@ -560,6 +565,10 @@ bool aim_prefs_load(AimPrefs *p, const char *path) {
             p->native_rtg_blit = (a != 0);
         } else if (sscanf(line, "LIVE_PREVIEW %d", &a) == 1) {
             p->live_drag_preview = (a != 0);
+        } else if (sscanf(line, "TILE_GRID %d %d %d", &a, &b, &c) == 3) {
+            p->show_tile_grid = (a != 0);
+            if (b >= 4 && b <= 256) p->tile_grid_w = b;
+            if (c >= 4 && c <= 256) p->tile_grid_h = c;
         } else if (sscanf(line, "SWATCH %d %d %d %d", &a, &b, &c, &d) == 4) {
             if (a >= 0 && a < AIM_SWATCH_COUNT) {
                 p->swatches[a] = aim_rgba(aim_clamp_u8(b), aim_clamp_u8(c), aim_clamp_u8(d), 255);

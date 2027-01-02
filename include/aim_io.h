@@ -97,6 +97,29 @@ AimError  aim_save_ilbm_ham6(const char *path, const AimPixel *pixels, int32_t w
 AimError  aim_save_ilbm_ham8(const char *path, const AimPixel *pixels, int32_t w, int32_t h);
 AimError  aim_save_ilbm_ehb(const char *path, const AimPixel *pixels, int32_t w, int32_t h);
 
+/* Module 3: Animated GIF89a & Amiga IFF-ANIM5 Export (visible layers = frames) */
+AimError  aim_save_gif_anim(const char *path, const AimDocument *doc,
+                            int32_t fps, bool loop, const AimExportOptions *opt);
+AimError  aim_save_iff_anim5(const char *path, const AimDocument *doc,
+                             int32_t fps, const AimExportOptions *opt);
+
+/* Module 3: Live Indexed / AGA / OCS / HAM / EHB Soft-Proofing Cache */
+typedef struct AimSoftProofCache {
+    AimSoftProofMode mode;
+    uint8_t  pal[256][3];
+    int32_t  pal_count;
+    uint8_t *rgb555_lut;    /* 32768-entry O(1) nearest-palette LUT */
+    bool     valid;
+} AimSoftProofCache;
+
+const char *aim_softproof_mode_name(AimSoftProofMode mode);
+void aim_softproof_init(AimSoftProofCache *sp);
+void aim_softproof_free(AimSoftProofCache *sp);
+bool aim_softproof_rebuild(AimSoftProofCache *sp, AimSoftProofMode mode,
+                           const AimPixel *pixels, int32_t w, int32_t h);
+void aim_softproof_map_row(const AimSoftProofCache *sp, const AimPixel *src,
+                           AimPixel *dst, int32_t count, int32_t doc_y);
+
 /* TIFF, GIF89a, and Multi-Layer PSD (aim_formats.c) */
 AimPixel    *aim_load_tiff_pixels(const char *path, int32_t *out_w, int32_t *out_h);
 AimError     aim_save_tiff_ex(const char *path, const AimPixel *pixels,

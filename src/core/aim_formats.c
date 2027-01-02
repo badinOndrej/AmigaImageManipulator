@@ -1,5 +1,6 @@
 #include "aim_io.h"
 #include "aim_layer.h"
+#include "aim_transform.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -511,6 +512,204 @@ AimError aim_save_gif_ex(const char *path, const AimPixel *pixels,
     fclose(fp);
     free(ht_key); free(ht_val);
     free(idx); free(stream);
+    return ok ? AIM_OK : AIM_ERR_IO;
+}
+
+static void gif_write_lzw_stream(FILE *fp, const uint8_t *src_idx, size_t npix,
+                                 int32_t min_code_sz, int32_t *ht_key, int16_t *ht_val) {
+    fputc((int)min_code_sz, fp);
+
+    GifWriter gw;
+    memset(&gw, 0, sizeof(gw));
+    gw.fp = fp;
+
+    int32_t clear_code = 1 << min_code_sz;
+    int32_t eoi_code   = clear_code + 1;
+    int32_t next_code  = clear_code + 2;
+    int32_t code_bits  = min_code_sz + 1;
+
+    for (int i = 0; i < 5003; i++) ht_key[i] = -1;
+    gif_put_code(&gw, clear_code, code_bits);
+
+    if (npix > 0) {
+        int32_t prefix = (int32_t)src_idx[0];
+        for (size_t i = 1; i < npix; i++) {
+            int32_t ch = (int32_t)src_idx[i];
+            int32_t key = (prefix << 8) | ch;
+            int32_t slot = (int32_t)(((uint32_t)key * 2654435761U) % 5003U);
+            int32_t found = -1;
+            while (ht_key[slot] != -1) {
+                if (ht_key[slot] == key) { found = ht_val[slot]; break; }
+                slot++; if (slot >= 5003) slot = 0;
+            }
+            if (found >= 0) {
+                prefix = found;
+            } else {
+                gif_put_code(&gw, prefix, code_bits);
+                if (next_code < 4096) {
+                    ht_key[slot] = key;
+                    ht_val[slot] = (int16_t)next_code++;
+                    if (next_code > (1 << code_bits) && code_bits < 12) code_bits++;
+                } else {
+                    gif_put_code(&gw, clear_code, code_bits);
+                    for (int j = 0; j < 5003; j++) ht_key[j] = -1;
+                    next_code = clear_code + 2;
+                    code_bits = min_code_sz + 1;
+                }
+                prefix = ch;
+            }
+        }
+        gif_put_code(&gw, prefix, code_bits);
+    }
+    gif_put_code(&gw, eoi_code, code_bits);
+    if (gw.bit_cnt > 0) {
+        gw.sub[gw.sub_len++] = (uint8_t)(gw.bit_buf & 0xFFU);
+    }
+    gif_flush_sub(&gw);
+    fputc(0x00, fp); /* Block terminator */
+}
+
+AimError aim_save_gif_anim(const char *path, const AimDocument *doc,
+                           int32_t fps, bool loop, const AimExportOptions *opt) {
+    if (!path || !doc || doc->width <= 0 || doc->height <= 0 ||
+        doc->width > 65535 || doc->height > 65535) return AIM_ERR_INVALID;
+    if (fps < 1) fps = 8;
+    if (fps > 50) fps = 50;
+
+    int32_t frames[AIM_MAX_LAYERS];
+    int32_t nframes = 0;
+    for (int32_t i = 0; i < doc->layer_count; i++) {
+        const AimLayer *l = doc->layers[i];
+        if (!l || !l->visible || l->is_group || l->adj_kind != AIM_ADJ_NONE) continue;
+        frames[nframes++] = i;
+    }
+    if (nframes == 0) return AIM_ERR_INVALID;
+
+    AimExportOptions def;
+    if (!opt) { aim_export_options_defaults(&def); opt = &def; }
+
+    int32_t w = doc->width, h = doc->height;
+    size_t npix = (size_t)w * (size_t)h;
+    AimPixel *fbuf = (AimPixel *)malloc(npix * sizeof(AimPixel));
+    uint8_t  *idx  = (uint8_t *)malloc(npix);
+    int32_t  *ht_key = (int32_t *)malloc(5003U * sizeof(int32_t));
+    int16_t  *ht_val = (int16_t *)malloc(5003U * sizeof(int16_t));
+    if (!fbuf || !idx || !ht_key || !ht_val) {
+        free(fbuf); free(idx); free(ht_key); free(ht_val);
+        return AIM_ERR_NOMEM;
+    }
+
+    /* Build shared Global Color Table across a compact sample of ALL frames */
+    AimPalette pal;
+    if (opt->use_custom_palette && opt->palette.count >= 2) {
+        pal = opt->palette;
+    } else {
+        int32_t n = opt->idx_colors;
+        if (n < 2) n = 2;
+        if (n > 256) n = 256;
+        int32_t sw = w > 64 ? 64 : w;
+        int32_t sh = h > 64 ? 64 : h;
+        size_t per_f = (size_t)sw * (size_t)sh;
+        AimPixel *samples = (AimPixel *)malloc(per_f * (size_t)nframes * sizeof(AimPixel));
+        bool any_trans = false;
+        if (samples) {
+            for (int32_t f = 0; f < nframes; f++) {
+                aim_anim_render_layer_frame(doc, frames[f], fbuf);
+                AimPixel *dst = samples + (size_t)f * per_f;
+                for (int32_t sy = 0; sy < sh; sy++) {
+                    int32_t y = (sy * h) / sh;
+                    for (int32_t sx = 0; sx < sw; sx++) {
+                        int32_t x = (sx * w) / sw;
+                        AimPixel p = fbuf[(size_t)y * (size_t)w + (size_t)x];
+                        if (p.a < 128) any_trans = true;
+                        dst[(size_t)sy * (size_t)sw + (size_t)sx] = p;
+                    }
+                }
+            }
+            aim_palette_init(&pal, n);
+            aim_palette_quantize(samples, sw, sh * nframes, n,
+                                 opt->gif_transparent || any_trans, &pal);
+            free(samples);
+        } else {
+            aim_anim_render_layer_frame(doc, frames[0], fbuf);
+            aim_palette_init(&pal, n);
+            aim_palette_quantize(fbuf, w, h, n, opt->gif_transparent, &pal);
+        }
+    }
+
+    int32_t gct_bits = 1;
+    while ((1 << gct_bits) < pal.count && gct_bits < 8) gct_bits++;
+    int32_t gct_size = 1 << gct_bits;
+    int32_t min_code_sz = gct_bits < 2 ? 2 : gct_bits;
+
+    FILE *fp = fopen(path, "wb");
+    if (!fp) {
+        free(fbuf); free(idx); free(ht_key); free(ht_val);
+        return AIM_ERR_IO;
+    }
+
+    /* GIF89a Header + Logical Screen Descriptor */
+    uint8_t hdr[13];
+    memcpy(hdr, "GIF89a", 6);
+    wr_u16(hdr + 6, (uint16_t)w, false);
+    wr_u16(hdr + 8, (uint16_t)h, false);
+    hdr[10] = (uint8_t)(0x80U | (7U << 4) | (uint32_t)(gct_bits - 1));
+    hdr[11] = pal.has_transparent ? (uint8_t)pal.trans_index : 0;
+    hdr[12] = 0;
+    fwrite(hdr, 1, 13, fp);
+
+    /* Global Color Table */
+    for (int32_t i = 0; i < gct_size; i++) {
+        AimPixel c = (i < pal.count) ? pal.colors[i] : aim_rgba(0, 0, 0, 255);
+        uint8_t rgb[3] = { c.r, c.g, c.b };
+        fwrite(rgb, 1, 3, fp);
+    }
+
+    /* NETSCAPE2.0 Infinite Loop Application Extension */
+    if (loop && nframes > 1) {
+        static const uint8_t netscape[19] = {
+            0x21, 0xFF, 0x0B,
+            'N','E','T','S','C','A','P','E','2','.','0',
+            0x03, 0x01, 0x00, 0x00, 0x00
+        };
+        fwrite(netscape, 1, 19, fp);
+    }
+
+    uint16_t delay_cs = (uint16_t)((100 + fps / 2) / fps);
+    if (delay_cs < 2) delay_cs = 2;
+
+    for (int32_t f = 0; f < nframes; f++) {
+        aim_anim_render_layer_frame(doc, frames[f], fbuf);
+        aim_palette_map_pixels(fbuf, w, h, &pal, opt->dither_mode, idx);
+
+        /* Graphic Control Extension: disposal=2 (restore to bg) + delay + transparency */
+        uint8_t gce[8];
+        gce[0] = 0x21;
+        gce[1] = 0xF9;
+        gce[2] = 0x04;
+        gce[3] = (uint8_t)((2U << 2) | (pal.has_transparent ? 0x01U : 0x00U));
+        wr_u16(gce + 4, delay_cs, false);
+        gce[6] = pal.has_transparent ? (uint8_t)pal.trans_index : 0;
+        gce[7] = 0x00;
+        fwrite(gce, 1, 8, fp);
+
+        /* Image Descriptor */
+        uint8_t idesc[10];
+        idesc[0] = 0x2C;
+        wr_u16(idesc + 1, 0, false);
+        wr_u16(idesc + 3, 0, false);
+        wr_u16(idesc + 5, (uint16_t)w, false);
+        wr_u16(idesc + 7, (uint16_t)h, false);
+        idesc[9] = 0x00;
+        fwrite(idesc, 1, 10, fp);
+
+        gif_write_lzw_stream(fp, idx, npix, min_code_sz, ht_key, ht_val);
+    }
+
+    fputc(0x3B, fp); /* GIF Trailer */
+    bool ok = !ferror(fp);
+    fclose(fp);
+    free(fbuf); free(idx); free(ht_key); free(ht_val);
     return ok ? AIM_OK : AIM_ERR_IO;
 }
 

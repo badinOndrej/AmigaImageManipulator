@@ -635,19 +635,48 @@ dependencies (plus safe V43+ @{b}datatypes.library@{ub} fallback on load):
     - Compression  : Uncompressed, PackBits RLE, or Deflate (ZIP)
     - Pixel Format : RGBA 32-bit or RGB 24-bit
     - Byte Order   : Big-Endian (MM / Amiga) or Little-Endian (II / PC)
- * @{b}GIF89a (Options)@{ub} (Full Load & Save)
+ * @{b}GIF89a (Options) & Animated GIF89a@{ub} (Full Load & Save)
     - Palette Size : 2, 4, 8, 16, 32, 64, 128, or 256 colors
     - Dithering    : None, Bayer 4x4, Floyd-Steinberg, or Atkinson
     - Options      : Transparency Index toggle & 4-Pass Interlacing
- * @{b}Classic Amiga IFF-ILBM@{ub}
+    - @{b}Animated GIF89a@{ub}: Exports visible raster layers (bottom-to-top) as
+      multi-frame GIF89a animations with shared global palette, per-frame
+      disposal, and optional NETSCAPE2.0 looping!
+ * @{b}Classic Amiga IFF-ILBM & IFF-ANIM5@{ub}
     - @{b}Indexed ILBM@{ub} : 1..8 bitplane (2..256 color) ECS/AGA ByteRun1 ILBM
     - @{b}IFF-ILBM 24@{ub}  : 24-bit deep planar ByteRun1
+    - @{b}IFF-ANIM5@{ub}    : DPaint-compatible FORM ANIM (byte-vertical DLTA op5
+                     delta compression + double-buffer loop-wrap frames)
     - @{b}HAM8 (AGA)@{ub}   : 8-plane AGA Hold-And-Modify with median-cut palette
     - @{b}HAM6 (OCS)@{ub}   : 6-plane OCS/ECS Hold-And-Modify
     - @{b}EHB (64c)@{ub}    : 6-plane Extra Half-Brite (32 + 32 half-bright colors)
     - Load supports 1-8 bit Indexed (including 4-bit OCS CMAP scaling),
       EHB, HAM6, HAM8, 24-bit, 32-bit, stencil masks & transparent color!
  * @{b}TGA / BMP / PPM@{ub} -- 32-bit RGBA TGA, 24-bit BMP, binary P6 PPM.
+
+@{b}Pixel Art, Sprite Sheets, Flipbook Animation & Live Soft-Proofing:@{ub}
+ * @{b}Pixel-Perfect & Bayer Dither Brushes@{ub} (@{i}Edit@{ui} menu or @{i}Brush Dynamics...@{ui}):
+    - @{b}Pixel-Perfect@{ub}: Automatically removes 1px L-corners when drawing
+      1-2px pixel-art lines for crisp single-pixel diagonal curves.
+    - @{b}Bayer Dither@{ub}: Ordered 4x4 Bayer threshold pattern brush -- control
+      dither density smoothly via brush Opacity and Hardness!
+ * @{b}Sprite Sheet & Tile Grid@{ub}:
+    - @{i}View -> Tile Grid@{ui}: Configurable amber tile grid overlay (8x8,
+      16x16, 32x32, 64x64, or Custom WxH; persisted in ENVARC:AIM.prefs).
+    - @{i}Project -> Import Sprite Sheet...@{ui}: Slice any sprite sheet image
+      into WxH animation frames as layers (with Skip Empty Tiles option).
+    - @{i}Project -> Export Image -> Export Sprite Sheet...@{ui}: Pack visible
+      or all layers into a grid sprite sheet (auto/custom columns +
+      padding), then open as a new MDI document or save directly to PNG.
+ * @{b}Flipbook Animation Preview@{ub} (@{i}Layer -> Flipbook Animation...@{ui}):
+    - Real-time playback of visible layers (bottom-to-top) at 1-24 FPS
+      with Space Play/Pause, frame stepping, Loop toggle, cyan/orange
+      @{b}Onion-Skinning@{ub} overlay, and 1-click @{b}GIF89a@{ub} / @{b}IFF-ANIM5@{ub} export!
+ * @{b}Live Retro Amiga Soft-Proofing@{ub} (@{i}View -> Soft-Proofing@{ui}):
+    - Non-destructive viewport preview showing how your 32-bit artwork
+      maps in real time to @{b}AGA 256@{ub}, @{b}OCS 32 (12-bit)@{ub}, @{b}AGA HAM8@{ub}, @{b}OCS HAM6@{ub},
+      or @{b}OCS EHB (64c)@{ub} while you paint! Re-select the mode anytime to
+      re-quantize the soft-proof palette from the updated canvas.
 
 @{b}16x16 RTG Indexed Palette Editor:@{ub}
  Open via @{i}Edit Palette...@{ui} inside PNG8 / GIF / Indexed ILBM Export Options
@@ -745,9 +774,11 @@ Use @{b}OPTIONS RESULTS@{ub} in your scripts whenever reading query commands.
 @{b}12.3 Drawing State, Paint/Vector Primitives & Typography:@{ub}
   @{b}SETFG r g b [a] | #RRGGBB[AA]@{ub}-- Set foreground color (syncs Color Wheel).
   @{b}SETBG r g b [a] | #RRGGBB[AA]@{ub}-- Set background color.
-  @{b}SETBRUSH diam [hard] [opac] [shape] [spacing] [rot]@{ub}
+  @{b}SETBRUSH diam [hard] [opac] [shape] [spacing] [rot] [PIXELPERFECT|DITHER]@{ub}
                                -- Configure active brush (shape: ROUND,
-                                  CALLIGRAPHY, SQUARE, CHALK, STAR, SPLATTER).
+                                  CALLIGRAPHY, SQUARE, CHALK, STAR, SPLATTER;
+                                  optional PIXELPERFECT/NOPIXELPERFECT and
+                                  DITHER/NODITHER flags).
   @{b}LOADBRUSH "path" [abr_idx]@{ub}   -- Load grayscale tip image or .ABR brush.
   @{b}SETFONT name size [LEFT|CENTER|RIGHT]@{ub}
                                -- Set default font & alignment for TEXT.

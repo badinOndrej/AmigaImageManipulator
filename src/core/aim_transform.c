@@ -2,6 +2,7 @@
 #include "aim_math.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 
 static inline uint32_t div255(uint32_t x) {
     return (x + 1U + ((x + 1U) >> 8)) >> 8;
@@ -719,4 +720,240 @@ bool aim_transform_quad_warp(AimDocument *doc, int32_t layer_index,
     aim_doc_mark_all_dirty(doc);
     if (rec) aim_doc_undo_commit(doc);
     return true;
+}
+
+/* =========================================================================
+ * Module 3: Sprite Sheet Import/Export & Flipbook Animation Frame Rendering
+ * ========================================================================= */
+
+void aim_anim_render_layer_frame(const AimDocument *doc, int32_t layer_index,
+                                 AimPixel *out_buf) {
+    if (!doc || !out_buf) return;
+    size_t npix = (size_t)doc->width * (size_t)doc->height;
+    memset(out_buf, 0, npix * sizeof(AimPixel));
+    if (layer_index < 0 || layer_index >= doc->layer_count) return;
+    const AimLayer *l = doc->layers[layer_index];
+    if (!l || !l->pixels || l->is_group || l->adj_kind != AIM_ADJ_NONE) return;
+
+    int32_t x0 = l->offset_x < 0 ? 0 : l->offset_x;
+    int32_t y0 = l->offset_y < 0 ? 0 : l->offset_y;
+    int32_t x1 = l->offset_x + l->width;  if (x1 > doc->width)  x1 = doc->width;
+    int32_t y1 = l->offset_y + l->height; if (y1 > doc->height) y1 = doc->height;
+    if (x1 <= x0 || y1 <= y0) return;
+
+    uint32_t lop = l->opacity;
+    bool use_mask = (l->mask != NULL && l->mask_enabled);
+
+    for (int32_t dy = y0; dy < y1; dy++) {
+        int32_t ly = dy - l->offset_y;
+        const AimPixel *srow = l->pixels + (size_t)ly * (size_t)l->width;
+        const uint8_t  *mrow = use_mask ? (l->mask + (size_t)ly * (size_t)l->width) : NULL;
+        AimPixel *drow = out_buf + (size_t)dy * (size_t)doc->width;
+        for (int32_t dx = x0; dx < x1; dx++) {
+            int32_t lx = dx - l->offset_x;
+            AimPixel p = srow[lx];
+            uint32_t a = p.a;
+            if (lop < 255U) a = (a * lop + 127U) / 255U;
+            if (mrow)       a = (a * (uint32_t)mrow[lx] + 127U) / 255U;
+            p.a = (uint8_t)a;
+            drow[dx] = p;
+        }
+    }
+}
+
+static void blend_onion_tint(AimPixel *dst, const AimPixel *src, size_t npix,
+                             uint8_t tr, uint8_t tg, uint8_t tb, uint32_t strength) {
+    for (size_t i = 0; i < npix; i++) {
+        uint32_t a = ((uint32_t)src[i].a * strength + 127U) / 255U;
+        if (a == 0U) continue;
+        /* Blend tinted ghost over checkerboard dst */
+        uint32_t gr = ((uint32_t)src[i].r + (uint32_t)tr * 2U) / 3U;
+        uint32_t gg = ((uint32_t)src[i].g + (uint32_t)tg * 2U) / 3U;
+        uint32_t gb = ((uint32_t)src[i].b + (uint32_t)tb * 2U) / 3U;
+        uint32_t inv = 255U - a;
+        dst[i].r = (uint8_t)((gr * a + (uint32_t)dst[i].r * inv + 127U) / 255U);
+        dst[i].g = (uint8_t)((gg * a + (uint32_t)dst[i].g * inv + 127U) / 255U);
+        dst[i].b = (uint8_t)((gb * a + (uint32_t)dst[i].b * inv + 127U) / 255U);
+        dst[i].a = 255;
+    }
+}
+
+void aim_anim_render_flipbook_frame(const AimDocument *doc,
+                                    const int32_t *frame_layers, int32_t frame_count,
+                                    int32_t frame_idx, bool onion_skin,
+                                    AimPixel *out_buf) {
+    if (!doc || !out_buf) return;
+    int32_t w = doc->width, h = doc->height;
+    size_t npix = (size_t)w * (size_t)h;
+
+    /* Draw neutral checkerboard backdrop */
+    for (int32_t y = 0; y < h; y++) {
+        AimPixel *row = out_buf + (size_t)y * (size_t)w;
+        int32_t cy = (y >> 3) & 1;
+        for (int32_t x = 0; x < w; x++) {
+            uint8_t c = (((x >> 3) & 1) ^ cy) ? 176 : 212;
+            row[x] = aim_rgba(c, c, c, 255);
+        }
+    }
+
+    if (!frame_layers || frame_count <= 0) return;
+    if (frame_idx < 0) frame_idx = 0;
+    if (frame_idx >= frame_count) frame_idx = frame_count - 1;
+
+    AimPixel *tmp = (AimPixel *)malloc(npix * sizeof(AimPixel));
+    if (!tmp) return;
+
+    if (onion_skin && frame_count >= 2) {
+        if (frame_idx > 0) {
+            aim_anim_render_layer_frame(doc, frame_layers[frame_idx - 1], tmp);
+            blend_onion_tint(out_buf, tmp, npix, 40, 170, 255, 92); /* Previous = cool cyan */
+        }
+        if (frame_idx + 1 < frame_count) {
+            aim_anim_render_layer_frame(doc, frame_layers[frame_idx + 1], tmp);
+            blend_onion_tint(out_buf, tmp, npix, 255, 110, 50, 72); /* Next = warm orange */
+        }
+    }
+
+    /* Composite active frame over backdrop + onion ghosts */
+    aim_anim_render_layer_frame(doc, frame_layers[frame_idx], tmp);
+    for (size_t i = 0; i < npix; i++) {
+        uint32_t a = tmp[i].a;
+        if (a == 0U) continue;
+        if (a == 255U) {
+            out_buf[i] = tmp[i];
+        } else {
+            uint32_t inv = 255U - a;
+            out_buf[i].r = (uint8_t)(((uint32_t)tmp[i].r * a + (uint32_t)out_buf[i].r * inv + 127U) / 255U);
+            out_buf[i].g = (uint8_t)(((uint32_t)tmp[i].g * a + (uint32_t)out_buf[i].g * inv + 127U) / 255U);
+            out_buf[i].b = (uint8_t)(((uint32_t)tmp[i].b * a + (uint32_t)out_buf[i].b * inv + 127U) / 255U);
+            out_buf[i].a = 255;
+        }
+    }
+    free(tmp);
+}
+
+AimDocument *aim_spritesheet_import(const AimPixel *sheet_pixels, int32_t sheet_w, int32_t sheet_h,
+                                    int32_t tile_w, int32_t tile_h, bool skip_empty) {
+    if (!sheet_pixels || sheet_w <= 0 || sheet_h <= 0 || tile_w <= 0 || tile_h <= 0) return NULL;
+    if (tile_w > 2048 || tile_h > 2048) return NULL;
+
+    int32_t cols = sheet_w / tile_w;
+    int32_t rows = sheet_h / tile_h;
+    if (cols <= 0 || rows <= 0) return NULL;
+
+    AimDocument *doc = aim_doc_create(tile_w, tile_h, false);
+    if (!doc) return NULL;
+    /* Remove initial blank Layer 1 once we add sliced frames */
+    bool first_used = false;
+    int32_t frame_num = 0;
+
+    for (int32_t r = 0; r < rows && frame_num < AIM_MAX_LAYERS; r++) {
+        for (int32_t c = 0; c < cols && frame_num < AIM_MAX_LAYERS; c++) {
+            int32_t sx0 = c * tile_w;
+            int32_t sy0 = r * tile_h;
+            if (skip_empty) {
+                bool any_opaque = false;
+                for (int32_t y = 0; y < tile_h && !any_opaque; y++) {
+                    const AimPixel *srow = sheet_pixels + (size_t)(sy0 + y) * (size_t)sheet_w + (size_t)sx0;
+                    for (int32_t x = 0; x < tile_w; x++) {
+                        if (srow[x].a != 0) { any_opaque = true; break; }
+                    }
+                }
+                if (!any_opaque) continue;
+            }
+
+            char lname[AIM_LAYER_NAME_LEN];
+            snprintf(lname, sizeof(lname), "Frame %03ld", (long)(frame_num + 1));
+
+            AimLayer *dst_layer = NULL;
+            if (!first_used) {
+                dst_layer = doc->layers[0];
+                snprintf(dst_layer->name, sizeof(dst_layer->name), "%s", lname);
+                first_used = true;
+            } else {
+                int32_t idx = aim_doc_add_layer(doc, lname, aim_rgba(0, 0, 0, 0));
+                if (idx < 0) break;
+                dst_layer = doc->layers[idx];
+            }
+
+            for (int32_t y = 0; y < tile_h; y++) {
+                memcpy(dst_layer->pixels + (size_t)y * (size_t)tile_w,
+                       sheet_pixels + (size_t)(sy0 + y) * (size_t)sheet_w + (size_t)sx0,
+                       (size_t)tile_w * sizeof(AimPixel));
+            }
+            aim_layer_occ_invalidate_all(dst_layer);
+            frame_num++;
+        }
+    }
+
+    doc->active_layer = 0;
+    aim_doc_undo_clear(doc);
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+    doc->modified = true;
+    snprintf(doc->filename, sizeof(doc->filename), "SpriteSheet.aim");
+    return doc;
+}
+
+AimDocument *aim_spritesheet_export_doc(const AimDocument *src_doc, int32_t columns,
+                                        int32_t padding_px, bool visible_only) {
+    if (!src_doc || src_doc->layer_count <= 0) return NULL;
+    if (padding_px < 0) padding_px = 0;
+    if (padding_px > 64) padding_px = 64;
+
+    int32_t frames[AIM_MAX_LAYERS];
+    int32_t nframes = 0;
+    for (int32_t i = 0; i < src_doc->layer_count; i++) {
+        const AimLayer *l = src_doc->layers[i];
+        if (!l || l->is_group || l->adj_kind != AIM_ADJ_NONE) continue;
+        if (visible_only && !l->visible) continue;
+        frames[nframes++] = i;
+    }
+    if (nframes == 0) return NULL;
+
+    if (columns <= 0) {
+        /* Auto near-square column count */
+        columns = 1;
+        while (columns * columns < nframes) columns++;
+    }
+    if (columns > nframes) columns = nframes;
+    int32_t rows = (nframes + columns - 1) / columns;
+
+    int32_t fw = src_doc->width;
+    int32_t fh = src_doc->height;
+    int32_t sw = columns * fw + (columns - 1) * padding_px;
+    int32_t sh = rows * fh + (rows - 1) * padding_px;
+    if (sw <= 0 || sh <= 0 || sw > 4096 || sh > 4096) return NULL;
+
+    AimDocument *sheet = aim_doc_create(sw, sh, false);
+    if (!sheet) return NULL;
+    snprintf(sheet->layers[0]->name, sizeof(sheet->layers[0]->name), "Sprite Sheet");
+    snprintf(sheet->filename, sizeof(sheet->filename), "SpriteSheet.aim");
+
+    AimPixel *fbuf = (AimPixel *)malloc((size_t)fw * (size_t)fh * sizeof(AimPixel));
+    if (!fbuf) {
+        aim_doc_destroy(sheet);
+        return NULL;
+    }
+
+    for (int32_t f = 0; f < nframes; f++) {
+        aim_anim_render_layer_frame(src_doc, frames[f], fbuf);
+        int32_t col = f % columns;
+        int32_t row = f / columns;
+        int32_t dx0 = col * (fw + padding_px);
+        int32_t dy0 = row * (fh + padding_px);
+        for (int32_t y = 0; y < fh; y++) {
+            memcpy(sheet->layers[0]->pixels + (size_t)(dy0 + y) * (size_t)sw + (size_t)dx0,
+                   fbuf + (size_t)y * (size_t)fw,
+                   (size_t)fw * sizeof(AimPixel));
+        }
+    }
+
+    free(fbuf);
+    aim_layer_occ_invalidate_all(sheet->layers[0]);
+    aim_doc_undo_clear(sheet);
+    aim_doc_mark_all_dirty(sheet);
+    aim_doc_composite(sheet);
+    sheet->modified = true;
+    return sheet;
 }

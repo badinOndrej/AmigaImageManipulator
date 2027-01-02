@@ -66,6 +66,8 @@ typedef struct AimBrush {
     uint8_t angle_jitter;    /* 0..100 */
     uint8_t size_jitter;     /* 0..100 */
     uint8_t opacity_jitter;  /* 0..100 */
+    bool    pixel_perfect;   /* Module 3: 1px L-corner removal for pixel art */
+    bool    pattern_dither;  /* Module 3: ordered 4x4 Bayer pattern dither brush */
     uint8_t *custom_tip;     /* Optional loaded grayscale tip (0..255) */
     int32_t custom_w;
     int32_t custom_h;

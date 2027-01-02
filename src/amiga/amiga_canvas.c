@@ -38,6 +38,10 @@ static void update_slot_title(AmigaApp *app, int32_t slot_idx) {
     const char *target = doc->quick_mask ? " [QUICK MASK]"
                          : ((act && act->editing_mask && act->mask) ? " [MASK]" : "");
     const char *rec_tag = app->macro_rec.active ? " [REC]" : "";
+    char proof_tag[24] = "";
+    if (app->soft_proof.mode != AIM_PROOF_OFF) {
+        snprintf(proof_tag, sizeof(proof_tag), " [%s]", aim_softproof_mode_name(app->soft_proof.mode));
+    }
 
     if (slot_idx == app->active_doc_slot &&
         app->editor.active_tool == AIM_TOOL_CROP && app->editor.crop_has_rect) {
@@ -47,11 +51,11 @@ static void update_slot_title(AmigaApp *app, int32_t slot_idx) {
                  (long)app->editor.crop_rect.w, (long)app->editor.crop_rect.h);
     } else {
         snprintf(s->title, sizeof(s->title),
-                 "AIM: %.30s%s (%ldx%ld) %ld%% | %s | %s%s%s",
+                 "AIM: %.28s%s (%ldx%ld) %ld%% | %s | %s%s%s%s",
                  doc->filename, doc->modified ? "*" : "",
                  (long)doc->width, (long)doc->height,
                  (long)z, ops->is_fpu ? "FPU" : "INT",
-                 aim_tool_name(app->editor.active_tool), target, rec_tag);
+                 aim_tool_name(app->editor.active_tool), target, proof_tag, rec_tag);
     }
     SetWindowTitles(s->win, (STRPTR)s->title, (STRPTR)~0);
 }
@@ -303,8 +307,39 @@ void amiga_mdi_activate_slot(AmigaApp *app, int32_t slot_idx) {
     app->editor.pan_y    = cur->pan_y;
 
     sync_slot_scrollbars(app, slot_idx);
+    if (app->soft_proof.mode != AIM_PROOF_OFF && cur->doc) {
+        if (!aim_rect_empty(cur->doc->dirty)) aim_doc_composite(cur->doc);
+        aim_softproof_rebuild(&app->soft_proof, app->soft_proof.mode,
+                              cur->doc->display, cur->doc->width, cur->doc->height);
+    }
     update_slot_title(app, slot_idx);
     if (app->win_layers) amiga_panels_sync_layers(app);
+}
+
+void amiga_canvas_refresh_softproof(AmigaApp *app) {
+    if (!app || app->soft_proof.mode == AIM_PROOF_OFF) return;
+    AimDocument *doc = app->editor.doc;
+    if (!doc) return;
+    amiga_busy_begin(app, NULL, "Updating Soft-Proof palette...");
+    if (!aim_rect_empty(doc->dirty)) aim_doc_composite(doc);
+    aim_softproof_rebuild(&app->soft_proof, app->soft_proof.mode,
+                          doc->display, doc->width, doc->height);
+    amiga_canvas_update_title(app);
+    amiga_canvas_redraw_all(app);
+    amiga_busy_end(app, NULL);
+}
+
+void amiga_canvas_set_softproof(AmigaApp *app, AimSoftProofMode mode) {
+    if (!app) return;
+    if (mode == AIM_PROOF_OFF) {
+        app->soft_proof.mode = AIM_PROOF_OFF;
+        app->soft_proof.valid = false;
+        amiga_canvas_update_title(app);
+        amiga_canvas_redraw_all(app);
+        return;
+    }
+    app->soft_proof.mode = mode;
+    amiga_canvas_refresh_softproof(app);
 }
 
 void amiga_mdi_close_slot(AmigaApp *app, int32_t slot_idx) {
@@ -407,6 +442,7 @@ void amiga_canvas_close(AmigaApp *app) {
     app->active_doc_slot = -1;
 
     free(app->scanline_buf);       app->scanline_buf = NULL;       app->scanline_cap = 0;
+    free(app->proof_row_buf);      app->proof_row_buf = NULL;      app->proof_row_cap = 0;
     free(app->native_scanline_buf);app->native_scanline_buf = NULL;app->native_scanline_cap = 0;
     free(app->zoom_x_lut);         app->zoom_x_lut = NULL;         app->zoom_x_cap = 0;
     free(app->text_prev_pix);      app->text_prev_pix = NULL;      app->text_prev_w = app->text_prev_h = 0;
@@ -651,6 +687,46 @@ static void draw_pixel_grid_and_guides(AmigaApp *app) {
                 if (vy >= 0 && vy < vh) {
                     FillPixelArray(rp, (UWORD)(ox + vx_min), (UWORD)(oy + vy),
                                    (UWORD)(vx_max - vx_min), 1, grid_col);
+                }
+            }
+        }
+    }
+
+    /* 1b. Configurable Sprite Sheet / Tile Grid overlay (amber/gold lines) */
+    if (app->prefs.show_tile_grid &&
+        app->prefs.tile_grid_w > 0 && app->prefs.tile_grid_h > 0) {
+        int32_t tw = app->prefs.tile_grid_w;
+        int32_t th = app->prefs.tile_grid_h;
+        int32_t step_px_x = (tw * z) / 100;
+        int32_t step_px_y = (th * z) / 100;
+        if (step_px_x >= 4 || step_px_y >= 4) {
+            int32_t vx_min, vy_min, vx_max, vy_max;
+            aim_editor_doc_to_view(&app->editor, 0, 0, &vx_min, &vy_min);
+            aim_editor_doc_to_view(&app->editor, doc->width, doc->height, &vx_max, &vy_max);
+            if (vx_min < 0) vx_min = 0;
+            if (vy_min < 0) vy_min = 0;
+            if (vx_max > vw) vx_max = vw;
+            if (vy_max > vh) vy_max = vh;
+
+            ULONG tile_col = 0xFFD0A030UL;
+            if (step_px_x >= 4 && vy_max > vy_min) {
+                for (int32_t x = 0; x <= doc->width; x += tw) {
+                    int32_t vx, dummy;
+                    aim_editor_doc_to_view(&app->editor, x, 0, &vx, &dummy);
+                    if (vx >= 0 && vx < vw) {
+                        FillPixelArray(rp, (UWORD)(ox + vx), (UWORD)(oy + vy_min),
+                                       1, (UWORD)(vy_max - vy_min), tile_col);
+                    }
+                }
+            }
+            if (step_px_y >= 4 && vx_max > vx_min) {
+                for (int32_t y = 0; y <= doc->height; y += th) {
+                    int32_t dummy, vy;
+                    aim_editor_doc_to_view(&app->editor, 0, y, &dummy, &vy);
+                    if (vy >= 0 && vy < vh) {
+                        FillPixelArray(rp, (UWORD)(ox + vx_min), (UWORD)(oy + vy),
+                                       (UWORD)(vx_max - vx_min), 1, tile_col);
+                    }
                 }
             }
         }
@@ -1117,7 +1193,10 @@ static void blit_doc_rect_clipped(AmigaApp *app, struct Window *win, AimDocument
     if (clip_vy1 > inner_h) clip_vy1 = inner_h;
     if (clip_vx1 <= clip_vx0 || clip_vy1 <= clip_vy0) return;
 
-    BOOL use_native = (app->prefs.native_rtg_blit && app->rtg_native_fmt != AIM_PIXFMT_NONE);
+    BOOL soft_proof = (app->soft_proof.mode != AIM_PROOF_OFF && app->soft_proof.valid);
+    BOOL is_ham_proof = soft_proof && (app->soft_proof.mode == AIM_PROOF_HAM8 ||
+                                       app->soft_proof.mode == AIM_PROOF_HAM6);
+    BOOL use_native = (!soft_proof && app->prefs.native_rtg_blit && app->rtg_native_fmt != AIM_PIXFMT_NONE);
     if (use_native && doc->native_fmt != app->rtg_native_fmt) {
         aim_doc_set_native_format(doc, app->rtg_native_fmt);
     }
@@ -1135,6 +1214,49 @@ static void blit_doc_rect_clipped(AmigaApp *app, struct Window *win, AimDocument
         if (dst_x + bw > clip_vx1) bw = clip_vx1 - dst_x;
         if (dst_y + bh > clip_vy1) bh = clip_vy1 - dst_y;
         if (bw <= 0 || bh <= 0) return;
+
+        /* Live Retro Amiga Soft-Proofing path (100% zoom, 16-row strips) */
+        if (soft_proof) {
+            int32_t need_px = bw * ZOOM_STRIP_ROWS;
+            if (app->scanline_cap < need_px) {
+                free(app->scanline_buf);
+                app->scanline_buf = (AimPixel *)malloc((size_t)need_px * sizeof(AimPixel));
+                app->scanline_cap = app->scanline_buf ? need_px : 0;
+            }
+            if (is_ham_proof && app->proof_row_cap < doc->width) {
+                free(app->proof_row_buf);
+                app->proof_row_buf = (AimPixel *)malloc((size_t)doc->width * sizeof(AimPixel));
+                app->proof_row_cap = app->proof_row_buf ? doc->width : 0;
+            }
+            if (app->scanline_buf && (!is_ham_proof || app->proof_row_buf)) {
+                int32_t row_off = 0;
+                while (row_off < bh) {
+                    int32_t rows = bh - row_off;
+                    if (rows > ZOOM_STRIP_ROWS) rows = ZOOM_STRIP_ROWS;
+                    for (int32_t ry = 0; ry < rows; ry++) {
+                        int32_t dy = src_y + row_off + ry;
+                        const AimPixel *srow = doc->display + (size_t)dy * (size_t)doc->width;
+                        AimPixel *drow = app->scanline_buf + (size_t)ry * (size_t)bw;
+                        if (is_ham_proof && src_x > 0) {
+                            aim_softproof_map_row(&app->soft_proof, srow, app->proof_row_buf,
+                                                  src_x + bw, dy);
+                            memcpy(drow, app->proof_row_buf + src_x, (size_t)bw * sizeof(AimPixel));
+                        } else {
+                            aim_softproof_map_row(&app->soft_proof, srow + src_x, drow, bw, dy);
+                        }
+                    }
+                    WritePixelArray((APTR)app->scanline_buf,
+                                    0, 0, (UWORD)(bw * sizeof(AimPixel)),
+                                    win->RPort,
+                                    (UWORD)(vox + dst_x),
+                                    (UWORD)(voy + dst_y + row_off),
+                                    (UWORD)bw, (UWORD)rows,
+                                    RECTFMT_RGBA);
+                    row_off += rows;
+                }
+                return;
+            }
+        }
 
         /* Path A: Direct zero-conversion WritePixelArray (RGBA32 / ARGB32 / RGB24) */
         if (use_native && app->rtg_blit_mode == RTG_BLIT_WPA_NATIVE) {
@@ -1371,6 +1493,12 @@ static void blit_doc_rect_clipped(AmigaApp *app, struct Window *win, AimDocument
     }
     if (!app->scanline_buf) return;
 
+    if (is_ham_proof && app->proof_row_cap < doc->width) {
+        free(app->proof_row_buf);
+        app->proof_row_buf = (AimPixel *)malloc((size_t)doc->width * sizeof(AimPixel));
+        app->proof_row_cap = app->proof_row_buf ? doc->width : 0;
+    }
+
     int32_t vy = vy0;
     while (vy < vy1) {
         int32_t strip_start = vy;
@@ -1389,16 +1517,27 @@ static void blit_doc_rect_clipped(AmigaApp *app, struct Window *win, AimDocument
             if (dy == prev_dy && strip_rows > 0) {
                 memcpy(drow, drow - bw, (size_t)bw * sizeof(AimPixel));
             } else {
-                const uint32_t *s32 = (const uint32_t *)(doc->display + (size_t)dy * (size_t)doc->width);
-                uint32_t *d32 = (uint32_t *)drow;
-                if (fast_half) {
-                    const uint32_t *sp = s32 + half_off;
-                    for (int32_t i = 0; i < bw; i++) {
-                        d32[i] = *sp;
-                        sp += 2;
-                    }
-                } else {
+                const AimPixel *spix = doc->display + (size_t)dy * (size_t)doc->width;
+                if (is_ham_proof && app->proof_row_buf) {
+                    aim_softproof_map_row(&app->soft_proof, spix, app->proof_row_buf, doc->width, dy);
+                    const uint32_t *s32 = (const uint32_t *)app->proof_row_buf;
+                    uint32_t *d32 = (uint32_t *)drow;
                     for (int32_t i = 0; i < bw; i++) d32[i] = s32[xlut[i]];
+                } else {
+                    const uint32_t *s32 = (const uint32_t *)spix;
+                    uint32_t *d32 = (uint32_t *)drow;
+                    if (fast_half) {
+                        const uint32_t *sp = s32 + half_off;
+                        for (int32_t i = 0; i < bw; i++) {
+                            d32[i] = *sp;
+                            sp += 2;
+                        }
+                    } else {
+                        for (int32_t i = 0; i < bw; i++) d32[i] = s32[xlut[i]];
+                    }
+                    if (soft_proof) {
+                        aim_softproof_map_row(&app->soft_proof, drow, drow, bw, dy);
+                    }
                 }
                 prev_dy = dy;
             }
@@ -1615,6 +1754,42 @@ static void restore_win_patch(AmigaApp *app, int32_t wx0, int32_t wy0, int32_t w
             }
         }
     }
+    if (app->prefs.show_tile_grid &&
+        app->prefs.tile_grid_w > 0 && app->prefs.tile_grid_h > 0) {
+        int32_t tw = app->prefs.tile_grid_w;
+        int32_t th = app->prefs.tile_grid_h;
+        int32_t step_px_x = (tw * z) / 100;
+        int32_t step_px_y = (th * z) / 100;
+        ULONG tile_col = 0xFFD0A030UL;
+        int32_t gy0 = wy0 < min_y + dvy0 ? min_y + dvy0 : wy0;
+        int32_t gy1 = wy1 > min_y + dvy1 - 1 ? min_y + dvy1 - 1 : wy1;
+        int32_t gx0 = wx0 < min_x + dvx0 ? min_x + dvx0 : wx0;
+        int32_t gx1 = wx1 > min_x + dvx1 - 1 ? min_x + dvx1 - 1 : wx1;
+        if (step_px_x >= 4 && gy1 >= gy0) {
+            int32_t x_start = (dx0 / tw) * tw;
+            for (int32_t x = x_start; x <= dx1; x += tw) {
+                if (x < 0 || x > doc->width) continue;
+                int32_t vx, dummy;
+                aim_editor_doc_to_view(&app->editor, x, 0, &vx, &dummy);
+                int32_t sx = min_x + vx;
+                if (sx >= wx0 && sx <= wx1) {
+                    FillPixelArray(rp, (UWORD)sx, (UWORD)gy0, 1, (UWORD)(gy1 - gy0 + 1), tile_col);
+                }
+            }
+        }
+        if (step_px_y >= 4 && gx1 >= gx0) {
+            int32_t y_start = (dy0 / th) * th;
+            for (int32_t y = y_start; y <= dy1; y += th) {
+                if (y < 0 || y > doc->height) continue;
+                int32_t dummy, vy;
+                aim_editor_doc_to_view(&app->editor, 0, y, &dummy, &vy);
+                int32_t sy = min_y + vy;
+                if (sy >= wy0 && sy <= wy1) {
+                    FillPixelArray(rp, (UWORD)gx0, (UWORD)sy, (UWORD)(gx1 - gx0 + 1), 1, tile_col);
+                }
+            }
+        }
+    }
     if (app->prefs.show_guides && doc->guide_count > 0) {
         for (int32_t i = 0; i < doc->guide_count; i++) {
             int32_t vx, vy;
@@ -1754,7 +1929,8 @@ static void erase_overlay(AmigaApp *app) {
     }
     if (!app->overlay_drawn) return;
     BOOL has_guides = (app->prefs.show_guides && app->editor.doc && app->editor.doc->guide_count > 0);
-    BOOL has_grid   = (app->prefs.show_pixel_grid && app->editor.zoom_pct >= 400);
+    BOOL has_grid   = (app->prefs.show_pixel_grid && app->editor.zoom_pct >= 400) ||
+                      app->prefs.show_tile_grid;
     /* During an active stroke/drag, ALWAYS use instant XOR erase instead of restore_win_patch()
      * so brush moves never pay an extra VRAM blit just to erase the cursor circle! */
     if (!app->editor.dragging && !app->ov_has_rb && app->editor.doc && !app->editor.doc->has_selection &&
@@ -2092,6 +2268,7 @@ void amiga_canvas_set_pan(AmigaApp *app, int32_t new_pan_x, int32_t new_pan_y) {
                          app->editor.sym_mode == AIM_SYM_NONE &&
                          app->editor.path_count == 0 &&
                          !has_text_box &&
+                         !app->prefs.show_tile_grid &&
                          !(app->prefs.show_pixel_grid && z >= 400);
 
     if (!can_hw_scroll) {
@@ -2185,6 +2362,7 @@ void amiga_canvas_flush_dirty_interactive(AmigaApp *app, BOOL allow_draft) {
         BOOL need_sel_ov = doc->has_selection || app->editor.poly_active || app->editor.crop_has_rect ||
                            (app->prefs.show_guides && doc->guide_count > 0) ||
                            (app->prefs.show_pixel_grid && app->editor.zoom_pct >= 400) ||
+                           app->prefs.show_tile_grid ||
                            app->editor.sym_mode != AIM_SYM_NONE || app->editor.path_count > 0 ||
                            app->editor.active_tool == AIM_TOOL_TEXT;
         if (need_sel_ov) {

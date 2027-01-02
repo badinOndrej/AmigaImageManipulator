@@ -131,11 +131,15 @@ enum {
     MID_RECENT_5,
     MID_CLOSE_DOC,
     MID_IMPORT_LAYER,
+    MID_IMPORT_SPRITESHEET,
     MID_SAVE_AIM,
     MID_EXPORT_PNG,
     MID_EXPORT_JPEG,
     MID_EXPORT_TIFF,
     MID_EXPORT_GIF,
+    MID_EXPORT_GIF_ANIM,
+    MID_EXPORT_IFF_ANIM5,
+    MID_EXPORT_SPRITESHEET,
     MID_EXPORT_ILBM_IDX,
     MID_EXPORT_PSD,
     MID_EXPORT_TGA,
@@ -168,6 +172,8 @@ enum {
     MID_QUICK_MASK,
     MID_FILL_FG,
     MID_CLEAR_LAYER,
+    MID_BRUSH_PIXEL_PERFECT,
+    MID_BRUSH_DITHER,
 
     MID_LAYER_NEW,
     MID_LAYER_DUP,
@@ -195,6 +201,7 @@ enum {
     MID_LAYER_CROP_SEL,
     MID_LAYER_SEND_DOC,
     MID_LAYER_RASTERIZE_TEXT,
+    MID_FLIPBOOK_PREVIEW,
 
     MID_XFM_FLIP_H,
     MID_XFM_FLIP_V,
@@ -262,6 +269,18 @@ enum {
     MID_TOGGLE_SNAP,
     MID_CLEAR_GUIDES,
     MID_TOGGLE_PIXEL_GRID,
+    MID_TOGGLE_TILE_GRID,
+    MID_TILE_GRID_8,
+    MID_TILE_GRID_16,
+    MID_TILE_GRID_32,
+    MID_TILE_GRID_64,
+    MID_TILE_GRID_CUSTOM,
+    MID_PROOF_OFF,
+    MID_PROOF_AGA256,
+    MID_PROOF_OCS32,
+    MID_PROOF_HAM8,
+    MID_PROOF_HAM6,
+    MID_PROOF_EHB,
     MID_TOGGLE_STATUS_BAR,
     MID_TOGGLE_NAVIGATOR,
     MID_TOGGLE_HISTORY,
@@ -441,6 +460,11 @@ typedef struct AmigaApp {
     AimPrefs prefs;
     AimExportOptions export_opts;
 
+    /* Live Indexed / AGA / OCS / HAM / EHB Soft-Proofing (Module 3) */
+    AimSoftProofCache soft_proof;
+    AimPixel *proof_row_buf;
+    int32_t proof_row_cap;
+
     /* Zoomed strip staging buffer & precomputed X lookup table */
     AimPixel *scanline_buf;
     int32_t scanline_cap;
@@ -530,6 +554,8 @@ void amiga_canvas_xor_quad(AmigaApp *app, const AimPoint corners[4], int32_t act
 void amiga_canvas_sync_scrollbars(AmigaApp *app);
 void amiga_canvas_handle_scrollbar(AmigaApp *app, UWORD gid);
 void amiga_canvas_set_pan(AmigaApp *app, int32_t new_pan_x, int32_t new_pan_y);
+void amiga_canvas_set_softproof(AmigaApp *app, AimSoftProofMode mode);
+void amiga_canvas_refresh_softproof(AmigaApp *app);
 
 /* amiga_arexx.c */
 BOOL amiga_arexx_open(AmigaApp *app);
@@ -641,6 +667,10 @@ void amiga_dialog_free_transform(AmigaApp *app);
 void amiga_dialog_export_options(AmigaApp *app, AimFileFormat fmt);
 BOOL amiga_dialog_configure_export_options(AmigaApp *app, AimFileFormat fmt);
 void amiga_dialog_batch_process(AmigaApp *app);
+void amiga_dialog_tile_grid(AmigaApp *app);
+void amiga_dialog_import_spritesheet(AmigaApp *app);
+void amiga_dialog_export_spritesheet(AmigaApp *app);
+void amiga_dialog_flipbook(AmigaApp *app);
 BOOL amiga_dialog_palette_editor(AmigaApp *app);
 
 /* amiga_text.c */
