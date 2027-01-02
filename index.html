@@ -17,7 +17,7 @@
                 </a>
                 <div>
                     <h1>Amiga Image Manipulator</h1>
-                    <p class="subtitle">Multi-layer 32-bit RGBA image editor for AmigaOS 3.0+ RTG (v2.1.0)</p>
+                    <p class="subtitle">Multi-layer 32-bit RGBA image editor for AmigaOS 3.0+ RTG (v2.2.0)</p>
                 </div>
             </div>
 
@@ -25,6 +25,7 @@
                 <ul>
                     <li><a href="#main">[ main ]</a></li>
                     <li><a href="#features">[ features ]</a></li>
+                    <li><a href="#gallery">[ gallery ]</a></li>
                     <li><a href="#propaganda">[ propaganda ]</a></li>
                     <li><a href="#download">[ download ]</a></li>
                     <li class="nav-external nav-split"><a href="https://github.com/badinOndrej/AmigaImageManipulator/releases" target="_blank" rel="noopener noreferrer">[ releases &#8599; ]</a></li>
@@ -60,7 +61,7 @@
                     <tbody>
                         <tr>
                             <th>Version</th>
-                            <td>2.1.0</td>
+                            <td>2.2.0</td>
                         </tr>
                         <tr>
                             <th>Requires</th>
@@ -72,11 +73,11 @@
                         </tr>
                         <tr>
                             <th>Formats</th>
-                            <td>.AIM v5 (v1-v4 compatible), multi-layer .PSD, PNG (RGBA/RGB/Gray/PNG8), JPEG, TIFF (Uncomp/PackBits/Deflate), GIF89a, IFF-ILBM (24-bit, HAM8, HAM6, EHB, 2-256c Indexed + Palette Editor), TGA, BMP, PPM, DataTypes</td>
+                            <td>.AIM v6 (v1-v5 compatible), multi-layer .PSD, Amiga <code>.info</code> Icons (GlowIcons, NewIcons, Classic OS3 4c, MagicWB 8c), PNG (RGBA/RGB/Gray/PNG8), JPEG, TIFF (Uncomp/PackBits/Deflate), GIF89a (single &amp; animated), IFF-ILBM (24-bit, HAM8, HAM6, EHB, 2-256c Indexed + Palette Editor), IFF-ANIM5, TGA, BMP, PPM, DataTypes</td>
                         </tr>
                         <tr>
                             <th>Integration</th>
-                            <td>ARexx (<code>AIM.1</code> + menu &amp; scripts), <code>clipboard.device</code> IFF-ILBM (<code>iffparse.library</code>), <code>locale.library</code> (<code>AIM.cd</code>), Workbench ToolTypes, AppWindow drag-and-drop, <code>ENVARC:AIM.prefs</code>, Intuition TabletData</td>
+                            <td>ARexx (<code>AIM.1</code>, 90+ commands, Macro Recorder, Folder Batch Processor, dynamic script menu), <code>clipboard.device</code> IFF-ILBM (<code>iffparse.library</code>), <code>locale.library</code> (<code>AIM.cd</code>), <code>keymap.library</code>, Workbench ToolTypes, AppWindow drag-and-drop, <code>ENVARC:AIM.prefs</code>, Intuition TabletData</td>
                         </tr>
                         <tr>
                             <th>License</th>
@@ -101,73 +102,163 @@
                 <h2>Features</h2>
 
                 <div class="shot-full">
-                    <a class="lightbox-trigger" href="images/screen_full.png">
-                        <img src="images/screen_full.png" alt="Full AIM workspace on AmigaOS 3 RTG" width="1908" height="1164">
+                    <a class="lightbox-trigger" href="images/shot_main_workspace.png">
+                        <img src="images/shot_main_workspace.png" alt="Full AIM v2.2.0 workspace on AmigaOS 3 RTG" width="1024" height="600">
                     </a>
                     <p class="shot-note">
-                        Multi-document workspace (up to 8 open windows with drag-and-drop layer transfer),
-                        24-bit HSV color wheel, ASL file and font requesters, spacebar panning, mouse-wheel zoom (12%-800% + Zoom Fit <code>Amiga+0</code>),
-                        toggleable Rulers and draggable Snap Guides, 400%+ Pixel Grid, live canvas Status Bar (<code>X</code>/<code>Y</code> + RGBA/Hex swatch),
+                        Multi-document MDI workspace (up to 8 open windows with <code>Window &rarr; Tile</code> Grid/Horizontal/Vertical, <code>Cascade</code>, <code>F6</code>/<code>Shift+F6</code> cycling, live Document Switcher, and cross-window drag-and-drop layer transfer),
+                        compact 5&times;5 Tools &amp; Options panel, 24-bit HSV color wheel, ASL file and font requesters, spacebar panning, mouse-wheel zoom (12%&ndash;800% + Zoom Fit <code>Amiga+0</code>),
+                        toggleable Rulers, draggable Snap Guides, configurable Tile Grid &amp; 400%+ Pixel Grid, live canvas Status Bar (<code>X</code>/<code>Y</code> + RGBA/Hex swatch),
                         bird's-eye Navigator minimap, Visual Undo History jump panel, and 3 runtime UI Themes (Dark Studio, Classic Workbench 3.x, Midnight Teal).
                     </p>
                 </div>
 
                 <div class="feature-row">
-                    <a class="lightbox-trigger shot-side" href="images/screen_tools.png">
-                        <img src="images/screen_tools.png" alt="Tools and brush options window" width="349" height="742" loading="lazy">
+                    <a class="lightbox-trigger shot-side" href="images/shot_tools_5x5.png">
+                        <img src="images/shot_tools_5x5.png" alt="Compact 5x5 Tools and Options window with 24 tools" width="192" height="372" loading="lazy">
                     </a>
                     <div class="feature-body">
-                        <h3>Tools, Brushes, and Selections</h3>
+                        <h3>Tools, Brushes, Pixel Art, and Selections</h3>
                         <ul>
-                            <li>23 tools with single-key shortcuts (<code>V</code>/<code>M</code>/<code>L</code>/<code>W</code>/<code>C</code>/<code>B</code>/<code>E</code>/<code>G</code>/<code>I</code>/<code>S</code>/<code>T</code>/<code>P</code>/<code>J</code>/<code>H</code>/<code>O</code>/<code>U</code>): Move, Marquee, Ellipse Sel, Lasso, Polygon Sel, Magic Wand, Crop, Bezier Pen/Paths, Brush, Eraser, Flood Fill, Gradient, Eyedropper, Clone Stamp, Healing Brush, Smudge, Dodge, Burn, Sponge, Line, Rectangle, Ellipse, and Editable Text Layers.</li>
-                            <li>Selections support Shift/Alt/Shift+Alt (add, subtract, intersect), Grow, Shrink, Border, Smooth, Feather, From Layer Alpha, marching ants, and Quick Mask mode (<code>Q</code>).</li>
-                            <li>Built-in Round, Calligraphy, Square, Chalk, Star, and Splatter brush tips plus multi-tip Photoshop <code>.abr</code> (v1/v2) support, spacing/rotation/scatter/jitter dynamics, soft airbrush falloff, C1 quadratic Bezier stroke smoothing, and lazy 32x32 tile-backed brush undo.</li>
-                            <li>Multi-stop gradient editor with 6 presets, symmetry guides (Horizontal, Vertical, Quad, Radial 6/8), and <code>diskfont.library</code> text layers with live editing on canvas.</li>
+                            <li>24 tools in a compact 5&times;5 icon grid with single-key shortcuts (<code>V</code>/<code>M</code>/<code>L</code>/<code>W</code>/<code>C</code>/<code>B</code>/<code>E</code>/<code>G</code>/<code>I</code>/<code>S</code>/<code>T</code>/<code>R</code>/<code>P</code>/<code>J</code>/<code>H</code>/<code>O</code>/<code>U</code>): Move, Marquee, Ellipse Sel, Lasso, Polygon Sel, Magic Wand, Crop, Bezier Pen/Paths, Brush, Eraser, Flood Fill, Gradient, Eyedropper, Clone Stamp, Healing Brush, Smudge, Dodge, Burn, Sponge, Line, Rectangle, Ellipse, Resizable Text Boxes, and Measure / Ruler (<code>R</code>).</li>
+                            <li>Selections support Shift/Alt/Shift+Alt (add, subtract, intersect), Grow, Shrink, Border, Smooth, Feather, From Layer Alpha, <code>Edit &rarr; Stroke Selection</code> (inside/center/outside), marching ants, and Quick Mask mode (<code>Q</code>).</li>
+                            <li>Built-in Round, Calligraphy, Square, Chalk, Star, and Splatter brush tips plus multi-tip Photoshop <code>.abr</code> (v1/v2) support, spacing/rotation/scatter/jitter dynamics, soft airbrush falloff, <strong>Pixel-Perfect</strong> 1px L-corner removal, <strong>Bayer 4&times;4 Pattern Dither</strong> brush, C1 quadratic Bezier stroke smoothing, and lazy 32&times;32 tile-backed brush undo.</li>
+                            <li>Multi-stop gradient editor with 6 presets and Symmetry Painting guides (Horizontal, Vertical, Quad, Radial 6/8).</li>
                         </ul>
                     </div>
                 </div>
 
-                <div class="feature-row feature-row-reverse">
+                <div class="feature-row feature-row-wide">
+                    <a class="lightbox-trigger shot-canvas" href="images/shot_typography.png">
+                        <img src="images/shot_typography.png" alt="Resizable multi-line text box with 8 handles and typography controls" width="762" height="584" loading="lazy">
+                    </a>
                     <div class="feature-body">
-                        <h3>Layers, Masks, and Compositing</h3>
+                        <h3>Extended Typography and Resizable Text Boxes</h3>
                         <ul>
-                            <li>Up to 64 32-bit RGBA layers per document with 12 Photoshop blend modes, opacity, visibility, lock, and alpha lock.</li>
-                            <li>Per-layer 8-bit alpha masks, collapsible Layer Groups (pass-through and isolated), Clipping Masks, and drag-and-drop reordering.</li>
-                            <li>Non-destructive Adjustment Layers (Brightness/Contrast, HSL, Levels, Invert) saved in <code>.AIM</code> v5 files.</li>
-                            <li>32x32 L1 micro-tile compositor with 2 KB L1 scratch bands, per-layer sparse occupancy skip, split-stack caching (including Groups, Clipping, and Adjustment Layers), expanded zero-division 68020 assembly hot loops, screen-native RTG pixel packing (13 CGX/P96 formats) with hardware <code>ClipBlit</code> panning, viewport-clipped lazy compositing, 2x2 half-res proxy (&le;50% zoom), <code>IDCMP_MOUSEMOVE</code> coalescing, deferred idle thumbnails, and native <code>WA_BusyPointer</code> wait indicators.</li>
-                            <li>RLE-compressed Undo/Redo with Visual Undo History multi-step jump, configurable Fast RAM budget, and optional <code>T:</code> disk swap.</li>
+                            <li><strong>Resizable On-Canvas Text Frames</strong>: Drag out a word-wrapping bounding box when placing text (or grab any of the 8 corner/edge handles on an existing text layer to resize and reflow live; <code>Alt+drag</code> repositions the frame).</li>
+                            <li><strong>Multi-Line &amp; Direct On-Canvas Typing</strong>: Type directly inside the frame using AmigaOS <code>keymap.library</code> (<code>Return</code> for line breaks, Arrow keys, Backspace/Delete, <code>Esc</code> to finish) or open the dedicated Multi-Line Paragraph &amp; Typography Editor dialog.</li>
+                            <li><strong>Paragraph &amp; Character Controls</strong>: Left, Center, Right, and Justified alignment, adjustable line spacing (Leading %) and letter spacing (Tracking px), persisted losslessly in <code>.AIM</code> v6 (backward compatible with v4/v5 text layers).</li>
+                            <li><strong>Synthetic Font Styles</strong>: Algorithmic <strong>Bold</strong> (horizontal overstrike), smooth anti-aliased <strong>Italic</strong> (Q8 horizontal shear), <strong>Underline</strong>, and hollow anti-aliased <strong>Outline</strong> stroke work on <em>any</em> Amiga <code>diskfont.library</code> bitmap or Compugraphic font.</li>
                         </ul>
                     </div>
-                    <a class="lightbox-trigger shot-side shot-side-layers" href="images/screen_layers.png">
-                        <img src="images/screen_layers.png" alt="Layers and masks window" width="474" height="870" loading="lazy">
+                </div>
+
+                <div class="feature-row feature-row-wide">
+                    <div class="feature-body">
+                        <h3>Layers, Live Layer Styles, Masks, and Compositing</h3>
+                        <ul>
+                            <li>Up to 64 32-bit RGBA layers per document with <strong>18 Photoshop blend modes</strong> (including Color Burn, Exclusion, Hue, Saturation, Color, and Luminosity), opacity, visibility, lock, and alpha lock.</li>
+                            <li><strong>Non-Destructive Live Layer Styles</strong> (<code>.AIM</code> v6): Attach live Drop Shadow, Outer Glow, and Stroke/Outline (Outside/Center/Inside) to any raster or editable text layer&mdash;automatically recomputed as you type or paint.</li>
+                            <li>Per-layer 8-bit alpha masks, collapsible Layer Groups (pass-through and isolated), Clipping Masks, Non-Destructive Adjustment Layers (Brightness/Contrast, HSL, Levels, Invert), and drag-and-drop reordering.</li>
+                            <li>32&times;32 L1 micro-tile compositor with 2 KB scratch bands, per-layer sparse occupancy skip, split-stack caching, expanded 68020 assembly hot loops, screen-native RTG pixel packing (13 CGX/P96 formats) with hardware <code>ClipBlit</code> panning, 2&times;2 half-res proxy (&le;50% zoom), deferred idle thumbnails, native <code>WA_BusyPointer</code> wait indicators, and RLE Undo/Redo with optional <code>T:</code> disk swap.</li>
+                        </ul>
+                    </div>
+                    <a class="lightbox-trigger shot-canvas" href="images/shot_layer_styles.png">
+                        <img src="images/shot_layer_styles.png" alt="Live Layer Styles dialog and Layers panel with live effects badges" width="831" height="589" loading="lazy">
                     </a>
                 </div>
 
                 <div class="feature-row feature-row-wide">
-                    <a class="lightbox-trigger shot-canvas" href="images/screen_canvas.png">
-                        <img src="images/screen_canvas.png" alt="Pinch / Spherize live-preview filter dialog on canvas" width="1020" height="794" loading="lazy">
+                    <a class="lightbox-trigger shot-canvas" href="images/shot_twirl_pivot.png">
+                        <img src="images/shot_twirl_pivot.png" alt="Twirl Distortion with clickable on-canvas filter pivot crosshair" width="574" height="584" loading="lazy">
                     </a>
                     <div class="feature-body">
-                        <h3>Filters and Transforms</h3>
+                        <h3>Filters, Movable Pivots, and Transforms</h3>
                         <ul>
-                            <li>Interactive filter dialogs with automatic 2x/3x draft preview on large canvases, a persistent Live Drag Preview toggle (per-dialog checkbox and <code>Engine</code> menu), and clickable on-canvas Filter Pivot (<code>+Reset Pvt</code>) for all center-based effects.</li>
-                            <li>Color adjustments: Curves (RGB/R/G/B/A + histogram), 3-pointer Levels, Brightness/Contrast, HSL, Color Balance, Channel Mixer (+Monochrome), Gradient Map, Threshold, Posterize, Auto Levels/Contrast/White Balance, Color to Alpha.</li>
-                            <li>Effects &amp; Generators: Gaussian/Lens Bokeh/Selective Gaussian/Motion/Radial Blur, Median Denoise, Sharpen, Unsharp Mask, Twirl, Wave, Pinch/Spherize, Concentric Ripple, Shear, Chromatic Aberration, Vignette, Halftone/Bayer Dither, Seamless Tile Offset (<code>+50%</code>), Perlin/Plasma/Marble Clouds, Oil Paint (Kuwahara), Pixelate, Add Noise, Lens Flare, Drop Shadow, Bevel and Chamfer, Edge Detect, Emboss, Grayscale, Invert.</li>
-                            <li>Transforms: Interactive 4-corner Free Transform / Perspective (<code>Amiga+T</code>), Flip H/V, Rotate 90/180, arbitrary rotate/scale, bilinear and bicubic resize, canvas and layer crop.</li>
+                            <li>Interactive filter dialogs with automatic 2&times;/3&times; draft preview on large canvases, a persistent Live Drag Preview toggle, and clickable on-canvas <strong>Filter Pivot</strong> crosshair (<code>+Reset Pvt</code>) for all center-based effects.</li>
+                            <li>Color adjustments: Monotone cubic Curves (RGB/R/G/B/A + histogram), 3-pointer Levels, Brightness/Contrast, HSL, Color Balance, Channel Mixer (+Monochrome), Gradient Map, Threshold, Posterize, Auto Levels/Contrast/White Balance, Color to Alpha.</li>
+                            <li>Effects &amp; Generators: Symmetric 32-bit true Gaussian Blur, Lens Bokeh, Selective Gaussian, Median Denoise, Motion/Radial Blur, Sharpen, Unsharp Mask, Twirl, Wave, Pinch/Spherize, Concentric Ripple, Shear, Chromatic Aberration, Vignette, Halftone/Bayer Dither, Seamless Tile Offset (<code>+50%</code>), Perlin/Plasma/Marble Clouds, Oil Paint (Kuwahara), Pixelate, Add Noise, Lens Flare, Drop Shadow, Bevel &amp; Chamfer, Edge Detect, Emboss, Grayscale, Invert.</li>
+                            <li>Transforms: Interactive 4-corner Free Transform / Perspective (<code>Amiga+T</code>), anchor-grid <strong>Canvas Size</strong> dialog, <strong>Trim Transparent Borders</strong>, Flip H/V, Rotate 90/180, arbitrary rotate/scale, bilinear/bicubic resize, and canvas/layer crop.</li>
                         </ul>
                     </div>
                 </div>
 
-                <div class="feature-row feature-row-single">
+                <div class="feature-row feature-row-wide">
                     <div class="feature-body">
-                        <h3>Export Options, Palette Editor, and AmigaOS Integration</h3>
+                        <h3>Retro Amiga, Animation, Icons, and ARexx Automation</h3>
                         <ul>
-                            <li>Interactive Export Options dialog for JPEG (quality, 4:4:4/4:2:0, Grayscale, alpha matte), PNG (Fast/Balanced/Best, RGBA32/RGB24/Grayscale/Indexed PNG8+tRNS, 5 row filters), TIFF (Uncompressed/PackBits/Deflate, RGB24/RGBA32, MM/II), GIF89a (2-256 colors, transparency, 4-pass interlacing, 4 dithers), and Indexed IFF-ILBM.</li>
-                            <li>Built-in 16x16 RTG Indexed Palette Editor (2-256 colors with median-cut quantization, lockable palette slots, and Bayer/Floyd-Steinberg/Atkinson dithering) plus AGA HAM8, OCS/ECS HAM6, and EHB export.</li>
-                            <li>Multi-layer Adobe <code>.PSD</code> import and export (reads files with &gt;64 layer records by folding hidden/overflow layers into AIM's 64-layer cap, plus layer masks, group visibility/opacity, and ZIP/RLE compression) alongside native <code>.AIM</code> v5 and <code>datatypes.library</code> import fallback.</li>
-                            <li>Native AmigaOS workflow: <code>clipboard.device</code> IFF-ILBM Copy/Paste (<code>iffparse.library</code>), Unsaved-Changes guard and <code>Open Recent</code> menu, dedicated ARexx menu with bundled sample scripts (<code>BatchResize.rexx</code>, <code>ConvertToHAM8.rexx</code>, <code>ThumbnailSheet.rexx</code>), and <code>locale.library</code> catalog support (<code>AIM.catalog</code> / <code>AIM.cd</code>).</li>
+                            <li><strong>Live Retro Soft-Proofing</strong>: Non-destructive live canvas preview for <strong>AGA 256 Colors</strong>, <strong>OCS 32 Colors (12-bit)</strong>, <strong>AGA HAM8</strong>, <strong>OCS HAM6</strong>, and <strong>OCS EHB (64c)</strong>, plus a 16&times;16 RTG Indexed Palette Editor with lockable slots and 4 dithers.</li>
+                            <li><strong>Sprite Sheets &amp; Animation</strong>: Sprite Sheet Import &amp; Export, Flipbook Animation Preview with FPS control and Cyan/Orange Onion Skinning, plus native <strong>Animated GIF89a</strong> and <strong>Amiga IFF-ANIM5</strong> export.</li>
+                            <li><strong>Amiga Workbench Icon (<code>.info</code>) Editor</strong>: Load and save OS 3.5+ GlowIcons (<code>FORM ICON</code>), NewIcons, Classic OS3 (4c), and MagicWB (8c) directly as two-state <code>Normal</code>/<code>Selected</code> layers.</li>
+                            <li><strong>ARexx Automation, Macro Recorder &amp; Batch Processor</strong>: 90+ <code>AIM.1</code> ARexx commands with <code>BATCH ON/OFF/FLUSH</code>, live Macro Recorder saving replayable <code>.rexx</code> scripts, dynamic Scripts/Samples menu scanner, and an interactive Folder Batch Processor with custom naming patterns.</li>
+                            <li><strong>Native File I/O &amp; Export Options</strong>: Interactive Export Options dialog for JPEG, PNG, TIFF, GIF89a, Indexed ILBM, and <code>.info</code>; multi-layer Adobe <code>.PSD</code> import/export (&gt;64 layers), native <code>.AIM</code> v6, <code>clipboard.device</code> IFF-ILBM, <code>datatypes.library</code>, and <code>locale.library</code>.</li>
                         </ul>
                     </div>
+                    <a class="lightbox-trigger shot-canvas" href="images/shot_softproof.png">
+                        <img src="images/shot_softproof.png" alt="Live OCS 32-Color Soft-Proofing menu over canvas" width="586" height="598" loading="lazy">
+                    </a>
+                </div>
+            </section>
+
+            <section id="gallery">
+                <h2>Feature Gallery</h2>
+                <p class="section-lead">
+                    Captured directly on AmigaOS 3 RTG (click any image to inspect full size).
+                </p>
+
+                <div class="gallery-grid">
+                    <figure class="gallery-card">
+                        <a class="lightbox-trigger" href="images/shot_curves.png">
+                            <img src="images/shot_curves.png" alt="Curves RGB/R/G/B/A adjustment dialog with histogram" width="824" height="584" loading="lazy">
+                        </a>
+                        <figcaption><strong>Curves (RGB/R/G/B/A)</strong> &mdash; Monotone cubic spline with live histogram and Live Drag Preview.</figcaption>
+                    </figure>
+
+                    <figure class="gallery-card">
+                        <a class="lightbox-trigger" href="images/shot_blend_sat.png">
+                            <img src="images/shot_blend_sat.png" alt="Saturation blend mode partially desaturating a photo at 200% zoom" width="824" height="584" loading="lazy">
+                        </a>
+                        <figcaption><strong>18 Blend Modes (Saturation)</strong> &mdash; Live non-destructive partial desaturation at 200% zoom.</figcaption>
+                    </figure>
+
+                    <figure class="gallery-card">
+                        <a class="lightbox-trigger" href="images/shot_canvas_size.png">
+                            <img src="images/shot_canvas_size.png" alt="Canvas Size Anchor Grid dialog" width="564" height="584" loading="lazy">
+                        </a>
+                        <figcaption><strong>Canvas Size (Anchor Grid)</strong> &mdash; 9-point anchor pad/crop without resampling pixels.</figcaption>
+                    </figure>
+
+                    <figure class="gallery-card">
+                        <a class="lightbox-trigger" href="images/shot_export_jpeg.png">
+                            <img src="images/shot_export_jpeg.png" alt="Export JPEG Options dialog" width="564" height="584" loading="lazy">
+                        </a>
+                        <figcaption><strong>Export Options Dialog</strong> &mdash; Quality, chroma subsampling, color space, and alpha matte controls.</figcaption>
+                    </figure>
+
+                    <figure class="gallery-card">
+                        <a class="lightbox-trigger" href="images/shot_navigator.png">
+                            <img src="images/shot_navigator.png" alt="Bird's-eye Navigator minimap window" width="824" height="584" loading="lazy">
+                        </a>
+                        <figcaption><strong>Bird's-Eye Navigator</strong> &mdash; Double-buffered minimap with draggable viewport frame and quick zoom.</figcaption>
+                    </figure>
+
+                    <figure class="gallery-card">
+                        <a class="lightbox-trigger" href="images/shot_asl_font.png">
+                            <img src="images/shot_asl_font.png" alt="Native AmigaOS ASL Font Requester" width="762" height="590" loading="lazy">
+                        </a>
+                        <figcaption><strong>Native ASL Font Requester</strong> &mdash; Browse installed Amiga bitmap and Compugraphic outline fonts.</figcaption>
+                    </figure>
+
+                    <figure class="gallery-card">
+                        <a class="lightbox-trigger" href="images/shot_wb_mdi.png">
+                            <img src="images/shot_wb_mdi.png" alt="Vertical tiled multi-document windows" width="1024" height="600" loading="lazy">
+                        </a>
+                        <figcaption><strong>MDI Tile Vertical</strong> &mdash; Two open documents side-by-side via <code>Window &rarr; Tile Vertical</code>.</figcaption>
+                    </figure>
+
+                    <figure class="gallery-card">
+                        <a class="lightbox-trigger" href="images/shot_mdi_horiz.png">
+                            <img src="images/shot_mdi_horiz.png" alt="Horizontal tiled multi-document windows" width="1024" height="600" loading="lazy">
+                        </a>
+                        <figcaption><strong>MDI Tile Horizontal</strong> &mdash; Arrange multiple open documents via <code>Window &rarr; Tile Horizontal</code>.</figcaption>
+                    </figure>
+
+                    <figure class="gallery-card">
+                        <a class="lightbox-trigger" href="images/screen_canvas.png">
+                            <img src="images/screen_canvas.png" alt="Pinch / Spherize live-preview filter dialog in Dark Studio theme" width="1020" height="794" loading="lazy">
+                        </a>
+                        <figcaption><strong>Dark Studio Theme</strong> &mdash; Pinch / Spherize live-preview filter dialog in Dark Studio chrome.</figcaption>
+                    </figure>
                 </div>
             </section>
 
@@ -200,13 +291,14 @@
                 <h2>Download</h2>
 
                 <p>
-                    Release archives (<code>AIM.lha</code>) and release notes are on GitHub:
+                    Release archives (<code>AIM.lha</code>) and full release notes are available on GitHub and Aminet:
                 </p>
 
-            <p class="download-links">
-                <a class="btn btn-primary" href="https://github.com/badinOndrej/AmigaImageManipulator/releases" target="_blank" rel="noopener noreferrer">Download from GitHub Releases &#8599;</a>
-                <a class="btn" href="https://github.com/badinOndrej/AmigaImageManipulator" target="_blank" rel="noopener noreferrer">Source repository &#8599;</a>
-            </p>
+                <p class="download-links">
+                    <a class="btn btn-primary" href="https://github.com/badinOndrej/AmigaImageManipulator/releases/tag/2.2.0" target="_blank" rel="noopener noreferrer">Download v2.2.0 (GitHub) &#8599;</a>
+                    <a class="btn" href="https://aminet.net/package/gfx/edit/AIM" target="_blank" rel="noopener noreferrer">Aminet (gfx/edit/AIM) &#8599;</a>
+                    <a class="btn" href="https://github.com/badinOndrej/AmigaImageManipulator" target="_blank" rel="noopener noreferrer">Source repository &#8599;</a>
+                </p>
 
                 <h3>Archive contents (AIM.lha)</h3>
                 <pre><code>AIM.info            Workbench drawer icon (Planar + GlowIcon)
@@ -215,10 +307,10 @@ AIM/AIM.info        Workbench icon (Stack=65536, ToolTypes)
 AIM/AIM_Test        CLI self-test and EClock INT-vs-FPU benchmark
 AIM/AIM.guide       AmigaGuide manual (16-node reference)
 AIM/AIM.guide.info  MultiView guide icon
-AIM/AIM.readme      Aminet readme
+AIM/AIM.readme      Aminet readme (full changelog)
 AIM/AIM.cd          CatComp catalog descriptor (locale.library)
 AIM/LICENSE         MIT License and sample image credits
-AIM/Samples/        Multi-layer .AIM/.PSD projects, wallpaper, exports, and ARexx scripts</code></pre>
+AIM/Samples/        Multi-layer .AIM/.PSD projects, wallpaper, exports, and 5 ARexx scripts</code></pre>
             </section>
         </main>
 
@@ -228,6 +320,8 @@ AIM/Samples/        Multi-layer .AIM/.PSD projects, wallpaper, exports, and ARex
                 <a href="https://github.com/badinOndrej/AmigaImageManipulator/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">license</a>
                 /
                 <a href="https://github.com/badinOndrej/AmigaImageManipulator/releases" target="_blank" rel="noopener noreferrer">releases</a>
+                /
+                <a href="https://aminet.net/package/gfx/edit/AIM" target="_blank" rel="noopener noreferrer">aminet</a>
                 /
                 <a href="https://github.com/badinOndrej/AmigaImageManipulator" target="_blank" rel="noopener noreferrer">github</a>
             </span>
