@@ -3537,6 +3537,202 @@ static void test_module3_pixel_art_sprites_anim_and_softproof(void) {
     printf("  [PASS] Module 3: Pixel-Perfect, Bayer Dither, Tile Grid, Sprite Sheets, GIF89a, IFF-ANIM5 & Soft-Proofing\n");
 }
 
+static void test_module4_layer_styles_blends_stroke_trim_and_measure(void) {
+    /* 1. All 6 New Blend Modes: Color Burn, Exclusion, Hue, Saturation, Color, Luminosity */
+    {
+        const AimMathOps *ops_i = aim_math_get_int();
+        const AimMathOps *ops_f = aim_math_get_fpu();
+
+        static const AimBlendMode new_modes[6] = {
+            AIM_BLEND_COLOR_BURN, AIM_BLEND_EXCLUSION,
+            AIM_BLEND_HUE, AIM_BLEND_SATURATION, AIM_BLEND_COLOR, AIM_BLEND_LUMINOSITY
+        };
+        AimPixel src[4] = {
+            aim_rgba(240,  40,  40, 255),
+            aim_rgba( 40, 200, 100, 255),
+            aim_rgba(  0, 128, 255, 255),
+            aim_rgba(200, 180,  60, 180)
+        };
+        AimPixel base[4] = {
+            aim_rgba( 60, 120, 220, 255),
+            aim_rgba(210, 140,  60, 255),
+            aim_rgba(100, 100, 100, 255),
+            aim_rgba( 80, 190, 150, 200)
+        };
+        for (int m = 0; m < 6; m++) {
+            AimPixel di[4], df[4];
+            memcpy(di, base, sizeof(base));
+            memcpy(df, base, sizeof(base));
+            ops_i->blend_row(di, src, NULL, 4, new_modes[m], 255);
+            ops_f->blend_row(df, src, NULL, 4, new_modes[m], 255);
+            EXPECT(memcmp(di, df, sizeof(base)) == 0,
+                   "New blend mode Int vs FPU produces bit-exact output");
+        }
+
+        /* Specific mathematical spot checks */
+        AimPixel ex_d[2] = { aim_rgba(80, 120, 200, 255), aim_rgba(80, 120, 200, 255) };
+        AimPixel ex_s[2] = { aim_rgba(0, 0, 0, 255), aim_rgba(255, 255, 255, 255) };
+        ops_i->blend_row(ex_d, ex_s, NULL, 2, AIM_BLEND_EXCLUSION, 255);
+        EXPECT(ex_d[0].r == 80 && ex_d[0].g == 120 && ex_d[0].b == 200,
+               "Exclusion(d, 0) == d");
+        EXPECT(ex_d[1].r == 175 && ex_d[1].g == 135 && ex_d[1].b == 55,
+               "Exclusion(d, 255) == 255 - d");
+
+        AimPixel cb_d[1] = { aim_rgba(255, 128, 64, 255) };
+        AimPixel cb_s[1] = { aim_rgba(128, 0, 255, 255) };
+        ops_i->blend_row(cb_d, cb_s, NULL, 1, AIM_BLEND_COLOR_BURN, 255);
+        EXPECT(cb_d[0].r == 255 && cb_d[0].g == 0 && cb_d[0].b == 64,
+               "Color Burn boundary identities (d=255->255, s=0->0, s=255->d)");
+
+        /* Color blend: takes hue+sat of red src, preserves gray dst luminance (~128) */
+        AimPixel col_d[1] = { aim_rgba(128, 128, 128, 255) };
+        AimPixel col_s[1] = { aim_rgba(255, 0, 0, 255) };
+        ops_i->blend_row(col_d, col_s, NULL, 1, AIM_BLEND_COLOR, 255);
+        int32_t lum = (77 * col_d[0].r + 151 * col_d[0].g + 28 * col_d[0].b + 128) >> 8;
+        EXPECT(col_d[0].r > col_d[0].g && col_d[0].g == col_d[0].b && lum >= 124 && lum <= 132,
+               "Color blend preserves destination luminance while adopting source chromaticity");
+
+        /* Luminosity blend: takes src brightness (~200) onto saturated blue dst */
+        AimPixel lum_d[1] = { aim_rgba(20, 40, 200, 255) };
+        AimPixel lum_s[1] = { aim_rgba(200, 200, 200, 255) };
+        ops_i->blend_row(lum_d, lum_s, NULL, 1, AIM_BLEND_LUMINOSITY, 255);
+        int32_t l2 = (77 * lum_d[0].r + 151 * lum_d[0].g + 28 * lum_d[0].b + 128) >> 8;
+        EXPECT(lum_d[0].b > lum_d[0].r && l2 >= 195 && l2 <= 205,
+               "Luminosity blend preserves destination hue while adopting source luminance");
+    }
+
+    /* 2. Non-Destructive Live Layer Styles (Drop Shadow, Outer Glow, Stroke) + .AIM v6 Roundtrip */
+    {
+        AimDocument *doc = aim_doc_create(64, 64, true); /* white bg */
+        int32_t li = aim_doc_add_layer(doc, "Badge", aim_rgba(0, 0, 0, 0));
+        aim_layer_fill_rect(doc->layers[li], aim_rect_make(20, 20, 20, 20), aim_rgba(40, 120, 240, 255));
+
+        AimLayerStyle st;
+        aim_layer_style_defaults(&st);
+        st.shadow_enabled = true;
+        st.shadow_ox = 6;
+        st.shadow_oy = 6;
+        st.shadow_blur = 2;
+        st.shadow_opacity = 200;
+        st.shadow_color = aim_rgba(0, 0, 0, 255);
+        st.glow_enabled = true;
+        st.glow_radius = 4;
+        st.glow_opacity = 180;
+        st.glow_color = aim_rgba(255, 220, 40, 255);
+        st.stroke_enabled = true;
+        st.stroke_width = 2;
+        st.stroke_position = 0; /* Outside */
+        st.stroke_opacity = 255;
+        st.stroke_color = aim_rgba(220, 20, 20, 255);
+
+        EXPECT(aim_doc_set_layer_style(doc, li, &st, true), "Attached live layer style with undo");
+        aim_doc_composite(doc);
+
+        /* Center of badge stays blue */
+        AimPixel pc = aim_doc_sample_pixel(doc, 30, 30);
+        EXPECT(pc.r == 40 && pc.g == 120 && pc.b == 240, "Badge interior unchanged by outside style");
+        /* 1px outside top edge (30, 19) gets crisp red outside stroke */
+        AimPixel ps = aim_doc_sample_pixel(doc, 30, 19);
+        EXPECT(ps.r > 200 && ps.g < 40 && ps.b < 40, "Outside Stroke renders crisply around badge");
+        /* Offset shadow area (43, 43) gets darkened drop shadow over white bg */
+        AimPixel psh = aim_doc_sample_pixel(doc, 43, 43);
+        EXPECT(psh.r < 220 && psh.g < 220 && psh.b < 220, "Live Drop Shadow renders at offset (ox, oy)");
+
+        /* Save as .AIM v6 and verify bit-exact roundtrip of style + composite */
+        const char *v6path = "/tmp/aim_test_v6_style.aim";
+        EXPECT(aim_io_save(doc, v6path, AIM_FMT_AIM) == AIM_OK, "Saved .AIM v6 with live layer style");
+        AimDocument *re = aim_io_load(v6path, NULL);
+        EXPECT(re != NULL && re->layer_count == 2, "Loaded .AIM v6 document");
+        if (re) {
+            const AimLayerStyle *rs = &re->layers[1]->style;
+            EXPECT(rs->shadow_enabled && rs->shadow_ox == 6 && rs->shadow_oy == 6 &&
+                   rs->glow_enabled && rs->glow_radius == 4 &&
+                   rs->stroke_enabled && rs->stroke_width == 2 && rs->stroke_color.r == 220,
+                   ".AIM v6 preserved all Drop Shadow, Outer Glow & Stroke parameters");
+            EXPECT(memcmp(doc->composite, re->composite, 64U * 64U * sizeof(AimPixel)) == 0,
+                   ".AIM v6 live style composite matches original bit-for-bit");
+            aim_doc_destroy(re);
+        }
+        remove(v6path);
+
+        /* Automatic live style recomputation when painting new pixels on the layer */
+        aim_layer_fill_rect(doc->layers[li], aim_rect_make(8, 8, 6, 6), aim_rgba(40, 200, 40, 255));
+        aim_doc_mark_dirty(doc, aim_rect_make(8, 8, 6, 6));
+        aim_doc_composite(doc);
+        AimPixel pnew_stroke = aim_doc_sample_pixel(doc, 10, 7); /* 1px above new green square */
+        EXPECT(pnew_stroke.r > 200 && pnew_stroke.g < 40,
+               "Painting on styled layer auto-recomputes live stroke around new pixels");
+
+        /* Inside stroke mode (fx_above) */
+        st.stroke_position = 2; /* Inside */
+        st.stroke_color = aim_rgba(255, 255, 0, 255);
+        aim_doc_set_layer_style(doc, li, &st, true);
+        aim_doc_composite(doc);
+        AimPixel pin = aim_doc_sample_pixel(doc, 20, 20);
+        EXPECT(pin.r == 255 && pin.g == 255 && pin.b == 0,
+               "Inside Stroke renders on top of layer inner border");
+
+        /* Undo restores previous style */
+        EXPECT(aim_doc_undo(doc), "Undo reverted Inside Stroke style change");
+        EXPECT(doc->layers[li]->style.stroke_position == 0,
+               "Undo restored Outside Stroke position");
+        aim_doc_destroy(doc);
+    }
+
+    /* 3. Edit -> Stroke Selection (Outside, Center, Inside) + Undo */
+    {
+        AimDocument *doc = aim_doc_create(48, 48, false);
+        aim_doc_set_selection(doc, aim_rect_make(14, 14, 20, 20));
+        EXPECT(aim_doc_stroke_selection(doc, 2, 0, aim_rgba(255, 0, 0, 255), 255),
+               "Outside Stroke Selection succeeded");
+        AimPixel pout = aim_rgba(0, 0, 0, 0), pin = aim_rgba(0, 0, 0, 0);
+        aim_layer_get_pixel(doc->layers[0], 13, 20, &pout);
+        aim_layer_get_pixel(doc->layers[0], 20, 20, &pin);
+        EXPECT(pout.r == 255 && pout.a == 255 && pin.a == 0,
+               "Outside Stroke Selection painted outside selection edge without filling interior");
+
+        EXPECT(aim_doc_undo(doc), "Stroke Selection undo succeeded");
+        aim_layer_get_pixel(doc->layers[0], 13, 20, &pout);
+        EXPECT(pout.a == 0, "Stroke Selection undo restored transparent pixel");
+
+        EXPECT(aim_doc_stroke_selection(doc, 2, 2, aim_rgba(0, 255, 0, 255), 255),
+               "Inside Stroke Selection succeeded");
+        aim_layer_get_pixel(doc->layers[0], 14, 20, &pin);
+        aim_layer_get_pixel(doc->layers[0], 13, 20, &pout);
+        EXPECT(pin.g == 255 && pin.a == 255 && pout.a == 0,
+               "Inside Stroke Selection painted inside border without leaking outside");
+        aim_doc_destroy(doc);
+    }
+
+    /* 4. Trim Transparent Borders + Undo */
+    {
+        AimDocument *doc = aim_doc_create(64, 48, false);
+        aim_layer_fill_rect(doc->layers[0], aim_rect_make(20, 14, 16, 12), aim_rgba(90, 180, 240, 255));
+        EXPECT(aim_transform_trim_transparent(doc, 0), "Trim Transparent Borders succeeded");
+        EXPECT(doc->width == 16 && doc->height == 12, "Trimmed canvas tightly to 16x12");
+        AimPixel p0 = aim_doc_sample_pixel(doc, 0, 0);
+        EXPECT(p0.r == 90 && p0.g == 180 && p0.b == 240 && p0.a == 255,
+               "Trimmed canvas shifted opaque artwork to (0,0)");
+        EXPECT(aim_doc_undo(doc) && doc->width == 64 && doc->height == 48,
+               "Trim Transparent Borders undo restored 64x48 canvas");
+        aim_doc_destroy(doc);
+    }
+
+    /* 5. Measure / Ruler Tool pure integer distance & angle */
+    {
+        int32_t dx = 0, dy = 0, dist10 = 0, ang10 = 0;
+        aim_measure_compute(10, 10, 40, 50, &dx, &dy, &dist10, &ang10);
+        EXPECT(dx == 30 && dy == 40 && dist10 == 500, "Measure 30-40-50 triangle exact (50.0 px)");
+        aim_measure_compute(0, 100, 100, 0, &dx, &dy, &dist10, &ang10);
+        EXPECT(dist10 >= 1413 && dist10 <= 1415 && ang10 >= 448 && ang10 <= 452,
+               "Measure 45-degree diagonal exact (141.4 px, +45.0 deg)");
+        aim_measure_compute(50, 50, 10, 50, &dx, &dy, &dist10, &ang10);
+        EXPECT(dist10 == 400 && ang10 == 1800, "Measure horizontal left exact (40.0 px, 180.0 deg)");
+    }
+
+    printf("  [PASS] Module 4: Live Layer Styles (.AIM v6), 6 New Blend Modes, Stroke Selection, Trim & Measure\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -3567,6 +3763,7 @@ int main(void) {
     test_arexx_1_4_layers_selections_undo_and_export();
     test_module2_macro_recorder_and_batch_replay();
     test_module3_pixel_art_sprites_anim_and_softproof();
+    test_module4_layer_styles_blends_stroke_trim_and_measure();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

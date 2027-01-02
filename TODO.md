@@ -72,10 +72,10 @@ Allow ARexx scripts to draw procedural graphics, charts, badges, watermarks, and
 
 ---
 
-## 4. Non-Destructive Layer Styles & Canvas Polish
-- [ ] **Live Layer Effects (`.AIM` v6)**: Non-destructive Drop Shadow, Outer Glow, and Stroke/Outline attached to layers (re-computed automatically when editing text or painting).
-- [ ] **Additional Blend Modes & Selection Stroke**: `Hue`, `Saturation`, `Color`, `Luminosity`, `Color Burn`, `Exclusion`, plus `Edit -> Stroke Selection...` (inside/center/outside).
-- [ ] **Canvas Size Dialog & Trim**: Anchor-grid Canvas Size dialog (pad/crop without scaling), `Image -> Trim Transparent Borders`, and a Measure / Ruler tool (pixel distance + angle in Status Bar).
+## 4. Non-Destructive Layer Styles & Canvas Polish (Completed)
+- [x] **Live Layer Effects (`.AIM` v6)**: Non-destructive Drop Shadow, Outer Glow, and Stroke/Outline attached to layers (re-computed automatically when editing text or painting).
+- [x] **Additional Blend Modes & Selection Stroke**: `Hue`, `Saturation`, `Color`, `Luminosity`, `Color Burn`, `Exclusion`, plus `Edit -> Stroke Selection...` (inside/center/outside).
+- [x] **Canvas Size Dialog & Trim**: Anchor-grid Canvas Size dialog (pad/crop without scaling), `Transform -> Trim Transparent Borders`, and a Measure / Ruler tool (pixel distance + angle in Status Bar).
 
 ---
 

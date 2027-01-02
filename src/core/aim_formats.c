@@ -933,6 +933,12 @@ static const char *aim_blend_to_psd_key(AimBlendMode m) {
     case AIM_BLEND_SOFT_LIGHT:  return "sLit";
     case AIM_BLEND_HARD_LIGHT:  return "hLit";
     case AIM_BLEND_COLOR_DODGE: return "div ";
+    case AIM_BLEND_COLOR_BURN:  return "idiv";
+    case AIM_BLEND_EXCLUSION:   return "smud";
+    case AIM_BLEND_HUE:         return "hue ";
+    case AIM_BLEND_SATURATION:  return "sat ";
+    case AIM_BLEND_COLOR:       return "colr";
+    case AIM_BLEND_LUMINOSITY:  return "lum ";
     default:                    return "norm";
     }
 }
@@ -949,6 +955,12 @@ static AimBlendMode psd_key_to_aim_blend(const uint8_t k[4]) {
     if (memcmp(k, "sLit", 4) == 0) return AIM_BLEND_SOFT_LIGHT;
     if (memcmp(k, "hLit", 4) == 0) return AIM_BLEND_HARD_LIGHT;
     if (memcmp(k, "div ", 4) == 0) return AIM_BLEND_COLOR_DODGE;
+    if (memcmp(k, "idiv", 4) == 0) return AIM_BLEND_COLOR_BURN;
+    if (memcmp(k, "smud", 4) == 0) return AIM_BLEND_EXCLUSION;
+    if (memcmp(k, "hue ", 4) == 0) return AIM_BLEND_HUE;
+    if (memcmp(k, "sat ", 4) == 0) return AIM_BLEND_SATURATION;
+    if (memcmp(k, "colr", 4) == 0) return AIM_BLEND_COLOR;
+    if (memcmp(k, "lum ", 4) == 0) return AIM_BLEND_LUMINOSITY;
     return AIM_BLEND_NORMAL;
 }
 

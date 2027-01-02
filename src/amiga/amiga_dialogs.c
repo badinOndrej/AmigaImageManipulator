@@ -6403,3 +6403,555 @@ void amiga_dialog_flipbook(AmigaApp *app) {
     free(frame_buf);
     free(prev_buf);
 }
+
+/* =========================================================================
+ * Module 4: Live Layer Style (fx), Stroke Selection & Anchor Canvas Size UI
+ * ========================================================================= */
+
+static void draw_color_swatch_row(struct RastPort *rp, int32_t lx, int32_t y,
+                                  AimPixel col, const char *b0, const char *b1,
+                                  const char *b2, const char *b3, int32_t bw) {
+    ULONG rgb = ((ULONG)col.r << 16) | ((ULONG)col.g << 8) | (ULONG)col.b;
+    FillPixelArray(rp, (UWORD)lx, (UWORD)y, 26, 20, rgb);
+    FillPixelArray(rp, (UWORD)lx, (UWORD)y, 26, 1, AIM_UI_CTRL_HI);
+    FillPixelArray(rp, (UWORD)lx, (UWORD)(y + 19), 26, 1, AIM_UI_CTRL_LO);
+    int32_t x = lx + 32;
+    dlg_button(rp, x,                 y, bw, 20, b0, FALSE);
+    dlg_button(rp, x + (bw + 4) * 1,  y, bw, 20, b1, FALSE);
+    dlg_button(rp, x + (bw + 4) * 2,  y, bw, 20, b2, FALSE);
+    dlg_button(rp, x + (bw + 4) * 3,  y, bw, 20, b3, FALSE);
+}
+
+static void draw_layer_style_dlg(struct Window *dlg, const AimLayerStyle *st,
+                                 int32_t tab, int32_t lx, int32_t top_off) {
+    struct RastPort *rp = dlg->RPort;
+    dlg_fill_bg(dlg);
+
+    dlg_button(rp, lx,       top_off, 88, 22, st->shadow_enabled ? "*Shadow" : "Shadow", tab == 0);
+    dlg_button(rp, lx + 94,  top_off, 88, 22, st->glow_enabled   ? "*Glow"   : "Glow",   tab == 1);
+    dlg_button(rp, lx + 188, top_off, 88, 22, st->stroke_enabled ? "*Stroke" : "Stroke", tab == 2);
+
+    int32_t ey = top_off + 28;
+    int32_t cy = top_off + 58;
+    char lbl[48];
+
+    if (tab == 0) {
+        dlg_button(rp, lx, ey, 276, 20,
+                   st->shadow_enabled ? "Drop Shadow: ON" : "Drop Shadow: OFF",
+                   st->shadow_enabled);
+        snprintf(lbl, sizeof(lbl), "Offset X: %ld px", (long)st->shadow_ox);
+        dlg_slider(rp, lx, cy + 14, 276, lbl, st->shadow_ox, -40, 40);
+        snprintf(lbl, sizeof(lbl), "Offset Y: %ld px", (long)st->shadow_oy);
+        dlg_slider(rp, lx, cy + 46, 276, lbl, st->shadow_oy, -40, 40);
+        snprintf(lbl, sizeof(lbl), "Blur Radius: %ld px", (long)st->shadow_blur);
+        dlg_slider(rp, lx, cy + 78, 276, lbl, st->shadow_blur, 0, 24);
+        int32_t op_pct = ((int32_t)st->shadow_opacity * 100 + 127) / 255;
+        snprintf(lbl, sizeof(lbl), "Opacity: %ld%%", (long)op_pct);
+        dlg_slider(rp, lx, cy + 110, 276, lbl, op_pct, 0, 100);
+        draw_color_swatch_row(rp, lx, cy + 138, st->shadow_color, "Black", "White", "FG", "BG", 58);
+    } else if (tab == 1) {
+        dlg_button(rp, lx, ey, 276, 20,
+                   st->glow_enabled ? "Outer Glow: ON" : "Outer Glow: OFF",
+                   st->glow_enabled);
+        snprintf(lbl, sizeof(lbl), "Glow Radius: %ld px", (long)st->glow_radius);
+        dlg_slider(rp, lx, cy + 14, 276, lbl, st->glow_radius, 1, 24);
+        int32_t op_pct = ((int32_t)st->glow_opacity * 100 + 127) / 255;
+        snprintf(lbl, sizeof(lbl), "Opacity: %ld%%", (long)op_pct);
+        dlg_slider(rp, lx, cy + 48, 276, lbl, op_pct, 0, 100);
+        dlg_label(rp, lx, cy + 84, "Glow Color");
+        draw_color_swatch_row(rp, lx, cy + 90, st->glow_color, "Gold", "White", "Cyan", "FG", 58);
+    } else {
+        static const char *pos_lbls[3] = { "Position: Outside", "Position: Center", "Position: Inside" };
+        dlg_button(rp, lx, ey, 276, 20,
+                   st->stroke_enabled ? "Stroke / Outline: ON" : "Stroke / Outline: OFF",
+                   st->stroke_enabled);
+        snprintf(lbl, sizeof(lbl), "Stroke Width: %ld px", (long)st->stroke_width);
+        dlg_slider(rp, lx, cy + 14, 276, lbl, st->stroke_width, 1, 24);
+        amiga_dropdown_draw(dlg, lx, cy + 42, 276, 20,
+                            pos_lbls[st->stroke_position <= 2 ? st->stroke_position : 0]);
+        int32_t op_pct = ((int32_t)st->stroke_opacity * 100 + 127) / 255;
+        snprintf(lbl, sizeof(lbl), "Opacity: %ld%%", (long)op_pct);
+        dlg_slider(rp, lx, cy + 82, 276, lbl, op_pct, 0, 100);
+        dlg_label(rp, lx, cy + 112, "Stroke Color");
+        draw_color_swatch_row(rp, lx, cy + 118, st->stroke_color, "Black", "White", "FG", "BG", 58);
+    }
+
+    int32_t by = top_off + 228;
+    dlg_button(rp, lx,       by, 88, 22, "Clear All", FALSE);
+    dlg_button(rp, lx + 94,  by, 88, 22, "OK",        TRUE);
+    dlg_button(rp, lx + 188, by, 88, 22, "Cancel",    FALSE);
+}
+
+void amiga_dialog_layer_style(AmigaApp *app) {
+    AimDocument *doc = app ? app->editor.doc : NULL;
+    if (!doc) return;
+    AimLayer *act = aim_doc_active_layer(doc);
+    if (!act || act->is_group || act->adj_kind != AIM_ADJ_NONE) {
+        amiga_show_message(app, "Layer Style (fx)",
+                           "Select a raster or text layer to attach live Layer Effects.");
+        return;
+    }
+
+    int32_t lidx = doc->active_layer;
+    AimLayerStyle orig = act->style;
+    AimLayerStyle work = act->style;
+    int32_t tab = 0;
+    if (!work.shadow_enabled && work.glow_enabled) tab = 1;
+    else if (!work.shadow_enabled && !work.glow_enabled && work.stroke_enabled) tab = 2;
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 10;
+    int32_t win_w = 276 + lx * 2;
+    int32_t win_h = top_off + 262;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,      (app->screen->Width - win_w) / 2,
+        WA_Top,       (app->screen->Height - win_h) / 2,
+        WA_Width,     win_w,
+        WA_Height,    win_h,
+        WA_Title,     (ULONG)"Layer Style (Live Effects)",
+        WA_Flags,     WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                      WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
+        WA_IDCMP,     IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
+                      IDCMP_MOUSEMOVE | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) return;
+
+    draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+
+    int32_t ey = top_off + 28;
+    int32_t cy = top_off + 58;
+    int32_t by = top_off + 228;
+    int32_t drag_s = -1;
+    BOOL ok = FALSE, done = FALSE, need_prev = FALSE;
+
+    while (!done) {
+        if (need_prev) {
+            need_prev = FALSE;
+            aim_doc_set_layer_style(doc, lidx, &work, false);
+            amiga_canvas_flush_dirty(app);
+        }
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+            } else if (cl == IDCMP_MOUSEBUTTONS) {
+                if (code == SELECTDOWN) {
+                    if (my >= top_off && my < top_off + 22) {
+                        if (mx >= lx && mx < lx + 88) tab = 0;
+                        else if (mx >= lx + 94 && mx < lx + 182) tab = 1;
+                        else if (mx >= lx + 188 && mx < lx + 276) tab = 2;
+                        draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                    } else if (my >= ey && my < ey + 20 && mx >= lx && mx < lx + 276) {
+                        if (tab == 0) work.shadow_enabled = !work.shadow_enabled;
+                        else if (tab == 1) work.glow_enabled = !work.glow_enabled;
+                        else work.stroke_enabled = !work.stroke_enabled;
+                        draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                        need_prev = TRUE;
+                    } else if (my >= by && my < by + 22) {
+                        if (mx >= lx && mx < lx + 88) {
+                            aim_layer_style_defaults(&work);
+                            draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                            need_prev = TRUE;
+                        } else if (mx >= lx + 94 && mx < lx + 182) {
+                            ok = TRUE; done = TRUE;
+                        } else if (mx >= lx + 188 && mx < lx + 276) {
+                            done = TRUE;
+                        }
+                    } else if (tab == 0) {
+                        if (mx >= lx && mx < lx + 276 && my >= cy + 10 && my <= cy + 32) {
+                            drag_s = 0; work.shadow_ox = dlg_slider_at(mx, lx, 276, -40, 40);
+                            draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                        } else if (mx >= lx && mx < lx + 276 && my >= cy + 42 && my <= cy + 64) {
+                            drag_s = 1; work.shadow_oy = dlg_slider_at(mx, lx, 276, -40, 40);
+                            draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                        } else if (mx >= lx && mx < lx + 276 && my >= cy + 74 && my <= cy + 96) {
+                            drag_s = 2; work.shadow_blur = dlg_slider_at(mx, lx, 276, 0, 24);
+                            draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                        } else if (mx >= lx && mx < lx + 276 && my >= cy + 106 && my <= cy + 128) {
+                            drag_s = 3;
+                            int32_t p = dlg_slider_at(mx, lx, 276, 0, 100);
+                            work.shadow_opacity = (uint8_t)((p * 255 + 50) / 100);
+                            draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                        } else if (my >= cy + 138 && my < cy + 158) {
+                            int32_t bx = lx + 32;
+                            if (mx >= bx && mx < bx + 58) work.shadow_color = aim_rgba(0, 0, 0, 255);
+                            else if (mx >= bx + 62 && mx < bx + 120) work.shadow_color = aim_rgba(255, 255, 255, 255);
+                            else if (mx >= bx + 124 && mx < bx + 182) work.shadow_color = app->editor.fg_color;
+                            else if (mx >= bx + 186 && mx < bx + 244) work.shadow_color = app->editor.bg_color;
+                            work.shadow_color.a = 255;
+                            draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                            need_prev = TRUE;
+                        }
+                    } else if (tab == 1) {
+                        if (mx >= lx && mx < lx + 276 && my >= cy + 10 && my <= cy + 32) {
+                            drag_s = 10; work.glow_radius = dlg_slider_at(mx, lx, 276, 1, 24);
+                            draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                        } else if (mx >= lx && mx < lx + 276 && my >= cy + 44 && my <= cy + 66) {
+                            drag_s = 11;
+                            int32_t p = dlg_slider_at(mx, lx, 276, 0, 100);
+                            work.glow_opacity = (uint8_t)((p * 255 + 50) / 100);
+                            draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                        } else if (my >= cy + 90 && my < cy + 110) {
+                            int32_t bx = lx + 32;
+                            if (mx >= bx && mx < bx + 58) work.glow_color = aim_rgba(255, 220, 80, 255);
+                            else if (mx >= bx + 62 && mx < bx + 120) work.glow_color = aim_rgba(255, 255, 255, 255);
+                            else if (mx >= bx + 124 && mx < bx + 182) work.glow_color = aim_rgba(60, 220, 255, 255);
+                            else if (mx >= bx + 186 && mx < bx + 244) work.glow_color = app->editor.fg_color;
+                            work.glow_color.a = 255;
+                            draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                            need_prev = TRUE;
+                        }
+                    } else {
+                        if (mx >= lx && mx < lx + 276 && my >= cy + 10 && my <= cy + 32) {
+                            drag_s = 20; work.stroke_width = dlg_slider_at(mx, lx, 276, 1, 24);
+                            draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                        } else if (mx >= lx && mx < lx + 276 && my >= cy + 42 && my < cy + 62) {
+                            static const char *pitems[3] = { "Outside", "Center", "Inside" };
+                            int32_t pick = amiga_dropdown_popup(app, dlg, lx, cy + 62, 276,
+                                                                pitems, 3, (int32_t)work.stroke_position);
+                            if (pick >= 0 && pick <= 2) {
+                                work.stroke_position = (uint8_t)pick;
+                                draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                                need_prev = TRUE;
+                            }
+                        } else if (mx >= lx && mx < lx + 276 && my >= cy + 78 && my <= cy + 100) {
+                            drag_s = 21;
+                            int32_t p = dlg_slider_at(mx, lx, 276, 0, 100);
+                            work.stroke_opacity = (uint8_t)((p * 255 + 50) / 100);
+                            draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                        } else if (my >= cy + 118 && my < cy + 138) {
+                            int32_t bx = lx + 32;
+                            if (mx >= bx && mx < bx + 58) work.stroke_color = aim_rgba(0, 0, 0, 255);
+                            else if (mx >= bx + 62 && mx < bx + 120) work.stroke_color = aim_rgba(255, 255, 255, 255);
+                            else if (mx >= bx + 124 && mx < bx + 182) work.stroke_color = app->editor.fg_color;
+                            else if (mx >= bx + 186 && mx < bx + 244) work.stroke_color = app->editor.bg_color;
+                            work.stroke_color.a = 255;
+                            draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                            need_prev = TRUE;
+                        }
+                    }
+                } else if (code == SELECTUP && drag_s >= 0) {
+                    drag_s = -1;
+                    need_prev = TRUE;
+                }
+            } else if (cl == IDCMP_MOUSEMOVE && drag_s >= 0) {
+                if (drag_s == 0) work.shadow_ox = dlg_slider_at(mx, lx, 276, -40, 40);
+                else if (drag_s == 1) work.shadow_oy = dlg_slider_at(mx, lx, 276, -40, 40);
+                else if (drag_s == 2) work.shadow_blur = dlg_slider_at(mx, lx, 276, 0, 24);
+                else if (drag_s == 3) work.shadow_opacity = (uint8_t)((dlg_slider_at(mx, lx, 276, 0, 100) * 255 + 50) / 100);
+                else if (drag_s == 10) work.glow_radius = dlg_slider_at(mx, lx, 276, 1, 24);
+                else if (drag_s == 11) work.glow_opacity = (uint8_t)((dlg_slider_at(mx, lx, 276, 0, 100) * 255 + 50) / 100);
+                else if (drag_s == 20) work.stroke_width = dlg_slider_at(mx, lx, 276, 1, 24);
+                else if (drag_s == 21) work.stroke_opacity = (uint8_t)((dlg_slider_at(mx, lx, 276, 0, 100) * 255 + 50) / 100);
+                draw_layer_style_dlg(dlg, &work, tab, lx, top_off);
+                if (app->prefs.live_drag_preview) need_prev = TRUE;
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    /* Restore original first so Undo snapshot captures original -> work cleanly */
+    aim_doc_set_layer_style(doc, lidx, &orig, false);
+    if (ok) {
+        aim_doc_set_layer_style(doc, lidx, &work, true);
+    }
+    amiga_panels_draw_layers(app);
+    amiga_canvas_flush_dirty(app);
+}
+
+static void draw_stroke_sel_dlg(struct Window *dlg, int32_t width, int32_t pos,
+                                int32_t opac_pct, AimPixel col, int32_t lx, int32_t top_off) {
+    static const char *pos_lbls[3] = { "Position: Outside", "Position: Center", "Position: Inside" };
+    struct RastPort *rp = dlg->RPort;
+    dlg_fill_bg(dlg);
+    char lbl[48];
+    snprintf(lbl, sizeof(lbl), "Stroke Width: %ld px", (long)width);
+    dlg_slider(rp, lx, top_off + 14, 256, lbl, width, 1, 32);
+    amiga_dropdown_draw(dlg, lx, top_off + 42, 256, 20, pos_lbls[pos <= 2 ? pos : 0]);
+    snprintf(lbl, sizeof(lbl), "Opacity: %ld%%", (long)opac_pct);
+    dlg_slider(rp, lx, top_off + 82, 256, lbl, opac_pct, 1, 100);
+    dlg_label(rp, lx, top_off + 112, "Stroke Color");
+    draw_color_swatch_row(rp, lx, top_off + 118, col, "FG", "BG", "Black", "White", 53);
+    dlg_button(rp, lx,       top_off + 150, 124, 22, "Stroke", TRUE);
+    dlg_button(rp, lx + 132, top_off + 150, 124, 22, "Cancel", FALSE);
+}
+
+void amiga_dialog_stroke_selection(AmigaApp *app) {
+    AimDocument *doc = app ? app->editor.doc : NULL;
+    if (!doc) return;
+    if (!doc->has_selection) {
+        amiga_show_message(app, "Stroke Selection",
+                           "Create a selection first (Marquee, Ellipse, Lasso, Wand, or From Alpha).");
+        return;
+    }
+
+    int32_t width = 3, pos = 1, opac_pct = 100;
+    AimPixel col = app->editor.fg_color;
+    col.a = 255;
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 10;
+    int32_t win_w = 256 + lx * 2;
+    int32_t win_h = top_off + 184;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,      (app->screen->Width - win_w) / 2,
+        WA_Top,       (app->screen->Height - win_h) / 2,
+        WA_Width,     win_w,
+        WA_Height,    win_h,
+        WA_Title,     (ULONG)"Stroke Selection",
+        WA_Flags,     WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE |
+                      WFLG_SMART_REFRESH | WFLG_REPORTMOUSE,
+        WA_IDCMP,     IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
+                      IDCMP_MOUSEMOVE | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) return;
+
+    draw_stroke_sel_dlg(dlg, width, pos, opac_pct, col, lx, top_off);
+
+    int32_t drag_s = -1;
+    BOOL ok = FALSE, done = FALSE;
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_stroke_sel_dlg(dlg, width, pos, opac_pct, col, lx, top_off);
+            } else if (cl == IDCMP_MOUSEBUTTONS) {
+                if (code == SELECTDOWN) {
+                    if (mx >= lx && mx < lx + 256 && my >= top_off + 10 && my <= top_off + 32) {
+                        drag_s = 0; width = dlg_slider_at(mx, lx, 256, 1, 32);
+                        draw_stroke_sel_dlg(dlg, width, pos, opac_pct, col, lx, top_off);
+                    } else if (mx >= lx && mx < lx + 256 && my >= top_off + 42 && my < top_off + 62) {
+                        static const char *pitems[3] = { "Outside", "Center", "Inside" };
+                        int32_t pick = amiga_dropdown_popup(app, dlg, lx, top_off + 62, 256, pitems, 3, pos);
+                        if (pick >= 0 && pick <= 2) {
+                            pos = pick;
+                            draw_stroke_sel_dlg(dlg, width, pos, opac_pct, col, lx, top_off);
+                        }
+                    } else if (mx >= lx && mx < lx + 256 && my >= top_off + 78 && my <= top_off + 100) {
+                        drag_s = 1; opac_pct = dlg_slider_at(mx, lx, 256, 1, 100);
+                        draw_stroke_sel_dlg(dlg, width, pos, opac_pct, col, lx, top_off);
+                    } else if (my >= top_off + 118 && my < top_off + 138) {
+                        int32_t bx = lx + 32;
+                        if (mx >= bx && mx < bx + 53) col = app->editor.fg_color;
+                        else if (mx >= bx + 57 && mx < bx + 110) col = app->editor.bg_color;
+                        else if (mx >= bx + 114 && mx < bx + 167) col = aim_rgba(0, 0, 0, 255);
+                        else if (mx >= bx + 171 && mx < bx + 224) col = aim_rgba(255, 255, 255, 255);
+                        col.a = 255;
+                        draw_stroke_sel_dlg(dlg, width, pos, opac_pct, col, lx, top_off);
+                    } else if (my >= top_off + 150 && my < top_off + 172) {
+                        if (mx >= lx && mx < lx + 124) { ok = TRUE; done = TRUE; }
+                        else if (mx >= lx + 132 && mx < lx + 256) { done = TRUE; }
+                    }
+                } else if (code == SELECTUP) {
+                    drag_s = -1;
+                }
+            } else if (cl == IDCMP_MOUSEMOVE && drag_s >= 0) {
+                if (drag_s == 0) width = dlg_slider_at(mx, lx, 256, 1, 32);
+                else if (drag_s == 1) opac_pct = dlg_slider_at(mx, lx, 256, 1, 100);
+                draw_stroke_sel_dlg(dlg, width, pos, opac_pct, col, lx, top_off);
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    if (ok) {
+        amiga_busy_begin(app, NULL, "Stroking selection...");
+        uint8_t op = (uint8_t)((opac_pct * 255 + 50) / 100);
+        if (aim_doc_stroke_selection(doc, width, (uint8_t)pos, col, op)) {
+            amiga_canvas_flush_dirty(app);
+            amiga_panels_draw_layers(app);
+        }
+        amiga_busy_end(app, NULL);
+    }
+}
+
+static void draw_canvas_size_dlg(struct Window *dlg, struct Gadget *glist,
+                                 const AimDocument *doc, int32_t anchor_x, int32_t anchor_y,
+                                 int32_t lx, int32_t top_off) {
+    struct RastPort *rp = dlg->RPort;
+    dlg_fill_bg(dlg);
+    char info[64];
+    snprintf(info, sizeof(info), "Current Canvas: %ldx%ld px", (long)doc->width, (long)doc->height);
+    dlg_label(rp, lx, top_off + 10, info);
+    dlg_label(rp, lx,       top_off + 28, "New Width (px)");
+    dlg_label(rp, lx + 132, top_off + 28, "New Height (px)");
+
+    dlg_button(rp, lx,       top_off + 60, 80, 20, "+64px",  FALSE);
+    dlg_button(rp, lx + 86,  top_off + 60, 80, 20, "+128px", FALSE);
+    dlg_button(rp, lx + 172, top_off + 60, 84, 20, "Reset",  FALSE);
+
+    dlg_label(rp, lx, top_off + 94, "Anchor Position");
+    static const char *albl[9] = { "NW", "N", "NE", "W", "C", "E", "SW", "S", "SE" };
+    int32_t gx = lx + 64;
+    int32_t gy = top_off + 100;
+    for (int32_t r = 0; r < 3; r++) {
+        for (int32_t c = 0; c < 3; c++) {
+            BOOL act = ((c - 1) == anchor_x && (r - 1) == anchor_y);
+            dlg_button(rp, gx + c * 44, gy + r * 26, 40, 22, albl[r * 3 + c], act);
+        }
+    }
+
+    int32_t by = top_off + 186;
+    dlg_button(rp, lx,       by, 124, 22, "Resize", TRUE);
+    dlg_button(rp, lx + 132, by, 124, 22, "Cancel", FALSE);
+    if (glist) {
+        RefreshGList(glist, dlg, NULL, -1);
+        GT_RefreshWindow(dlg, NULL);
+    }
+}
+
+void amiga_dialog_canvas_size(AmigaApp *app) {
+    AimDocument *doc = app ? app->editor.doc : NULL;
+    if (!doc) return;
+
+    int32_t nw = doc->width, nh = doc->height;
+    int32_t anchor_x = 0, anchor_y = 0;
+
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 10;
+    int32_t win_w = 256 + lx * 2;
+    int32_t win_h = top_off + 220;
+
+    struct Gadget *glist = NULL;
+    struct Gadget *g = CreateContext(&glist);
+    struct NewGadget ng;
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_TextAttr   = &app->font_attr;
+    ng.ng_VisualInfo = app->visual_info;
+    ng.ng_LeftEdge   = (WORD)lx;
+    ng.ng_TopEdge    = (WORD)(top_off + 34);
+    ng.ng_Width      = 120;
+    ng.ng_Height     = 18;
+    ng.ng_GadgetID   = 1;
+    struct Gadget *g_w = g = CreateGadget(INTEGER_KIND, g, &ng,
+                                          GTIN_Number, nw, GTIN_MaxChars, 4, TAG_DONE);
+    ng.ng_LeftEdge   = (WORD)(lx + 132);
+    ng.ng_Width      = 124;
+    ng.ng_GadgetID   = 2;
+    struct Gadget *g_h = g = CreateGadget(INTEGER_KIND, g, &ng,
+                                          GTIN_Number, nh, GTIN_MaxChars, 4, TAG_DONE);
+    if (!g_w || !g_h) {
+        if (glist) FreeGadgets(glist);
+        return;
+    }
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,      (app->screen->Width - win_w) / 2,
+        WA_Top,       (app->screen->Height - win_h) / 2,
+        WA_Width,     win_w,
+        WA_Height,    win_h,
+        WA_Title,     (ULONG)"Canvas Size (Anchor Grid)",
+        WA_Gadgets,   (ULONG)glist,
+        WA_Flags,     WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SMART_REFRESH,
+        WA_IDCMP,     IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
+                      IDCMP_GADGETUP | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) {
+        FreeGadgets(glist);
+        return;
+    }
+
+    draw_canvas_size_dlg(dlg, glist, doc, anchor_x, anchor_y, lx, top_off);
+
+    int32_t gx = lx + 64;
+    int32_t gy = top_off + 100;
+    int32_t by = top_off + 186;
+    BOOL ok = FALSE, done = FALSE;
+
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = GT_GetIMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            GT_ReplyIMsg(imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                GT_BeginRefresh(dlg); GT_EndRefresh(dlg, TRUE);
+                draw_canvas_size_dlg(dlg, glist, doc, anchor_x, anchor_y, lx, top_off);
+            } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (my >= top_off + 60 && my < top_off + 80) {
+                    nw = (int32_t)((struct StringInfo *)g_w->SpecialInfo)->LongInt;
+                    nh = (int32_t)((struct StringInfo *)g_h->SpecialInfo)->LongInt;
+                    if (mx >= lx && mx < lx + 80) { nw += 64; nh += 64; }
+                    else if (mx >= lx + 86 && mx < lx + 166) { nw += 128; nh += 128; }
+                    else if (mx >= lx + 172 && mx < lx + 256) { nw = doc->width; nh = doc->height; }
+                    if (nw > 4096) nw = 4096;
+                    if (nh > 4096) nh = 4096;
+                    GT_SetGadgetAttrs(g_w, dlg, NULL, GTIN_Number, nw, TAG_DONE);
+                    GT_SetGadgetAttrs(g_h, dlg, NULL, GTIN_Number, nh, TAG_DONE);
+                } else if (mx >= gx && mx < gx + 3 * 44 && my >= gy && my < gy + 3 * 26) {
+                    int32_t c = (mx - gx) / 44;
+                    int32_t r = (my - gy) / 26;
+                    if (c >= 0 && c < 3 && r >= 0 && r < 3) {
+                        anchor_x = c - 1;
+                        anchor_y = r - 1;
+                        draw_canvas_size_dlg(dlg, glist, doc, anchor_x, anchor_y, lx, top_off);
+                    }
+                } else if (my >= by && my < by + 22) {
+                    if (mx >= lx && mx < lx + 124) { ok = TRUE; done = TRUE; }
+                    else if (mx >= lx + 132 && mx < lx + 256) { done = TRUE; }
+                }
+            }
+        }
+    }
+
+    nw = (int32_t)((struct StringInfo *)g_w->SpecialInfo)->LongInt;
+    nh = (int32_t)((struct StringInfo *)g_h->SpecialInfo)->LongInt;
+    CloseWindow(dlg);
+    FreeGadgets(glist);
+
+    if (ok && nw >= 16 && nh >= 16 && nw <= 4096 && nh <= 4096 &&
+        (nw != doc->width || nh != doc->height)) {
+        amiga_busy_begin(app, NULL, "Resizing canvas...");
+        if (aim_transform_resize_canvas(doc, nw, nh, anchor_x, anchor_y)) {
+            if (app->macro_rec.active) {
+                static const char *anames[9] = { "NW", "N", "NE", "W", "CENTER", "E", "SW", "S", "SE" };
+                int32_t ai = (anchor_y + 1) * 3 + (anchor_x + 1);
+                if (ai < 0 || ai > 8) ai = 4;
+                aim_macro_recordf(&app->macro_rec, "CANVASSIZE %ld %ld %s",
+                                  (long)nw, (long)nh, anames[ai]);
+            }
+            amiga_panels_sync_layers(app);
+            amiga_canvas_sync_scrollbars(app);
+            amiga_canvas_update_title(app);
+            amiga_canvas_redraw_all(app);
+        }
+        amiga_busy_end(app, NULL);
+    }
+}

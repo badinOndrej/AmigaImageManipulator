@@ -74,7 +74,8 @@ typedef enum AmigaOptGroup {
     AOG_TEXT,        /* Text: String, Font, Size, Align, Update/Raster */
     AOG_POLY_SEL,    /* Polygon Selection: Point count, Close, Clear */
     AOG_PEN,         /* Bezier Pen: Node count, Closed, Stroke, To Sel, Clear */
-    AOG_CROP         /* Crop: Canvas/Layer toggle, Delete Cropped, Crop/Cancel */
+    AOG_CROP,        /* Crop: Canvas/Layer toggle, Delete Cropped, Crop/Cancel */
+    AOG_MEASURE      /* Measure / Ruler: Distance, dX/dY, Angle, Clear */
 } AmigaOptGroup;
 
 /* Gadget IDs across our floating Photoshop-style panels */
@@ -170,6 +171,7 @@ enum {
     MID_SEL_SMOOTH,
     MID_SEL_FROM_ALPHA,
     MID_QUICK_MASK,
+    MID_STROKE_SEL,
     MID_FILL_FG,
     MID_CLEAR_LAYER,
     MID_BRUSH_PIXEL_PERFECT,
@@ -201,6 +203,7 @@ enum {
     MID_LAYER_CROP_SEL,
     MID_LAYER_SEND_DOC,
     MID_LAYER_RASTERIZE_TEXT,
+    MID_LAYER_STYLE,
     MID_FLIPBOOK_PREVIEW,
 
     MID_XFM_FLIP_H,
@@ -214,6 +217,8 @@ enum {
     MID_XFM_SCALE_LAYER_UP,
     MID_XFM_FREE_TRANSFORM,
     MID_XFM_RESIZE_IMG_DLG,
+    MID_XFM_CANVAS_SIZE,
+    MID_XFM_TRIM_TRANS,
     MID_XFM_CANVAS_EXPAND,
     MID_XFM_CROP_SEL,
 
@@ -671,6 +676,9 @@ void amiga_dialog_tile_grid(AmigaApp *app);
 void amiga_dialog_import_spritesheet(AmigaApp *app);
 void amiga_dialog_export_spritesheet(AmigaApp *app);
 void amiga_dialog_flipbook(AmigaApp *app);
+void amiga_dialog_layer_style(AmigaApp *app);
+void amiga_dialog_stroke_selection(AmigaApp *app);
+void amiga_dialog_canvas_size(AmigaApp *app);
 BOOL amiga_dialog_palette_editor(AmigaApp *app);
 
 /* amiga_text.c */

@@ -6,6 +6,30 @@
 #define AIM_OCC_TILE_SIZE  32
 #define AIM_OCC_TILE_SHIFT 5
 
+/* Module 4: Non-Destructive Live Layer Effects (persisted in .AIM v6) */
+typedef struct AimLayerStyle {
+    /* Drop Shadow */
+    bool     shadow_enabled;
+    int32_t  shadow_ox;       /* -64..+64 px */
+    int32_t  shadow_oy;       /* -64..+64 px */
+    int32_t  shadow_blur;     /* 0..32 px */
+    uint8_t  shadow_opacity;  /* 0..255 */
+    AimPixel shadow_color;
+
+    /* Outer Glow */
+    bool     glow_enabled;
+    int32_t  glow_radius;     /* 1..32 px */
+    uint8_t  glow_opacity;    /* 0..255 */
+    AimPixel glow_color;
+
+    /* Stroke / Outline */
+    bool     stroke_enabled;
+    int32_t  stroke_width;    /* 1..32 px */
+    uint8_t  stroke_position; /* 0=Outside, 1=Center, 2=Inside */
+    uint8_t  stroke_opacity;  /* 0..255 */
+    AimPixel stroke_color;
+} AimLayerStyle;
+
 typedef struct AimLayer {
     char name[AIM_LAYER_NAME_LEN];
     int32_t width;
@@ -46,6 +70,14 @@ typedef struct AimLayer {
     int32_t adj_p1;          /* BC: contrast   | HSL: sat | Levels: in_white */
     int32_t adj_p2;          /* HSL: light     | Levels: gamma_x100 */
 
+    /* Non-Destructive Live Layer Effects (.AIM v6) + lazily-rebuilt render cache */
+    AimLayerStyle style;
+    bool      style_dirty;
+    int32_t   fx_pad_l, fx_pad_t, fx_pad_r, fx_pad_b;
+    int32_t   fx_w, fx_h;
+    AimPixel *fx_behind;     /* Drop Shadow + Outer Glow + Outside Stroke */
+    AimPixel *fx_above;      /* Center / Inside Stroke */
+
     /* Sparse 32x32 local tile occupancy map (0=empty, 1=non-empty, 2=unknown) */
     int32_t occ_cols;
     int32_t occ_rows;
@@ -76,5 +108,14 @@ void aim_layer_set_mask(AimLayer *layer, int32_t doc_x, int32_t doc_y, uint8_t v
 void aim_layer_occ_invalidate_all(AimLayer *layer);
 void aim_layer_occ_invalidate_rect(AimLayer *layer, AimRect doc_rect);
 bool aim_layer_rect_has_pixels(AimLayer *layer, AimRect doc_rect);
+
+/* Non-Destructive Live Layer Effects (Module 4) */
+void aim_layer_style_defaults(AimLayerStyle *st);
+bool aim_layer_has_style(const AimLayer *layer);
+void aim_layer_free_style_cache(AimLayer *layer);
+void aim_layer_invalidate_style(AimLayer *layer);
+bool aim_layer_rebuild_style_cache(AimLayer *layer);
+void aim_layer_style_padding(const AimLayer *layer,
+                             int32_t *pl, int32_t *pt, int32_t *pr, int32_t *pb);
 
 #endif /* AIM_LAYER_H */

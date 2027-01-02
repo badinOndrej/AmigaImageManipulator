@@ -370,6 +370,9 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
             } else if (app->editor.active_tool == AIM_TOOL_CROP) {
                 amiga_canvas_redraw_all(app);
                 amiga_canvas_update_title(app);
+            } else if (app->editor.active_tool == AIM_TOOL_MEASURE) {
+                amiga_panels_draw_tools(app);
+                amiga_canvas_redraw_all(app);
             } else if (is_sel_tool) {
                 amiga_canvas_redraw_all(app);
             } else {
@@ -416,7 +419,8 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
                 amiga_panels_draw_tools(app);
                 amiga_canvas_update_title(app);
                 amiga_canvas_redraw_all(app);
-            } else if (app->editor.active_tool == AIM_TOOL_PEN) {
+            } else if (app->editor.active_tool == AIM_TOOL_PEN ||
+                       app->editor.active_tool == AIM_TOOL_MEASURE) {
                 amiga_panels_draw_tools(app);
                 amiga_canvas_redraw_all(app);
             } else if (is_sel_tool) {
@@ -443,8 +447,12 @@ static void handle_canvas_mouse(AmigaApp *app, ULONG cl, UWORD code, UWORD qual,
                 amiga_canvas_update_title(app);
             } else if (app->editor.active_tool == AIM_TOOL_MOVE) {
                 amiga_canvas_flush_dirty_interactive(app, TRUE);
-            } else if (app->editor.active_tool == AIM_TOOL_PEN) {
+            } else if (app->editor.active_tool == AIM_TOOL_PEN ||
+                       app->editor.active_tool == AIM_TOOL_MEASURE) {
                 amiga_canvas_redraw_all(app);
+                if (app->editor.active_tool == AIM_TOOL_MEASURE) {
+                    amiga_panels_draw_tools(app);
+                }
             } else if (is_sel_tool) {
                 amiga_canvas_redraw_all(app);
             } else if (aim_tool_has_rubberband(app->editor.active_tool)) {
@@ -598,6 +606,7 @@ static void handle_rawkey(AmigaApp *app, UWORD code, UWORD qual) {
             case 0x17: select_tool_shortcut(app, AIM_TOOL_EYEDROPPER); break; /* I */
             case 0x21: select_tool_shortcut(app, AIM_TOOL_CLONE); break;      /* S */
             case 0x14: select_tool_shortcut(app, AIM_TOOL_TEXT); break;       /* T */
+            case 0x13: select_tool_shortcut(app, AIM_TOOL_MEASURE); break;    /* R */
             case 0x19: select_tool_shortcut(app, AIM_TOOL_PEN); break;        /* P */
             case 0x26: select_tool_shortcut(app, AIM_TOOL_HEAL); break;       /* J */
             case 0x25: select_tool_shortcut(app, AIM_TOOL_SMUDGE); break;     /* H */

@@ -610,6 +610,13 @@ void aim_editor_pointer_down_mod(AimEditorState *ed, int32_t doc_x, int32_t doc_
         ed->crop_has_rect = true;
         ed->crop_rect = aim_rect_make(doc_x, doc_y, 1, 1);
         break;
+    case AIM_TOOL_MEASURE:
+        ed->measure_active = true;
+        ed->measure_x0 = doc_x;
+        ed->measure_y0 = doc_y;
+        ed->measure_x1 = doc_x;
+        ed->measure_y1 = doc_y;
+        break;
     case AIM_TOOL_WAND:
         if (sop != AIM_SEL_REPLACE) capture_sel_backup(ed);
         aim_doc_sel_magic_wand(ed->doc, doc_x, doc_y, ed->wand_tolerance, ed->wand_sample_merged);
@@ -836,6 +843,11 @@ void aim_editor_pointer_move(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
         }
         break;
     }
+    case AIM_TOOL_MEASURE:
+        ed->measure_active = true;
+        ed->measure_x1 = doc_x;
+        ed->measure_y1 = doc_y;
+        break;
     default:
         break;
     }
@@ -1026,6 +1038,10 @@ void aim_editor_pointer_up(AimEditorState *ed, int32_t doc_x, int32_t doc_y) {
             ed->crop_has_rect = false;
         }
         break;
+    case AIM_TOOL_MEASURE:
+        ed->measure_x1 = doc_x;
+        ed->measure_y1 = doc_y;
+        break;
     default:
         break;
     }
@@ -1165,6 +1181,64 @@ bool aim_tool_uses_brush_cursor(AimToolType tool) {
 bool aim_tool_has_rubberband(AimToolType tool) {
     return tool == AIM_TOOL_LINE || tool == AIM_TOOL_RECT ||
            tool == AIM_TOOL_ELLIPSE || tool == AIM_TOOL_GRADIENT;
+}
+
+static uint32_t measure_isqrt_u32(uint32_t n) {
+    uint32_t res = 0;
+    uint32_t bit = 1U << 30;
+    while (bit > n) bit >>= 2;
+    while (bit != 0) {
+        if (n >= res + bit) {
+            n -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return res;
+}
+
+void aim_measure_compute(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                         int32_t *out_dx, int32_t *out_dy,
+                         int32_t *out_dist_x10, int32_t *out_angle_deg_x10) {
+    int32_t dx = x1 - x0;
+    int32_t dy = y1 - y0;
+    int32_t adx = dx < 0 ? -dx : dx;
+    int32_t ady = dy < 0 ? -dy : dy;
+
+    uint32_t dist10 = 0;
+    if (adx <= 4096 && ady <= 4096) {
+        uint32_t d2 = (uint32_t)adx * (uint32_t)adx + (uint32_t)ady * (uint32_t)ady;
+        dist10 = measure_isqrt_u32(d2 * 100U + 25U);
+    } else {
+        uint32_t d2 = (uint32_t)adx * (uint32_t)adx + (uint32_t)ady * (uint32_t)ady;
+        dist10 = measure_isqrt_u32(d2) * 10U;
+    }
+
+    int32_t ang10 = 0;
+    if (adx > 0 || ady > 0) {
+        /* Octant-reduced atan in tenths of degrees, screen coords (+X right, -Y up -> standard CCW angle) */
+        int32_t my = -dy; /* standard math +Y up so dragging up-right is +45.0 deg */
+        int32_t amy = my < 0 ? -my : my;
+        int32_t base;
+        if (adx >= amy) {
+            int32_t t = (amy * 1024) / (adx > 0 ? adx : 1);
+            base = (450 * t + ((162 * t * (1024 - t)) >> 10)) >> 10;
+        } else {
+            int32_t t = (adx * 1024) / (amy > 0 ? amy : 1);
+            base = 900 - ((450 * t + ((162 * t * (1024 - t)) >> 10)) >> 10);
+        }
+        if (dx >= 0 && my >= 0)      ang10 = base;
+        else if (dx < 0 && my >= 0)  ang10 = 1800 - base;
+        else if (dx < 0 && my < 0)   ang10 = -(1800 - base);
+        else                         ang10 = -base;
+    }
+
+    if (out_dx) *out_dx = dx;
+    if (out_dy) *out_dy = dy;
+    if (out_dist_x10) *out_dist_x10 = (int32_t)dist10;
+    if (out_angle_deg_x10) *out_angle_deg_x10 = ang10;
 }
 
 /*

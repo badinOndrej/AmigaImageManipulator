@@ -220,6 +220,12 @@ static bool parse_blend_mode(const char *tok, AimBlendMode *out) {
     if (cmd_eq(tok, "SOFTLIGHT")   || cmd_eq(tok, "SOFT_LIGHT")  || cmd_eq(tok, "9"))  { *out = AIM_BLEND_SOFT_LIGHT; return true; }
     if (cmd_eq(tok, "HARDLIGHT")   || cmd_eq(tok, "HARD_LIGHT")  || cmd_eq(tok, "10")) { *out = AIM_BLEND_HARD_LIGHT; return true; }
     if (cmd_eq(tok, "COLORDODGE")  || cmd_eq(tok, "COLOR_DODGE") || cmd_eq(tok, "11")) { *out = AIM_BLEND_COLOR_DODGE; return true; }
+    if (cmd_eq(tok, "COLORBURN")   || cmd_eq(tok, "COLOR_BURN")  || cmd_eq(tok, "12")) { *out = AIM_BLEND_COLOR_BURN; return true; }
+    if (cmd_eq(tok, "EXCLUSION")   || cmd_eq(tok, "13")) { *out = AIM_BLEND_EXCLUSION; return true; }
+    if (cmd_eq(tok, "HUE")         || cmd_eq(tok, "14")) { *out = AIM_BLEND_HUE; return true; }
+    if (cmd_eq(tok, "SATURATION")  || cmd_eq(tok, "15")) { *out = AIM_BLEND_SATURATION; return true; }
+    if (cmd_eq(tok, "COLOR")       || cmd_eq(tok, "16")) { *out = AIM_BLEND_COLOR; return true; }
+    if (cmd_eq(tok, "LUMINOSITY")  || cmd_eq(tok, "17")) { *out = AIM_BLEND_LUMINOSITY; return true; }
     return false;
 }
 
@@ -370,6 +376,12 @@ const char *aim_script_blend_name(AimBlendMode mode) {
         case AIM_BLEND_SOFT_LIGHT:  return "SOFTLIGHT";
         case AIM_BLEND_HARD_LIGHT:  return "HARDLIGHT";
         case AIM_BLEND_COLOR_DODGE: return "COLORDODGE";
+        case AIM_BLEND_COLOR_BURN:  return "COLORBURN";
+        case AIM_BLEND_EXCLUSION:   return "EXCLUSION";
+        case AIM_BLEND_HUE:         return "HUE";
+        case AIM_BLEND_SATURATION:  return "SATURATION";
+        case AIM_BLEND_COLOR:       return "COLOR";
+        case AIM_BLEND_LUMINOSITY:  return "LUMINOSITY";
         default:                    return "NORMAL";
     }
 }

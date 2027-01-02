@@ -111,7 +111,13 @@ const char *aim_blend_mode_name(AimBlendMode mode) {
         "Difference",
         "Soft Light",
         "Hard Light",
-        "Color Dodge"
+        "Color Dodge",
+        "Color Burn",
+        "Exclusion",
+        "Hue",
+        "Saturation",
+        "Color",
+        "Luminosity"
     };
     if ((int)mode < 0 || mode >= AIM_BLEND_COUNT) return "Normal";
     return names[mode];
@@ -141,7 +147,8 @@ const char *aim_tool_name(AimToolType tool) {
         "Line",
         "Rect",
         "Ellipse",
-        "Text"
+        "Text",
+        "Measure"
     };
     if ((int)tool < 0 || tool >= AIM_TOOL_COUNT) return "Move";
     return names[tool];

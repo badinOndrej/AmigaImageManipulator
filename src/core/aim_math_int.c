@@ -208,9 +208,101 @@ static inline uint32_t blend_channel_int(uint32_t d, uint32_t s, AimBlendMode mo
             uint32_t v = (d * 255U) / (255U - s);
             return v > 255U ? 255U : v;
         }
+    case AIM_BLEND_COLOR_BURN:
+        if (d >= 255U) return 255U;
+        if (s == 0U) return 0U;
+        {
+            uint32_t v = ((255U - d) * 255U) / s;
+            return v >= 255U ? 0U : (255U - v);
+        }
+    case AIM_BLEND_EXCLUSION: {
+        uint32_t p2 = 2U * div255_u32(d * s);
+        uint32_t sum = d + s;
+        return sum > p2 ? (sum - p2) : 0U;
+    }
     default:
         return s;
     }
+}
+
+/* Non-separable PDF/Photoshop HSL-Luminance blend helpers (pure 32-bit integer) */
+static inline int32_t blend_lum(int32_t r, int32_t g, int32_t b) {
+    return (77 * r + 151 * g + 28 * b + 128) >> 8;
+}
+
+static inline int32_t blend_sat(int32_t r, int32_t g, int32_t b) {
+    int32_t mx = r > g ? r : g; if (b > mx) mx = b;
+    int32_t mn = r < g ? r : g; if (b < mn) mn = b;
+    return mx - mn;
+}
+
+static void blend_clip_color(int32_t *r, int32_t *g, int32_t *b) {
+    int32_t l = blend_lum(*r, *g, *b);
+    int32_t mn = *r < *g ? *r : *g; if (*b < mn) mn = *b;
+    int32_t mx = *r > *g ? *r : *g; if (*b > mx) mx = *b;
+    if (mn < 0 && l > mn) {
+        int32_t d = l - mn;
+        *r = l + ((*r - l) * l) / d;
+        *g = l + ((*g - l) * l) / d;
+        *b = l + ((*b - l) * l) / d;
+    }
+    if (mx > 255 && mx > l) {
+        int32_t d = mx - l;
+        int32_t k = 255 - l;
+        *r = l + ((*r - l) * k) / d;
+        *g = l + ((*g - l) * k) / d;
+        *b = l + ((*b - l) * k) / d;
+    }
+    if (*r < 0) *r = 0; else if (*r > 255) *r = 255;
+    if (*g < 0) *g = 0; else if (*g > 255) *g = 255;
+    if (*b < 0) *b = 0; else if (*b > 255) *b = 255;
+}
+
+static void blend_set_lum(int32_t *r, int32_t *g, int32_t *b, int32_t l) {
+    int32_t d = l - blend_lum(*r, *g, *b);
+    *r += d; *g += d; *b += d;
+    blend_clip_color(r, g, b);
+}
+
+static void blend_set_sat(int32_t *r, int32_t *g, int32_t *b, int32_t s) {
+    int32_t *pmin = r, *pmid = g, *pmax = b;
+    if (*pmin > *pmid) { int32_t *t = pmin; pmin = pmid; pmid = t; }
+    if (*pmid > *pmax) { int32_t *t = pmid; pmid = pmax; pmax = t; }
+    if (*pmin > *pmid) { int32_t *t = pmin; pmin = pmid; pmid = t; }
+    if (*pmax > *pmin) {
+        int32_t span = *pmax - *pmin;
+        *pmid = ((*pmid - *pmin) * s + (span >> 1)) / span;
+        *pmax = s;
+    } else {
+        *pmid = 0;
+        *pmax = 0;
+    }
+    *pmin = 0;
+}
+
+static void blend_nonsep_rgb(uint32_t dr, uint32_t dg, uint32_t db,
+                             uint32_t sr, uint32_t sg, uint32_t sb,
+                             AimBlendMode mode,
+                             uint32_t *out_r, uint32_t *out_g, uint32_t *out_b) {
+    int32_t r, g, b;
+    if (mode == AIM_BLEND_HUE) {
+        r = (int32_t)sr; g = (int32_t)sg; b = (int32_t)sb;
+        blend_set_sat(&r, &g, &b, blend_sat((int32_t)dr, (int32_t)dg, (int32_t)db));
+        blend_set_lum(&r, &g, &b, blend_lum((int32_t)dr, (int32_t)dg, (int32_t)db));
+    } else if (mode == AIM_BLEND_SATURATION) {
+        r = (int32_t)dr; g = (int32_t)dg; b = (int32_t)db;
+        blend_set_sat(&r, &g, &b, blend_sat((int32_t)sr, (int32_t)sg, (int32_t)sb));
+        blend_set_lum(&r, &g, &b, blend_lum((int32_t)dr, (int32_t)dg, (int32_t)db));
+    } else if (mode == AIM_BLEND_COLOR) {
+        r = (int32_t)sr; g = (int32_t)sg; b = (int32_t)sb;
+        blend_set_lum(&r, &g, &b, blend_lum((int32_t)dr, (int32_t)dg, (int32_t)db));
+    } else { /* AIM_BLEND_LUMINOSITY */
+        r = (int32_t)dr; g = (int32_t)dg; b = (int32_t)db;
+        blend_set_lum(&r, &g, &b, blend_lum((int32_t)sr, (int32_t)sg, (int32_t)sb));
+    }
+    *out_r = (uint32_t)r;
+    *out_g = (uint32_t)g;
+    *out_b = (uint32_t)b;
 }
 
 static void int_blend_row(AimPixel *dst, const AimPixel *src, const uint8_t *mask_row,
@@ -364,6 +456,8 @@ static void int_blend_row(AimPixel *dst, const AimPixel *src, const uint8_t *mas
         uint32_t br, bg, bb;
         if (mode == AIM_BLEND_NORMAL) {
             br = sr; bg = sg; bb = sb;
+        } else if (mode >= AIM_BLEND_HUE && mode <= AIM_BLEND_LUMINOSITY) {
+            blend_nonsep_rgb(dr, dg, db, sr, sg, sb, mode, &br, &bg, &bb);
         } else {
             br = blend_channel_int(dr, sr, mode);
             bg = blend_channel_int(dg, sg, mode);

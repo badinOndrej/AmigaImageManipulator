@@ -46,6 +46,7 @@ bool aim_transform_crop_canvas(AimDocument *doc, AimRect rect, bool delete_pixel
 bool aim_transform_crop_layer(AimDocument *doc, int32_t layer_index, AimRect doc_rect);
 bool aim_transform_crop_layer_to_image(AimDocument *doc, int32_t layer_index);
 bool aim_transform_crop_to_selection(AimDocument *doc);
+bool aim_transform_trim_transparent(AimDocument *doc, uint8_t alpha_thresh);
 
 /* Module 5: Free Transform / Perspective & 4-Corner Projective Quad Warp
  * dst_corners[0..3] = { TL, TR, BR, BL } in document coordinates. */

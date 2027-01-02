@@ -638,6 +638,28 @@ int main(void) {
         printf("  Pixel Art & Proof : OK (Sprite Sheet + OCS32/HAM8 Soft-Proof)\n");
     }
 
+    /* Smoke-test Module 4 Live Layer Styles, 6 New Blend Modes & Measure on m68k */
+    {
+        AimDocument *m4 = aim_doc_create(32, 32, true);
+        int32_t li = aim_doc_add_layer(m4, "FX", aim_rgba(0, 0, 0, 0));
+        aim_layer_fill_rect(m4->layers[li], aim_rect_make(8, 8, 12, 12), aim_rgba(60, 140, 230, 255));
+        AimLayerStyle st;
+        aim_layer_style_defaults(&st);
+        st.shadow_enabled = true; st.glow_enabled = true; st.stroke_enabled = true;
+        aim_doc_set_layer_style(m4, li, &st, true);
+        aim_doc_set_layer_blend(m4, li, AIM_BLEND_LUMINOSITY);
+        aim_doc_composite(m4);
+        int32_t mdx = 0, mdy = 0, md10 = 0, ma10 = 0;
+        aim_measure_compute(0, 0, 30, 40, &mdx, &mdy, &md10, &ma10);
+        bool m4ok = (md10 == 500 && m4->layers[li]->fx_behind != NULL);
+        aim_doc_destroy(m4);
+        if (!m4ok) {
+            printf("ERROR: Module 4 Layer Style / Blend / Measure m68k check failed!\n");
+            return 10;
+        }
+        printf("  Layer Styles & FX : OK (Live fx + 18 Blends + Measure)\n");
+    }
+
     printf("AIM_TEST: PASS\n");
     return 0;
 }

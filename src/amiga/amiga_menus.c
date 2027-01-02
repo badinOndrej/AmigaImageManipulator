@@ -91,6 +91,7 @@ static struct NewMenu g_new_menus[] = {
     { NM_SUB,   (STRPTR)"Feather (3px)",  NULL, 0, 0, (APTR)MID_FEATHER_SEL },
     { NM_SUB,   NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_SUB,   (STRPTR)"Quick Mask Mode (Q)", NULL, 0, 0, (APTR)MID_QUICK_MASK },
+    { NM_ITEM,  (STRPTR)"Stroke Selection...",NULL, 0, 0, (APTR)MID_STROKE_SEL },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Fill Layer FG",  NULL, 0, 0, (APTR)MID_FILL_FG },
     { NM_ITEM,  (STRPTR)"Clear Layer",    NULL, 0, 0, (APTR)MID_CLEAR_LAYER },
@@ -130,6 +131,7 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Crop Layer to Image",   NULL, 0, 0, (APTR)MID_LAYER_CROP_IMG },
     { NM_ITEM,  (STRPTR)"Crop Layer to Sel",     NULL, 0, 0, (APTR)MID_LAYER_CROP_SEL },
     { NM_ITEM,  (STRPTR)"Rasterize Text Layer",  NULL, 0, 0, (APTR)MID_LAYER_RASTERIZE_TEXT },
+    { NM_ITEM,  (STRPTR)"Layer Style (fx)...",   NULL, 0, 0, (APTR)MID_LAYER_STYLE },
     { NM_ITEM,  (STRPTR)"Send Layer to Next Doc",NULL, 0, 0, (APTR)MID_LAYER_SEND_DOC },
     { NM_ITEM,  NM_BARLABEL,                     NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Flipbook Animation...", NULL, 0, 0, (APTR)MID_FLIPBOOK_PREVIEW },
@@ -149,6 +151,8 @@ static struct NewMenu g_new_menus[] = {
     { NM_ITEM,  (STRPTR)"Free Transform / Persp...", (STRPTR)"T", 0, 0, (APTR)MID_XFM_FREE_TRANSFORM },
     { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Resize Image...", NULL, 0, 0, (APTR)MID_XFM_RESIZE_IMG_DLG },
+    { NM_ITEM,  (STRPTR)"Canvas Size...",  NULL, 0, 0, (APTR)MID_XFM_CANVAS_SIZE },
+    { NM_ITEM,  (STRPTR)"Trim Transparent Borders", NULL, 0, 0, (APTR)MID_XFM_TRIM_TRANS },
     { NM_ITEM,  (STRPTR)"Crop Canvas to Sel", NULL, 0, 0, (APTR)MID_XFM_CROP_SEL },
     { NM_ITEM,  (STRPTR)"Expand Canvas +64px",NULL, 0, 0, (APTR)MID_XFM_CANVAS_EXPAND },
 
@@ -1223,6 +1227,9 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                 amiga_canvas_redraw_all(app);
             }
             break;
+        case MID_STROKE_SEL:
+            if (doc) amiga_dialog_stroke_selection(app);
+            break;
         case MID_FILL_FG:
             if (doc) {
                 AimLayer *l = aim_doc_active_layer(doc);
@@ -1558,6 +1565,21 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_XFM_RESIZE_IMG_DLG:
             amiga_dialog_resize_image(app);
             break;
+        case MID_XFM_CANVAS_SIZE:
+            amiga_dialog_canvas_size(app);
+            break;
+        case MID_XFM_TRIM_TRANS:
+            if (doc) {
+                amiga_busy_begin(app, NULL, "Trimming transparent borders...");
+                if (aim_transform_trim_transparent(doc, 0)) {
+                    amiga_panels_sync_layers(app);
+                    amiga_canvas_sync_scrollbars(app);
+                    amiga_canvas_update_title(app);
+                    amiga_canvas_redraw_all(app);
+                }
+                amiga_busy_end(app, NULL);
+            }
+            break;
         case MID_XFM_CROP_SEL:
             if (doc && aim_transform_crop_to_selection(doc)) {
                 amiga_panels_sync_layers(app);
@@ -1825,6 +1847,9 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
         case MID_PROOF_EHB:    amiga_canvas_set_softproof(app, AIM_PROOF_EHB);    break;
         case MID_FLIPBOOK_PREVIEW:
             if (doc) amiga_dialog_flipbook(app);
+            break;
+        case MID_LAYER_STYLE:
+            if (doc) amiga_dialog_layer_style(app);
             break;
         case MID_TOGGLE_STATUS_BAR:
             app->prefs.show_status_bar = !app->prefs.show_status_bar;

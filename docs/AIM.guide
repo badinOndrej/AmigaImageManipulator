@@ -359,6 +359,8 @@ and layer masks.
  * @{b}Border (3px)@{ub}            : Converts selection into a 3px frame outline.
  * @{b}Smooth (2px)@{ub}            : Rounds jagged selection corners smoothly.
  * @{b}Feather (3px)@{ub}           : Soft Gaussian edge blur for seamless blends.
+ * @{b}Stroke Selection...@{ub}     : Paints a 1-32px Outside, Center, or Inside
+                             border along any selection outline!
 
 @{b}Animated Marching Ants & Rubylith Quick Mask (@{b}Q@{ub}):@{ub}
  * Active selections animate via lightweight 5 Hz XOR-delta marching ants
@@ -391,7 +393,7 @@ with live 28x20 RTG thumbnails and transparency checkerboards.
  * @{b}Drag-and-Drop Reorder@{ub}: Click and drag any layer row up or down inside
                  the list (a gold bar marks the exact drop insertion slot).
 
-@{b}All 12 Photoshop-Compatible Blend Modes:@{ub}
+@{b}All 18 Photoshop-Compatible Blend Modes:@{ub}
   @{b}Normal@{ub}      -- Standard Porter-Duff alpha compositing.
   @{b}Multiply@{ub}    -- Multiplies RGB channels (darkens; great for shadows/ink).
   @{b}Screen@{ub}      -- Inverse multiply (brightens; great for glows/flares).
@@ -404,6 +406,19 @@ with live 28x20 RTG thumbnails and transparency checkerboards.
   @{b}Soft Light@{ub}  -- Gentle photographic contrast shading.
   @{b}Hard Light@{ub}  -- Vivid contrast driven by top layer luminance.
   @{b}Color Dodge@{ub} -- Brightens highlights intensely for glowing effects.
+  @{b}Color Burn@{ub}  -- Deepens shadows and boosts rich dark contrast.
+  @{b}Exclusion@{ub}   -- Lower-contrast inverse blend (0=identity, 255=invert).
+  @{b}Hue@{ub}         -- Applies top hue with base saturation & luminance.
+  @{b}Saturation@{ub}  -- Applies top saturation with base hue & luminance.
+  @{b}Color@{ub}       -- Applies top hue & saturation over base luminance (tinting).
+  @{b}Luminosity@{ub}  -- Applies top luminance over base hue & saturation.
+
+@{b}Live Non-Destructive Layer Styles (@{i}Layer -> Layer Style (fx)...@{ui}):@{ub}
+ * Attach live @{b}Drop Shadow@{ub}, @{b}Outer Glow@{ub}, and @{b}Stroke/Outline@{ub} (Outside,
+   Center, or Inside) directly to any raster or Editable Text layer!
+ * Styled layers display an @{b}F@{ub} badge in Layers & Masks and re-compute
+   automatically whenever you paint, edit text, or toggle masks.
+ * All live Layer Style parameters persist losslessly in @{b}.AIM v6@{ub}!
 
 @{b}8-Bit Layer Masks:@{ub}
  * @{b}+Mask@{ub} (or @{i}Layer -> Layer Mask -> Add Mask From Sel@{ui}): Attaches an
@@ -587,7 +602,13 @@ Located under the @{b}Transform@{ub} menu (all operations record full Undo):
                                 Bilinear/Bicubic) or quick -10% / +10%.
  * @{b}Resize Image...@{ub}            : Resample entire document & all layers
                                 (Bilinear or Bicubic) with Aspect Lock.
+ * @{b}Canvas Size...@{ub}             : Anchor-grid (3x3 NW..SE) canvas pad/crop
+                                without scaling existing layer artwork.
+ * @{b}Trim Transparent Borders@{ub}   : Auto-crops outer transparent canvas margin.
  * @{b}Crop Canvas to Sel@{ub}         : Crops document to active selection box.
+ * @{b}Measure / Ruler Tool (R)@{ub}   : 24th tool in Tools & Options -- drag on
+                                canvas to measure pixel distance, dX/dY,
+                                and angle (live readout in Status Bar).
  * @{b}Expand Canvas +64px@{ub}        : Adds centered padding around the canvas.
  * @{b}Crop Layer to Image / Sel@{ub}  : Under @{i}Layer@{ui} menu -- trims off-canvas layer
                                 pixels to save Fast RAM.

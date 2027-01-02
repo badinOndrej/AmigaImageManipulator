@@ -1,4 +1,5 @@
 #include "aim_layer.h"
+#include "aim_math.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -32,6 +33,8 @@ AimLayer *aim_layer_create(const char *name, int32_t w, int32_t h, AimPixel fill
     layer->mask = NULL;
     layer->mask_enabled = false;
     layer->editing_mask = false;
+    aim_layer_style_defaults(&layer->style);
+    layer->style_dirty = false;
 
     layer->occ_cols = (w + AIM_OCC_TILE_SIZE - 1) >> AIM_OCC_TILE_SHIFT;
     layer->occ_rows = (h + AIM_OCC_TILE_SIZE - 1) >> AIM_OCC_TILE_SHIFT;
@@ -73,6 +76,8 @@ AimLayer *aim_layer_clone(const AimLayer *src, const char *new_name) {
     copy->adj_p0          = src->adj_p0;
     copy->adj_p1          = src->adj_p1;
     copy->adj_p2          = src->adj_p2;
+    copy->style           = src->style;
+    copy->style_dirty     = aim_layer_has_style(copy);
     size_t count = (size_t)src->width * (size_t)src->height;
     memcpy(copy->pixels, src->pixels, count * sizeof(AimPixel));
     if (copy->occ_tiles) {
@@ -96,6 +101,7 @@ AimLayer *aim_layer_clone(const AimLayer *src, const char *new_name) {
 
 void aim_layer_destroy(AimLayer *layer) {
     if (!layer) return;
+    aim_layer_free_style_cache(layer);
     free(layer->pixels);
     free(layer->mask);
     free(layer->occ_tiles);
@@ -121,6 +127,7 @@ void aim_layer_fill(AimLayer *layer, AimPixel color) {
         memset(layer->occ_tiles, color.a == 0 ? 0 : 1,
                (size_t)layer->occ_cols * (size_t)layer->occ_rows);
     }
+    if (aim_layer_has_style(layer)) layer->style_dirty = true;
 }
 
 void aim_layer_fill_rect(AimLayer *layer, AimRect rect, AimPixel color) {
@@ -179,6 +186,7 @@ void aim_layer_set_pixel(AimLayer *layer, int32_t doc_x, int32_t doc_y, AimPixel
                     (color.a > 0) ? 1 : 2;
             }
         }
+        if (aim_layer_has_style(layer)) layer->style_dirty = true;
     }
 }
 
@@ -199,6 +207,7 @@ void aim_layer_remove_mask(AimLayer *layer) {
     layer->mask = NULL;
     layer->mask_enabled = false;
     layer->editing_mask = false;
+    if (aim_layer_has_style(layer)) layer->style_dirty = true;
 }
 
 bool aim_layer_apply_mask(AimLayer *layer) {
@@ -222,6 +231,7 @@ void aim_layer_invert_mask(AimLayer *layer) {
     for (size_t i = 0; i < count; i++) {
         layer->mask[i] = (uint8_t)(255U - layer->mask[i]);
     }
+    if (aim_layer_has_style(layer)) layer->style_dirty = true;
 }
 
 bool aim_layer_get_mask(const AimLayer *layer, int32_t doc_x, int32_t doc_y, uint8_t *out) {
@@ -239,6 +249,7 @@ void aim_layer_set_mask(AimLayer *layer, int32_t doc_x, int32_t doc_y, uint8_t v
     int32_t ly = doc_y - layer->offset_y;
     if (lx < 0 || ly < 0 || lx >= layer->width || ly >= layer->height) return;
     layer->mask[(size_t)ly * (size_t)layer->width + (size_t)lx] = val;
+    if (aim_layer_has_style(layer)) layer->style_dirty = true;
 }
 
 /* ---------- Sparse 32x32 Local Tile Occupancy Map (Module 8.2) ---------- */
@@ -258,10 +269,13 @@ void aim_layer_occ_invalidate_all(AimLayer *layer) {
     if (layer->occ_tiles) {
         memset(layer->occ_tiles, 2, cnt);
     }
+    if (aim_layer_has_style(layer)) layer->style_dirty = true;
 }
 
 void aim_layer_occ_invalidate_rect(AimLayer *layer, AimRect doc_rect) {
-    if (!layer || !layer->occ_tiles || layer->occ_cols <= 0 || layer->occ_rows <= 0) return;
+    if (!layer) return;
+    if (aim_layer_has_style(layer)) layer->style_dirty = true;
+    if (!layer->occ_tiles || layer->occ_cols <= 0 || layer->occ_rows <= 0) return;
     int32_t cols = (layer->width  + AIM_OCC_TILE_SIZE - 1) >> AIM_OCC_TILE_SHIFT;
     int32_t rows = (layer->height + AIM_OCC_TILE_SIZE - 1) >> AIM_OCC_TILE_SHIFT;
     if (cols != layer->occ_cols || rows != layer->occ_rows) {
@@ -333,4 +347,352 @@ bool aim_layer_rect_has_pixels(AimLayer *layer, AimRect doc_rect) {
         }
     }
     return false;
+}
+
+/* =========================================================================
+ * Module 4: Non-Destructive Live Layer Effects (.AIM v6)
+ * ========================================================================= */
+
+void aim_layer_style_defaults(AimLayerStyle *st) {
+    if (!st) return;
+    memset(st, 0, sizeof(*st));
+    st->shadow_enabled  = false;
+    st->shadow_ox       = 4;
+    st->shadow_oy       = 4;
+    st->shadow_blur     = 4;
+    st->shadow_opacity  = 160;
+    st->shadow_color    = aim_rgba(0, 0, 0, 255);
+
+    st->glow_enabled    = false;
+    st->glow_radius     = 6;
+    st->glow_opacity    = 200;
+    st->glow_color      = aim_rgba(255, 220, 80, 255);
+
+    st->stroke_enabled  = false;
+    st->stroke_width    = 2;
+    st->stroke_position = 0; /* Outside */
+    st->stroke_opacity  = 255;
+    st->stroke_color    = aim_rgba(0, 0, 0, 255);
+}
+
+bool aim_layer_has_style(const AimLayer *layer) {
+    if (!layer || layer->is_group || layer->adj_kind != AIM_ADJ_NONE) return false;
+    return layer->style.shadow_enabled || layer->style.glow_enabled || layer->style.stroke_enabled;
+}
+
+void aim_layer_free_style_cache(AimLayer *layer) {
+    if (!layer) return;
+    free(layer->fx_behind); layer->fx_behind = NULL;
+    free(layer->fx_above);  layer->fx_above  = NULL;
+    layer->fx_pad_l = layer->fx_pad_t = layer->fx_pad_r = layer->fx_pad_b = 0;
+    layer->fx_w = layer->fx_h = 0;
+}
+
+void aim_layer_invalidate_style(AimLayer *layer) {
+    if (!layer) return;
+    if (!aim_layer_has_style(layer)) {
+        aim_layer_free_style_cache(layer);
+        layer->style_dirty = false;
+    } else {
+        layer->style_dirty = true;
+    }
+}
+
+void aim_layer_style_padding(const AimLayer *layer,
+                             int32_t *pl, int32_t *pt, int32_t *pr, int32_t *pb) {
+    int32_t l = 0, t = 0, r = 0, b = 0;
+    if (layer && aim_layer_has_style(layer)) {
+        const AimLayerStyle *st = &layer->style;
+        if (st->shadow_enabled) {
+            int32_t sb = st->shadow_blur;
+            if (sb < 0) sb = 0;
+            if (sb > 32) sb = 32;
+            int32_t bpad = sb * 2 + 2;
+            int32_t ox = st->shadow_ox;
+            int32_t oy = st->shadow_oy;
+            int32_t sl = (ox < 0 ? -ox : 0) + bpad;
+            int32_t sr = (ox > 0 ?  ox : 0) + bpad;
+            int32_t s_t = (oy < 0 ? -oy : 0) + bpad;
+            int32_t s_b = (oy > 0 ?  oy : 0) + bpad;
+            if (sl > l) l = sl;
+            if (sr > r) r = sr;
+            if (s_t > t) t = s_t;
+            if (s_b > b) b = s_b;
+        }
+        if (st->glow_enabled) {
+            int32_t gr = st->glow_radius;
+            if (gr < 1) gr = 1;
+            if (gr > 32) gr = 32;
+            int32_t gpad = gr * 2 + 2;
+            if (gpad > l) l = gpad;
+            if (gpad > r) r = gpad;
+            if (gpad > t) t = gpad;
+            if (gpad > b) b = gpad;
+        }
+        if (st->stroke_enabled && st->stroke_position != 2) {
+            int32_t sw = st->stroke_width;
+            if (sw < 1) sw = 1;
+            if (sw > 32) sw = 32;
+            int32_t spad = (st->stroke_position == 0) ? (sw + 1) : ((sw + 1) / 2 + 1);
+            if (spad > l) l = spad;
+            if (spad > r) r = spad;
+            if (spad > t) t = spad;
+            if (spad > b) b = spad;
+        }
+    }
+    if (pl) *pl = l;
+    if (pt) *pt = t;
+    if (pr) *pr = r;
+    if (pb) *pb = b;
+}
+
+/* Circular (r<=5) or separable (r>5) morphological dilate / erode on 8-bit alpha map */
+static void alpha_morph(uint8_t *dst, const uint8_t *src, int32_t w, int32_t h,
+                        int32_t rad, bool dilate) {
+    if (rad <= 0) {
+        memcpy(dst, src, (size_t)w * (size_t)h);
+        return;
+    }
+    if (rad <= 5) {
+        int32_t r2 = rad * rad;
+        int32_t dx_off[128], dy_off[128], n_off = 0;
+        for (int32_t dy = -rad; dy <= rad; dy++) {
+            for (int32_t dx = -rad; dx <= rad; dx++) {
+                if (dx * dx + dy * dy <= r2 && n_off < 128) {
+                    dx_off[n_off] = dx;
+                    dy_off[n_off] = dy;
+                    n_off++;
+                }
+            }
+        }
+        for (int32_t y = 0; y < h; y++) {
+            uint8_t *drow = dst + (size_t)y * (size_t)w;
+            const uint8_t *srow = src + (size_t)y * (size_t)w;
+            for (int32_t x = 0; x < w; x++) {
+                uint8_t cur = srow[x];
+                if (dilate && cur == 255U) { drow[x] = 255; continue; }
+                if (!dilate && cur == 0U)  { drow[x] = 0;   continue; }
+                uint8_t best = cur;
+                for (int32_t k = 0; k < n_off; k++) {
+                    int32_t nx = x + dx_off[k];
+                    int32_t ny = y + dy_off[k];
+                    uint8_t v = (nx >= 0 && ny >= 0 && nx < w && ny < h)
+                                ? src[(size_t)ny * (size_t)w + (size_t)nx] : 0U;
+                    if (dilate) {
+                        if (v > best) { best = v; if (best == 255U) break; }
+                    } else {
+                        if (v < best) { best = v; if (best == 0U) break; }
+                    }
+                }
+                drow[x] = best;
+            }
+        }
+        return;
+    }
+
+    uint8_t *tmp = (uint8_t *)malloc((size_t)w * (size_t)h);
+    if (!tmp) { memcpy(dst, src, (size_t)w * (size_t)h); return; }
+    for (int32_t y = 0; y < h; y++) {
+        const uint8_t *srow = src + (size_t)y * (size_t)w;
+        uint8_t *trow = tmp + (size_t)y * (size_t)w;
+        for (int32_t x = 0; x < w; x++) {
+            int32_t x0 = x - rad; if (x0 < 0) x0 = 0;
+            int32_t x1 = x + rad; if (x1 >= w) x1 = w - 1;
+            uint8_t best = dilate ? 0 : 255;
+            if (!dilate && (x - rad < 0 || x + rad >= w)) best = 0;
+            for (int32_t k = x0; k <= x1; k++) {
+                if (dilate) { if (srow[k] > best) best = srow[k]; }
+                else        { if (srow[k] < best) best = srow[k]; }
+            }
+            trow[x] = best;
+        }
+    }
+    for (int32_t y = 0; y < h; y++) {
+        uint8_t *drow = dst + (size_t)y * (size_t)w;
+        int32_t y0 = y - rad; if (y0 < 0) y0 = 0;
+        int32_t y1 = y + rad; if (y1 >= h) y1 = h - 1;
+        bool oob_y = (!dilate && (y - rad < 0 || y + rad >= h));
+        for (int32_t x = 0; x < w; x++) {
+            uint8_t best = (dilate || oob_y) ? 0 : 255;
+            if (!oob_y) {
+                for (int32_t k = y0; k <= y1; k++) {
+                    uint8_t v = tmp[(size_t)k * (size_t)w + (size_t)x];
+                    if (dilate) { if (v > best) best = v; }
+                    else        { if (v < best) best = v; }
+                }
+            }
+            drow[x] = best;
+        }
+    }
+    free(tmp);
+}
+
+static void fx_blend_solid_over(AimPixel *dst, const uint8_t *alpha_map, size_t cnt,
+                                AimPixel col, uint8_t opacity) {
+    if (!dst || !alpha_map || opacity == 0) return;
+    for (size_t i = 0; i < cnt; i++) {
+        uint32_t sa = alpha_map[i];
+        if (sa == 0U) continue;
+        if (opacity < 255U) {
+            sa = div255(sa * (uint32_t)opacity);
+            if (sa == 0U) continue;
+        }
+        uint32_t da = dst[i].a;
+        if (da == 0U || sa == 255U) {
+            dst[i] = aim_rgba(col.r, col.g, col.b, (uint8_t)sa);
+        } else {
+            uint32_t inv = 255U - sa;
+            uint32_t wd = div255(da * inv);
+            uint32_t oa = sa + wd;
+            if (oa > 0U) {
+                dst[i].r = (uint8_t)((col.r * sa + dst[i].r * wd + (oa >> 1)) / oa);
+                dst[i].g = (uint8_t)((col.g * sa + dst[i].g * wd + (oa >> 1)) / oa);
+                dst[i].b = (uint8_t)((col.b * sa + dst[i].b * wd + (oa >> 1)) / oa);
+                dst[i].a = oa > 255U ? 255U : (uint8_t)oa;
+            }
+        }
+    }
+}
+
+bool aim_layer_rebuild_style_cache(AimLayer *layer) {
+    if (!layer) return false;
+    if (!aim_layer_has_style(layer)) {
+        aim_layer_free_style_cache(layer);
+        layer->style_dirty = false;
+        return true;
+    }
+
+    int32_t pl = 0, pt = 0, pr = 0, pb = 0;
+    aim_layer_style_padding(layer, &pl, &pt, &pr, &pb);
+    int32_t fw = layer->width  + pl + pr;
+    int32_t fh = layer->height + pt + pb;
+    if (fw <= 0 || fh <= 0) {
+        aim_layer_free_style_cache(layer);
+        layer->style_dirty = false;
+        return false;
+    }
+
+    const AimLayerStyle *st = &layer->style;
+    bool need_behind = st->shadow_enabled || st->glow_enabled ||
+                       (st->stroke_enabled && st->stroke_position == 0);
+    bool need_above  = st->stroke_enabled && (st->stroke_position == 1 || st->stroke_position == 2);
+    size_t fcnt = (size_t)fw * (size_t)fh;
+
+    if (layer->fx_w != fw || layer->fx_h != fh ||
+        (need_behind && !layer->fx_behind) || (!need_behind && layer->fx_behind) ||
+        (need_above  && !layer->fx_above)  || (!need_above  && layer->fx_above)) {
+        aim_layer_free_style_cache(layer);
+        if (need_behind) {
+            layer->fx_behind = (AimPixel *)calloc(fcnt, sizeof(AimPixel));
+            if (!layer->fx_behind) return false;
+        }
+        if (need_above) {
+            layer->fx_above = (AimPixel *)calloc(fcnt, sizeof(AimPixel));
+            if (!layer->fx_above) { aim_layer_free_style_cache(layer); return false; }
+        }
+    } else {
+        if (layer->fx_behind) memset(layer->fx_behind, 0, fcnt * sizeof(AimPixel));
+        if (layer->fx_above)  memset(layer->fx_above,  0, fcnt * sizeof(AimPixel));
+    }
+
+    layer->fx_pad_l = pl; layer->fx_pad_t = pt;
+    layer->fx_pad_r = pr; layer->fx_pad_b = pb;
+    layer->fx_w = fw;     layer->fx_h = fh;
+
+    uint8_t *alpha = (uint8_t *)calloc(fcnt, 1);
+    uint8_t *tmp1  = (uint8_t *)malloc(fcnt);
+    uint8_t *tmp2  = (uint8_t *)malloc(fcnt);
+    if (!alpha || !tmp1 || !tmp2) {
+        free(alpha); free(tmp1); free(tmp2);
+        return false;
+    }
+
+    /* Extract effective layer alpha (pixels alpha * optional enabled mask) into padded canvas */
+    bool use_mask = (layer->mask != NULL) && layer->mask_enabled;
+    for (int32_t y = 0; y < layer->height; y++) {
+        const AimPixel *srow = layer->pixels + (size_t)y * (size_t)layer->width;
+        const uint8_t  *mrow = use_mask ? (layer->mask + (size_t)y * (size_t)layer->width) : NULL;
+        uint8_t *drow = alpha + (size_t)(y + pt) * (size_t)fw + (size_t)pl;
+        for (int32_t x = 0; x < layer->width; x++) {
+            uint32_t a = srow[x].a;
+            if (mrow && a > 0U) a = div255(a * mrow[x]);
+            drow[x] = (uint8_t)a;
+        }
+    }
+
+    const AimMathOps *ops = aim_math_get();
+
+    /* 1. Drop Shadow (furthest behind) */
+    if (st->shadow_enabled && layer->fx_behind) {
+        memset(tmp1, 0, fcnt);
+        int32_t ox = st->shadow_ox;
+        int32_t oy = st->shadow_oy;
+        for (int32_t y = 0; y < fh; y++) {
+            int32_t sy = y - oy;
+            if (sy < 0 || sy >= fh) continue;
+            const uint8_t *sr = alpha + (size_t)sy * (size_t)fw;
+            uint8_t *dr = tmp1 + (size_t)y * (size_t)fw;
+            int32_t x0 = ox > 0 ? ox : 0;
+            int32_t x1 = ox < 0 ? (fw + ox) : fw;
+            if (x1 > x0) {
+                memcpy(dr + x0, sr + (x0 - ox), (size_t)(x1 - x0));
+            }
+        }
+        int32_t sb = st->shadow_blur;
+        if (sb > 0) {
+            if (sb > 32) sb = 32;
+            ops->gaussian_blur_u8_h(tmp2, tmp1, fw, fh, sb * 256);
+            ops->gaussian_blur_u8_v(tmp1, tmp2, fw, fh, sb * 256);
+        }
+        fx_blend_solid_over(layer->fx_behind, tmp1, fcnt, st->shadow_color, st->shadow_opacity);
+    }
+
+    /* 2. Outer Glow (between shadow and stroke/pixels) */
+    if (st->glow_enabled && layer->fx_behind) {
+        int32_t gr = st->glow_radius;
+        if (gr < 1) gr = 1;
+        if (gr > 32) gr = 32;
+        ops->gaussian_blur_u8_h(tmp2, alpha, fw, fh, gr * 256);
+        ops->gaussian_blur_u8_v(tmp1, tmp2,  fw, fh, gr * 256);
+        /* Boost blurred halo softly so outer glow looks luminous outside the edge */
+        for (size_t i = 0; i < fcnt; i++) {
+            uint32_t g = (uint32_t)tmp1[i] * 2U;
+            if (g > 255U) g = 255U;
+            tmp1[i] = (uint8_t)g;
+        }
+        fx_blend_solid_over(layer->fx_behind, tmp1, fcnt, st->glow_color, st->glow_opacity);
+    }
+
+    /* 3. Stroke / Outline (0=Outside behind, 1=Center above, 2=Inside above) */
+    if (st->stroke_enabled) {
+        int32_t sw = st->stroke_width;
+        if (sw < 1) sw = 1;
+        if (sw > 32) sw = 32;
+        if (st->stroke_position == 0 && layer->fx_behind) {
+            alpha_morph(tmp1, alpha, fw, fh, sw, true);
+            fx_blend_solid_over(layer->fx_behind, tmp1, fcnt, st->stroke_color, st->stroke_opacity);
+        } else if (st->stroke_position == 1 && layer->fx_above) {
+            int32_t r_out = (sw + 1) / 2;
+            int32_t r_in  = sw / 2;
+            alpha_morph(tmp1, alpha, fw, fh, r_out, true);
+            if (r_in > 0) alpha_morph(tmp2, alpha, fw, fh, r_in, false);
+            else          memcpy(tmp2, alpha, fcnt);
+            for (size_t i = 0; i < fcnt; i++) {
+                tmp1[i] = (tmp1[i] > tmp2[i]) ? (uint8_t)(tmp1[i] - tmp2[i]) : 0U;
+            }
+            fx_blend_solid_over(layer->fx_above, tmp1, fcnt, st->stroke_color, st->stroke_opacity);
+        } else if (st->stroke_position == 2 && layer->fx_above) {
+            alpha_morph(tmp2, alpha, fw, fh, sw, false);
+            for (size_t i = 0; i < fcnt; i++) {
+                tmp1[i] = (alpha[i] > tmp2[i]) ? (uint8_t)(alpha[i] - tmp2[i]) : 0U;
+            }
+            fx_blend_solid_over(layer->fx_above, tmp1, fcnt, st->stroke_color, st->stroke_opacity);
+        }
+    }
+
+    free(alpha);
+    free(tmp1);
+    free(tmp2);
+    layer->style_dirty = false;
+    return true;
 }

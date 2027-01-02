@@ -145,7 +145,8 @@ static int32_t ui_slider_value_at(int32_t mx, int32_t x, int32_t w, int32_t min_
 static const char *short_blend_tag(AimBlendMode m) {
     static const char *tags[AIM_BLEND_COUNT] = {
         "Nor", "Mul", "Scr", "Ovl", "Drk", "Lgt",
-        "Add", "Sub", "Dif", "Sft", "Hrd", "Ddg"
+        "Add", "Sub", "Dif", "Sft", "Hrd", "Ddg",
+        "Brn", "Exc", "Hue", "Sat", "Clr", "Lum"
     };
     if ((int)m < 0 || m >= AIM_BLEND_COUNT) return "Nor";
     return tags[m];
@@ -165,6 +166,7 @@ static AmigaOptGroup tool_opt_group(AimToolType t) {
     case AIM_TOOL_POLY_SEL: return AOG_POLY_SEL;
     case AIM_TOOL_PEN:      return AOG_PEN;
     case AIM_TOOL_CROP:     return AOG_CROP;
+    case AIM_TOOL_MEASURE:  return AOG_MEASURE;
     default:                return AOG_PAINT;
     }
 }
@@ -481,6 +483,30 @@ static void draw_tool_options_area(AmigaApp *app) {
         ui_draw_label(rp, gx, oy + 55, lbl);
         ui_draw_button(rp, gx,      oy + 66, 72, 20, "Crop",   app->editor.crop_has_rect);
         ui_draw_button(rp, gx + 80, oy + 66, 72, 20, "Cancel", FALSE);
+    } else if (app->active_opt_group == AOG_MEASURE) {
+        if (app->editor.measure_active) {
+            int32_t mdx, mdy, dist10, ang10;
+            aim_measure_compute(app->editor.measure_x0, app->editor.measure_y0,
+                                app->editor.measure_x1, app->editor.measure_y1,
+                                &mdx, &mdy, &dist10, &ang10);
+            snprintf(lbl, sizeof(lbl), "Dist: %ld.%ld px", (long)(dist10 / 10), (long)(dist10 % 10));
+            ui_draw_label(rp, gx, oy + 12, lbl);
+            int32_t aang = ang10 < 0 ? -ang10 : ang10;
+            snprintf(lbl, sizeof(lbl), "Ang: %s%ld.%ld deg",
+                     ang10 < 0 ? "-" : "", (long)(aang / 10), (long)(aang % 10));
+            ui_draw_label(rp, gx, oy + 26, lbl);
+            snprintf(lbl, sizeof(lbl), "dX:%ld dY:%ld", (long)mdx, (long)mdy);
+            ui_draw_label(rp, gx, oy + 40, lbl);
+            snprintf(lbl, sizeof(lbl), "(%ld,%ld)->(%ld,%ld)",
+                     (long)app->editor.measure_x0, (long)app->editor.measure_y0,
+                     (long)app->editor.measure_x1, (long)app->editor.measure_y1);
+            ui_draw_label(rp, gx, oy + 54, lbl);
+        } else {
+            ui_draw_label(rp, gx, oy + 14, "Drag on canvas to");
+            ui_draw_label(rp, gx, oy + 28, "measure distance");
+            ui_draw_label(rp, gx, oy + 42, "and angle (px/deg)");
+        }
+        ui_draw_button(rp, gx, oy + 68, 152, 20, "Clear Measure", FALSE);
     }
 }
 
@@ -855,7 +881,8 @@ void amiga_panels_draw_layers(AmigaApp *app) {
         char mf = l->mask ? (l->editing_mask ? '*' : (l->mask_enabled ? 'M' : 'm'))
                 : (l->is_group ? 'G'
                 : (l->adj_kind != AIM_ADJ_NONE ? 'A'
-                : (l->is_text_layer ? 'T' : ' ')));
+                : (aim_layer_has_style(l) ? 'F'
+                : (l->is_text_layer ? 'T' : ' '))));
         int32_t avail_chars = (lx + list_w - 4 - text_x) / 8;
         int32_t name_chars = avail_chars - 10;
         if (name_chars < 4) name_chars = 4;
@@ -1378,6 +1405,12 @@ void amiga_panels_handle_tools_mouse(AmigaApp *app, ULONG cl, UWORD code, WORD m
                 amiga_canvas_update_title(app);
                 amiga_canvas_redraw_all(app);
             }
+        }
+    } else if (app->active_opt_group == AOG_MEASURE) {
+        if (my >= oy + 68 && my < oy + 88) {
+            app->editor.measure_active = FALSE;
+            draw_tool_options_area(app);
+            amiga_canvas_redraw_all(app);
         }
     }
 }

@@ -115,6 +115,11 @@ typedef struct AimEditorState {
     bool crop_layer_only;
     bool crop_delete_pixels;
 
+    /* Measure / Ruler tool state (Module 4) */
+    bool measure_active;
+    int32_t measure_x0, measure_y0;
+    int32_t measure_x1, measure_y1;
+
     /* Tablet stylus pressure sensitivity (1..255) */
     bool tablet_pressure_enabled;
     bool tablet_active;
@@ -169,6 +174,11 @@ int32_t aim_editor_symmetry_points(const AimEditorState *ed, int32_t x, int32_t 
 bool aim_tool_uses_brush_cursor(AimToolType tool);
 /* Helper: does active tool show a rubber-band drag preview? */
 bool aim_tool_has_rubberband(AimToolType tool);
+
+/* Pure 32-bit integer Measure tool geometry (dist & angle in tenths of px / deg) */
+void aim_measure_compute(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                         int32_t *out_dx, int32_t *out_dy,
+                         int32_t *out_dist_x10, int32_t *out_angle_deg_x10);
 
 /* Generate a rich multi-layer demo canvas showcasing blend modes & opacity */
 void aim_editor_create_demo_artwork(AimDocument *doc);

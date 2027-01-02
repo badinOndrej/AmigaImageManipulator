@@ -131,14 +131,14 @@ static bool io_rle_decompress(const uint8_t *src, size_t src_len,
     return o == units;
 }
 
-/* ---------- Native .aim layered project format (v5: RLE + text + groups/clip/adj) ---------- */
+/* ---------- Native .aim layered project format (v6: RLE + text + groups/clip/adj + live styles) ---------- */
 static AimError save_aim(AimDocument *doc, const char *path) {
     FILE *fp = fopen(path, "wb");
     if (!fp) return AIM_ERR_IO;
 
     uint8_t hdr[24];
     memcpy(hdr, "AIM1", 4);
-    put_be16(hdr + 4, 5); /* format version 5: v4 + optional group/clip/adjustment metadata */
+    put_be16(hdr + 4, 6); /* format version 6: v5 + optional live layer style block (flag 0x80) */
     put_be16(hdr + 6, 0);
     put_be32(hdr + 8,  (uint32_t)doc->width);
     put_be32(hdr + 12, (uint32_t)doc->height);
@@ -175,8 +175,9 @@ static AimError save_aim(AimDocument *doc, const char *path) {
         lhdr[64] = l->opacity;
         lhdr[65] = (uint8_t)l->blend_mode;
         lhdr[66] = l->visible ? 1 : 0;
-        /* flags: bit0=locked, bit1=alpha_locked, bit2=has_mask, bit3=mask_enabled, bit4=rle, bit5=text, bit6=mod4 */
-        bool has_mod4 = l->is_group || l->parent_group_id != 0 || l->clipped || (l->adj_kind != AIM_ADJ_NONE);
+        /* flags: bit0=locked, bit1=alpha_locked, bit2=has_mask, bit3=mask_enabled, bit4=rle, bit5=text, bit6=mod4, bit7=style */
+        bool has_mod4  = l->is_group || l->parent_group_id != 0 || l->clipped || (l->adj_kind != AIM_ADJ_NONE);
+        bool has_style = aim_layer_has_style(l);
         uint8_t flags = 0;
         if (l->locked)        flags |= 0x01;
         if (l->alpha_locked)  flags |= 0x02;
@@ -185,6 +186,7 @@ static AimError save_aim(AimDocument *doc, const char *path) {
         if (use_rle)          flags |= 0x10;
         if (l->is_text_layer) flags |= 0x20;
         if (has_mod4)         flags |= 0x40;
+        if (has_style)        flags |= 0x80;
         lhdr[67] = flags;
 
         bool ok = (fwrite(lhdr, 1, sizeof(lhdr), fp) == sizeof(lhdr));
@@ -242,6 +244,38 @@ static AimError save_aim(AimDocument *doc, const char *path) {
             put_be32(m4 + 16, (uint32_t)l->adj_p2);
             ok = (fwrite(m4, 1, sizeof(m4), fp) == sizeof(m4));
         }
+        if (ok && has_style) {
+            const AimLayerStyle *st = &l->style;
+            uint8_t sb[32];
+            memset(sb, 0, sizeof(sb));
+            uint8_t sf = 0;
+            if (st->shadow_enabled) sf |= 0x01;
+            if (st->glow_enabled)   sf |= 0x02;
+            if (st->stroke_enabled) sf |= 0x04;
+            sb[0] = sf;
+            sb[1] = st->stroke_position;
+            put_be16(sb + 2, (uint16_t)(int16_t)st->shadow_ox);
+            put_be16(sb + 4, (uint16_t)(int16_t)st->shadow_oy);
+            sb[6]  = (uint8_t)aim_clamp_u8(st->shadow_blur);
+            sb[7]  = st->shadow_opacity;
+            sb[8]  = st->shadow_color.r;
+            sb[9]  = st->shadow_color.g;
+            sb[10] = st->shadow_color.b;
+            sb[11] = st->shadow_color.a;
+            sb[12] = (uint8_t)aim_clamp_u8(st->glow_radius);
+            sb[13] = st->glow_opacity;
+            sb[14] = st->glow_color.r;
+            sb[15] = st->glow_color.g;
+            sb[16] = st->glow_color.b;
+            sb[17] = st->glow_color.a;
+            sb[18] = (uint8_t)aim_clamp_u8(st->stroke_width);
+            sb[19] = st->stroke_opacity;
+            sb[20] = st->stroke_color.r;
+            sb[21] = st->stroke_color.g;
+            sb[22] = st->stroke_color.b;
+            sb[23] = st->stroke_color.a;
+            ok = (fwrite(sb, 1, sizeof(sb), fp) == sizeof(sb));
+        }
         free(p_comp);
         free(m_comp);
         if (!ok) {
@@ -272,7 +306,7 @@ static AimDocument *load_aim(const char *path, AimError *err_out) {
     int32_t h = (int32_t)get_be32(hdr + 12);
     int32_t lcount = (int32_t)get_be32(hdr + 16);
     int32_t active = (int32_t)get_be32(hdr + 20);
-    if ((ver < 1 || ver > 5) || w <= 0 || h <= 0 || lcount <= 0 || lcount > AIM_MAX_LAYERS) {
+    if ((ver < 1 || ver > 6) || w <= 0 || h <= 0 || lcount <= 0 || lcount > AIM_MAX_LAYERS) {
         fclose(fp);
         if (err_out) *err_out = AIM_ERR_INVALID;
         return NULL;
@@ -435,6 +469,32 @@ static AimDocument *load_aim(const char *path, AimError *err_out) {
             if (layer->group_id >= doc->next_group_id) {
                 doc->next_group_id = (uint16_t)(layer->group_id + 1U);
             }
+        }
+        if (ver >= 6 && (flags & 0x80)) {
+            uint8_t sb[32];
+            if (fread(sb, 1, sizeof(sb), fp) != sizeof(sb)) {
+                aim_layer_destroy(layer); fclose(fp); aim_doc_destroy(doc);
+                if (err_out) *err_out = AIM_ERR_IO;
+                return NULL;
+            }
+            AimLayerStyle *st = &layer->style;
+            aim_layer_style_defaults(st);
+            st->shadow_enabled  = (sb[0] & 0x01) != 0;
+            st->glow_enabled    = (sb[0] & 0x02) != 0;
+            st->stroke_enabled  = (sb[0] & 0x04) != 0;
+            st->stroke_position = (sb[1] <= 2) ? sb[1] : 0;
+            st->shadow_ox       = (int16_t)get_be16(sb + 2);
+            st->shadow_oy       = (int16_t)get_be16(sb + 4);
+            st->shadow_blur     = sb[6];
+            st->shadow_opacity  = sb[7];
+            st->shadow_color    = aim_rgba(sb[8], sb[9], sb[10], sb[11]);
+            st->glow_radius     = sb[12] > 0 ? sb[12] : 1;
+            st->glow_opacity    = sb[13];
+            st->glow_color      = aim_rgba(sb[14], sb[15], sb[16], sb[17]);
+            st->stroke_width    = sb[18] > 0 ? sb[18] : 1;
+            st->stroke_opacity  = sb[19];
+            st->stroke_color    = aim_rgba(sb[20], sb[21], sb[22], sb[23]);
+            layer->style_dirty  = aim_layer_has_style(layer);
         }
         doc->layers[doc->layer_count++] = layer;
     }

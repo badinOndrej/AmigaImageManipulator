@@ -639,6 +639,35 @@ static void draw_active_text_box(AmigaApp *app) {
     SetDrMd(rp, JAM1);
 }
 
+static void draw_measure_overlay(AmigaApp *app) {
+    struct Window *win = app->win_canvas;
+    if (!win || app->editor.active_tool != AIM_TOOL_MEASURE || !app->editor.measure_active) return;
+
+    int32_t ox, oy, vw, vh;
+    amiga_canvas_viewport_rect(app, win, &ox, &oy, &vw, &vh);
+    int32_t max_x = ox + vw - 1;
+    int32_t max_y = oy + vh - 1;
+    if (max_x < ox || max_y < oy) return;
+
+    int32_t vx0, vy0, vx1, vy1;
+    aim_editor_doc_to_view(&app->editor, app->editor.measure_x0, app->editor.measure_y0, &vx0, &vy0);
+    aim_editor_doc_to_view(&app->editor, app->editor.measure_x1, app->editor.measure_y1, &vx1, &vy1);
+    int32_t sx0 = ox + vx0, sy0 = oy + vy0;
+    int32_t sx1 = ox + vx1, sy1 = oy + vy1;
+
+    struct RastPort *rp = win->RPort;
+    SetDrMd(rp, COMPLEMENT);
+    SetDrPt(rp, 0xF0F0);
+    draw_clipped_line(rp, sx0, sy0, sx1, sy1, ox, oy, max_x, max_y);
+    SetDrPt(rp, 0xFFFF);
+    /* Crisp crosshairs at start and end points */
+    draw_clipped_line(rp, sx0 - 5, sy0, sx0 + 5, sy0, ox, oy, max_x, max_y);
+    draw_clipped_line(rp, sx0, sy0 - 5, sx0, sy0 + 5, ox, oy, max_x, max_y);
+    draw_clipped_line(rp, sx1 - 5, sy1, sx1 + 5, sy1, ox, oy, max_x, max_y);
+    draw_clipped_line(rp, sx1, sy1 - 5, sx1, sy1 + 5, ox, oy, max_x, max_y);
+    SetDrMd(rp, JAM1);
+}
+
 static void draw_pixel_grid_and_guides(AmigaApp *app) {
     AimDocument *doc = app->editor.doc;
     struct Window *win = app->win_canvas;
@@ -869,7 +898,19 @@ void amiga_canvas_draw_status_bar(AmigaApp *app) {
 
     int32_t tx = bl + 6;
     char buf[128];
-    if (doc && app->editor.hover_valid &&
+    if (doc && app->editor.active_tool == AIM_TOOL_MEASURE && app->editor.measure_active) {
+        int32_t mdx, mdy, dist10, ang10;
+        aim_measure_compute(app->editor.measure_x0, app->editor.measure_y0,
+                            app->editor.measure_x1, app->editor.measure_y1,
+                            &mdx, &mdy, &dist10, &ang10);
+        int32_t aang = ang10 < 0 ? -ang10 : ang10;
+        snprintf(buf, sizeof(buf), "Measure: %ld.%ldpx  dX:%ld dY:%ld  Ang:%s%ld.%ld deg  (%ld,%ld)->(%ld,%ld)",
+                 (long)(dist10 / 10), (long)(dist10 % 10),
+                 (long)mdx, (long)mdy,
+                 ang10 < 0 ? "-" : "", (long)(aang / 10), (long)(aang % 10),
+                 (long)app->editor.measure_x0, (long)app->editor.measure_y0,
+                 (long)app->editor.measure_x1, (long)app->editor.measure_y1);
+    } else if (doc && app->editor.hover_valid &&
         app->editor.hover_doc_x >= 0 && app->editor.hover_doc_x < doc->width &&
         app->editor.hover_doc_y >= 0 && app->editor.hover_doc_y < doc->height) {
         AimPixel sp = aim_doc_sample_pixel(doc, app->editor.hover_doc_x, app->editor.hover_doc_y);
@@ -914,6 +955,7 @@ static void draw_selection_overlay(AmigaApp *app) {
     draw_symmetry_guides(app);
     draw_bezier_path_overlay(app);
     draw_active_text_box(app);
+    draw_measure_overlay(app);
 
     int32_t ox, oy, vw, vh;
     amiga_canvas_viewport_rect(app, win, &ox, &oy, &vw, &vh);

@@ -36,6 +36,7 @@ typedef struct AimCompressedLayer {
     uint16_t group_id, parent_group_id;
     AimAdjKind adj_kind;
     int32_t adj_p0, adj_p1, adj_p2;
+    AimLayerStyle style;
     AimRleBuf pixels_rle;
     AimRleBuf mask_rle;
 } AimCompressedLayer;
@@ -179,6 +180,11 @@ int32_t aim_doc_add_adjustment_layer(AimDocument *doc, AimAdjKind kind,
 bool aim_doc_update_adjustment_layer(AimDocument *doc, int32_t index,
                                      int32_t p0, int32_t p1, int32_t p2);
 const char *aim_adj_kind_name(AimAdjKind kind);
+
+/* Non-Destructive Live Layer Effects & Selection Stroke (Module 4) */
+bool aim_doc_set_layer_style(AimDocument *doc, int32_t index, const AimLayerStyle *style, bool record_undo);
+bool aim_doc_stroke_selection(AimDocument *doc, int32_t width_px, uint8_t position,
+                              AimPixel color, uint8_t opacity);
 
 bool aim_doc_layer_add_mask(AimDocument *doc, int32_t index, bool from_selection, uint8_t fill_val);
 bool aim_doc_layer_remove_mask(AimDocument *doc, int32_t index);

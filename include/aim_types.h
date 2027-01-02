@@ -48,6 +48,12 @@ typedef enum AimBlendMode {
     AIM_BLEND_SOFT_LIGHT,
     AIM_BLEND_HARD_LIGHT,
     AIM_BLEND_COLOR_DODGE,
+    AIM_BLEND_COLOR_BURN,
+    AIM_BLEND_EXCLUSION,
+    AIM_BLEND_HUE,
+    AIM_BLEND_SATURATION,
+    AIM_BLEND_COLOR,
+    AIM_BLEND_LUMINOSITY,
     AIM_BLEND_COUNT
 } AimBlendMode;
 
@@ -77,10 +83,11 @@ typedef enum AimToolType {
     AIM_TOOL_BURN,
     AIM_TOOL_SPONGE,
     AIM_TOOL_LINE,
-    /* Row 6: Shapes & Text */
+    /* Row 6: Shapes, Text & Measure */
     AIM_TOOL_RECT,
     AIM_TOOL_ELLIPSE,
     AIM_TOOL_TEXT,
+    AIM_TOOL_MEASURE,
     AIM_TOOL_COUNT
 } AimToolType;
 

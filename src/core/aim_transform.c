@@ -527,6 +527,31 @@ bool aim_transform_crop_to_selection(AimDocument *doc) {
     return aim_transform_crop_canvas(doc, doc->selection, true);
 }
 
+bool aim_transform_trim_transparent(AimDocument *doc, uint8_t alpha_thresh) {
+    if (!doc || !doc->composite) return false;
+    aim_doc_mark_all_dirty(doc);
+    aim_doc_composite(doc);
+
+    int32_t min_x = doc->width, min_y = doc->height, max_x = -1, max_y = -1;
+    for (int32_t y = 0; y < doc->height; y++) {
+        const AimPixel *row = doc->composite + (size_t)y * (size_t)doc->width;
+        for (int32_t x = 0; x < doc->width; x++) {
+            if (row[x].a > alpha_thresh) {
+                if (x < min_x) min_x = x;
+                if (x > max_x) max_x = x;
+                if (y < min_y) min_y = y;
+                if (y > max_y) max_y = y;
+            }
+        }
+    }
+    if (max_x < min_x || max_y < min_y) return false;
+    AimRect tight = aim_rect_make(min_x, min_y, max_x - min_x + 1, max_y - min_y + 1);
+    if (tight.x == 0 && tight.y == 0 && tight.w == doc->width && tight.h == doc->height) {
+        return false;
+    }
+    return aim_transform_crop_canvas(doc, tight, true);
+}
+
 /* ==================== Module 5: Free Transform / 4-Corner Perspective Warp ==================== */
 
 static inline int64_t i64_abs(int64_t v) { return v < 0 ? -v : v; }
