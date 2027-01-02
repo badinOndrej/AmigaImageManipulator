@@ -67,6 +67,7 @@ AimFileFormat aim_io_detect_format(const char *path) {
     if (has_ext_ci(path, ".tif") || has_ext_ci(path, ".tiff")) return AIM_FMT_TIFF;
     if (has_ext_ci(path, ".gif"))  return AIM_FMT_GIF;
     if (has_ext_ci(path, ".psd"))  return AIM_FMT_PSD;
+    if (has_ext_ci(path, ".info")) return AIM_FMT_INFO;
     return AIM_FMT_AIM;
 }
 
@@ -1272,6 +1273,7 @@ AimError aim_io_save_ex(AimDocument *doc, const char *path, AimFileFormat fmt,
     switch (fmt) {
     case AIM_FMT_AIM:    return save_aim(doc, path);
     case AIM_FMT_PSD:    return aim_save_psd(doc, path);
+    case AIM_FMT_INFO:   return aim_save_amiga_icon(doc, path, opt);
     case AIM_FMT_PNG:
         aim_doc_mark_all_dirty(doc);
         aim_doc_composite(doc);
@@ -1341,6 +1343,13 @@ AimDocument *aim_io_load(const char *path, AimError *err_out) {
 
     /* Try multi-layer Adobe Photoshop .PSD */
     doc = aim_load_psd(path, &aim_err);
+    if (doc) {
+        if (err_out) *err_out = AIM_OK;
+        return doc;
+    }
+
+    /* Try Amiga Workbench Icon (.info: GlowIcons / NewIcons / Classic Planar) */
+    doc = aim_load_amiga_icon(path, &aim_err);
     if (doc) {
         if (err_out) *err_out = AIM_OK;
         return doc;

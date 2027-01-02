@@ -936,6 +936,7 @@ AimScriptStatus aim_script_exec(AimScriptCtx *ctx, const char *cmdline,
         else if (cmd_eq(a1, "TIFF") || cmd_eq(a1, "TIF"))           fmt = AIM_FMT_TIFF;
         else if (cmd_eq(a1, "GIF"))                                 fmt = AIM_FMT_GIF;
         else if (cmd_eq(a1, "PSD"))                                 fmt = AIM_FMT_PSD;
+        else if (cmd_eq(a1, "INFO") || cmd_eq(a1, "ICON"))          fmt = AIM_FMT_INFO;
         else return AIM_SCRIPT_ERROR;
 
         AimError err = ctx->export_opts
@@ -2602,6 +2603,7 @@ const char *aim_batch_format_ext(AimFileFormat fmt) {
         case AIM_FMT_BMP:      return "bmp";
         case AIM_FMT_PPM:      return "ppm";
         case AIM_FMT_PSD:      return "psd";
+        case AIM_FMT_INFO:     return "info";
         case AIM_FMT_AIM:      return "aim";
         default:               return "png";
     }

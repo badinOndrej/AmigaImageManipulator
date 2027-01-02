@@ -660,6 +660,33 @@ int main(void) {
         printf("  Layer Styles & FX : OK (Live fx + 18 Blends + Measure)\n");
     }
 
+    /* Smoke-test Module 5 Amiga .info Icon Codec on m68k */
+    {
+        AimDocument *ic = aim_doc_create(24, 24, false);
+        snprintf(ic->layers[0]->name, sizeof(ic->layers[0]->name), "Normal");
+        aim_layer_fill_rect(ic->layers[0], aim_rect_make(4, 4, 16, 16), aim_rgba(59, 103, 162, 255));
+        int32_t s = aim_doc_add_layer(ic, "Selected", aim_rgba(0, 0, 0, 0));
+        aim_layer_fill_rect(ic->layers[s], aim_rect_make(4, 4, 16, 16), aim_rgba(255, 220, 40, 255));
+        static AimExportOptions iopt;
+        aim_export_options_defaults(&iopt);
+        iopt.icon_style = AIM_ICON_GLOWICON;
+        iopt.idx_colors = 32;
+        const char *ipath = "T:aim_m5_test.info";
+        bool iok = (aim_io_save_ex(ic, ipath, AIM_FMT_INFO, &iopt) == AIM_OK);
+        if (iok) {
+            AimDocument *re = aim_io_load(ipath, NULL);
+            iok = (re != NULL && re->width == 24 && re->height == 24 && re->layer_count == 2);
+            aim_doc_destroy(re);
+            remove(ipath);
+        }
+        aim_doc_destroy(ic);
+        if (!iok) {
+            printf("ERROR: Module 5 Amiga .info Icon m68k check failed!\n");
+            return 10;
+        }
+        printf("  Amiga .info Icons : OK (GlowIcon 2-state roundtrip)\n");
+    }
+
     printf("AIM_TEST: PASS\n");
     return 0;
 }

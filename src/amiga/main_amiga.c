@@ -486,6 +486,12 @@ static void handle_rawkey(AmigaApp *app, UWORD code, UWORD qual) {
         amiga_canvas_zoom_fit(app);
         return;
     }
+    /* F6 / Shift+F6 -> Next / Previous MDI Document Window */
+    if (code == 0x55) {
+        BOOL shift = (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
+        amiga_mdi_cycle(app, shift ? -1 : 1);
+        return;
+    }
 
     /* Do not hijack Amiga/Ctrl menu shortcuts */
     BOOL mod_cmd = (qual & (IEQUALIFIER_RCOMMAND | IEQUALIFIER_LCOMMAND | IEQUALIFIER_CONTROL)) != 0;

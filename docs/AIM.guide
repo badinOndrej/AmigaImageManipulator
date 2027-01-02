@@ -674,6 +674,22 @@ dependencies (plus safe V43+ @{b}datatypes.library@{ub} fallback on load):
     - Load supports 1-8 bit Indexed (including 4-bit OCS CMAP scaling),
       EHB, HAM6, HAM8, 24-bit, 32-bit, stencil masks & transparent color!
  * @{b}TGA / BMP / PPM@{ub} -- 32-bit RGBA TGA, 24-bit BMP, binary P6 PPM.
+ * @{b}Amiga Workbench Icons (.info)@{ub} (Full Load & Save!):
+    - Opens Classic Planar (OS 2.x/3.x & MagicWB), NewIcons (IM1/IM2),
+      and AmigaOS 3.5+ GlowIcons (FORM ICON) directly as two-state
+      @{b}Normal@{ub} and @{b}Selected@{ub} layers!
+    - Export via @{i}Project -> Export Image -> Export Amiga Icon (.info)...@{ui}
+      choosing format (GlowIcon 256c, NewIcons, Classic 4c, MagicWB 8c),
+      Workbench type (Tool/Project/Drawer/Disk/Trashcan), palette/dither,
+      and optional Auto Selected State generation (always includes a
+      Classic 4-color planar fallback for OS 3.0/3.1 compatibility!).
+
+@{b}Multi-Document Window Management (@{i}Window@{ui} menu):@{ub}
+ * @{b}Tile Windows (Grid) / Horizontally / Vertically@{ub} -- Arranges all open
+   MDI canvas windows cleanly inside the central studio workspace area.
+ * @{b}Cascade Windows@{ub} -- Steps all open canvas windows diagonally.
+ * @{b}Next / Previous Window (F6 / Shift+F6)@{ub} + live open document switcher
+   at the bottom of the @{i}Window@{ui} menu (active document marked with *).
 
 @{b}Pixel Art, Sprite Sheets, Flipbook Animation & Live Soft-Proofing:@{ub}
  * @{b}Pixel-Perfect & Bayer Dither Brushes@{ub} (@{i}Edit@{ui} menu or @{i}Brush Dynamics...@{ui}):

@@ -272,6 +272,7 @@ int32_t amiga_mdi_open_doc(AmigaApp *app, AimDocument *doc) {
     }
     amiga_mdi_activate_slot(app, slot_idx);
     if (app->menu_strip) {
+        amiga_menus_rebuild_recent(app);
         amiga_canvas_redraw_slot(app, slot_idx);
     }
     amiga_busy_end(app, s->win);
@@ -371,6 +372,7 @@ void amiga_mdi_close_slot(AmigaApp *app, int32_t slot_idx) {
     if (next_slot >= 0) {
         app->active_doc_slot = -1;
         amiga_mdi_activate_slot(app, next_slot);
+        if (app->menu_strip) amiga_menus_rebuild_recent(app);
         ActivateWindow(app->win_canvas);
         amiga_canvas_redraw_all(app);
     } else {
@@ -378,6 +380,139 @@ void amiga_mdi_close_slot(AmigaApp *app, int32_t slot_idx) {
         app->win_canvas = NULL;
         app->running = FALSE;
     }
+}
+
+static void mdi_workspace_bounds(const AmigaApp *app, int32_t *ox, int32_t *oy,
+                                 int32_t *ow, int32_t *oh) {
+    int32_t x0 = 4;
+    int32_t x1 = app->screen->Width - 4;
+    int32_t y0 = app->screen->BarHeight + 2;
+    int32_t y1 = app->screen->Height - 4;
+
+    /* Stay cleanly between floating Tools (left) and Layers (right) panels when docked at edges */
+    if (app->win_tools && app->win_tools->LeftEdge < app->screen->Width / 3) {
+        int32_t tr = app->win_tools->LeftEdge + app->win_tools->Width + 4;
+        if (tr > x0 && tr < x1 - 240) x0 = tr;
+    }
+    if (app->win_layers && app->win_layers->LeftEdge > app->screen->Width / 2) {
+        int32_t ll = app->win_layers->LeftEdge - 4;
+        if (ll < x1 && ll > x0 + 240) x1 = ll;
+    }
+    *ox = x0; *oy = y0;
+    *ow = x1 - x0; *oh = y1 - y0;
+    if (*ow < 240) *ow = 240;
+    if (*oh < 190) *oh = 190;
+}
+
+void amiga_mdi_tile(AmigaApp *app, int32_t mode) {
+    if (!app || !app->screen) return;
+    int32_t slots[AIM_MAX_DOCS];
+    int32_t n = 0;
+    for (int32_t i = 0; i < AIM_MAX_DOCS; i++) {
+        if (app->docs[i].used && app->docs[i].win) slots[n++] = i;
+    }
+    if (n == 0) return;
+
+    int32_t wx, wy, ww, wh;
+    mdi_workspace_bounds(app, &wx, &wy, &ww, &wh);
+
+    int32_t cols = 1, rows = 1;
+    if (mode == 1) { /* Horizontal strips */
+        cols = 1; rows = n;
+    } else if (mode == 2) { /* Vertical columns */
+        cols = n; rows = 1;
+    } else { /* Auto balanced grid */
+        while (cols * cols < n) cols++;
+        rows = (n + cols - 1) / cols;
+    }
+
+    int32_t cell_w = ww / cols;
+    int32_t cell_h = wh / rows;
+    if (cell_w < 220) cell_w = 220;
+    if (cell_h < 180) cell_h = 180;
+
+    for (int32_t i = 0; i < n; i++) {
+        int32_t c = i % cols;
+        int32_t r = i / cols;
+        int32_t x = wx + c * cell_w;
+        int32_t y = wy + r * cell_h;
+        int32_t w = (c == cols - 1) ? (wx + ww - x) : cell_w;
+        int32_t h = (r == rows - 1) ? (wy + wh - y) : cell_h;
+        /* Last window spans remaining columns in bottom row if grid has empty cells */
+        if (i == n - 1 && c < cols - 1) w = wx + ww - x;
+        if (w < 220) w = 220;
+        if (h < 180) h = 180;
+        if (x + w > app->screen->Width)  x = app->screen->Width  - w;
+        if (y + h > app->screen->Height) y = app->screen->Height - h;
+        if (x < 0) x = 0;
+        if (y < app->screen->BarHeight) y = app->screen->BarHeight;
+
+        struct Window *win = app->docs[slots[i]].win;
+        ChangeWindowBox(win, (WORD)x, (WORD)y, (WORD)w, (WORD)h);
+        WindowToFront(win);
+        sync_slot_scrollbars(app, slots[i]);
+        amiga_canvas_redraw_slot(app, slots[i]);
+    }
+    if (app->active_doc_slot >= 0 && app->docs[app->active_doc_slot].win) {
+        ActivateWindow(app->docs[app->active_doc_slot].win);
+    }
+}
+
+void amiga_mdi_cascade(AmigaApp *app) {
+    if (!app || !app->screen) return;
+    int32_t slots[AIM_MAX_DOCS];
+    int32_t n = 0;
+    for (int32_t i = 0; i < AIM_MAX_DOCS; i++) {
+        if (app->docs[i].used && app->docs[i].win) slots[n++] = i;
+    }
+    if (n == 0) return;
+
+    int32_t wx, wy, ww, wh;
+    mdi_workspace_bounds(app, &wx, &wy, &ww, &wh);
+    int32_t step_x = 24, step_y = 22;
+    int32_t cw = ww - (n - 1) * step_x;
+    int32_t ch = wh - (n - 1) * step_y;
+    if (cw < 260) cw = 260;
+    if (ch < 210) ch = 210;
+    if (cw > ww) cw = ww;
+    if (ch > wh) ch = wh;
+
+    for (int32_t i = 0; i < n; i++) {
+        int32_t x = wx + i * step_x;
+        int32_t y = wy + i * step_y;
+        if (x + cw > app->screen->Width)  x = app->screen->Width  - cw;
+        if (y + ch > app->screen->Height) y = app->screen->Height - ch;
+        if (x < 0) x = 0;
+        if (y < app->screen->BarHeight) y = app->screen->BarHeight;
+        struct Window *win = app->docs[slots[i]].win;
+        ChangeWindowBox(win, (WORD)x, (WORD)y, (WORD)cw, (WORD)ch);
+        WindowToFront(win);
+        sync_slot_scrollbars(app, slots[i]);
+        amiga_canvas_redraw_slot(app, slots[i]);
+    }
+    if (app->active_doc_slot >= 0 && app->docs[app->active_doc_slot].win) {
+        WindowToFront(app->docs[app->active_doc_slot].win);
+        ActivateWindow(app->docs[app->active_doc_slot].win);
+    }
+}
+
+void amiga_mdi_cycle(AmigaApp *app, int32_t dir) {
+    if (!app) return;
+    int32_t slots[AIM_MAX_DOCS];
+    int32_t n = 0, cur_pos = 0;
+    for (int32_t i = 0; i < AIM_MAX_DOCS; i++) {
+        if (app->docs[i].used && app->docs[i].win) {
+            if (i == app->active_doc_slot) cur_pos = n;
+            slots[n++] = i;
+        }
+    }
+    if (n < 2) return;
+    int32_t nxt = (cur_pos + (dir >= 0 ? 1 : -1) + n) % n;
+    int32_t target = slots[nxt];
+    amiga_mdi_activate_slot(app, target);
+    WindowToFront(app->docs[target].win);
+    ActivateWindow(app->docs[target].win);
+    amiga_canvas_redraw_slot(app, target);
 }
 
 BOOL amiga_mdi_transfer_layer(AmigaApp *app, int32_t src_slot, int32_t dst_slot,

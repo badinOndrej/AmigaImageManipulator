@@ -27,6 +27,7 @@ CORE_INT_SRCS := \
 	src/core/aim_ham.c \
 	src/core/aim_palette.c \
 	src/core/aim_formats.c \
+	src/core/aim_icon.c \
 	src/core/aim_io.c \
 	src/core/aim_widgets.c \
 	src/core/aim_ui_state.c \

@@ -3733,6 +3733,136 @@ static void test_module4_layer_styles_blends_stroke_trim_and_measure(void) {
     printf("  [PASS] Module 4: Live Layer Styles (.AIM v6), 6 New Blend Modes, Stroke Selection, Trim & Measure\n");
 }
 
+static void test_module5_amiga_icons_all_formats(void) {
+    /* Build a two-state ("Normal" / "Selected") 46x46 icon document with transparent margins */
+    AimDocument *icon = aim_doc_create(46, 46, false);
+    snprintf(icon->layers[0]->name, sizeof(icon->layers[0]->name), "Normal");
+    aim_layer_fill_rect(icon->layers[0], aim_rect_make(6, 6, 34, 34), aim_rgba(59, 103, 162, 255));
+    aim_layer_fill_rect(icon->layers[0], aim_rect_make(12, 12, 22, 22), aim_rgba(255, 255, 255, 255));
+    aim_layer_fill_rect(icon->layers[0], aim_rect_make(18, 18, 10, 10), aim_rgba(235, 64, 52, 255));
+
+    int32_t si = aim_doc_add_layer(icon, "Selected", aim_rgba(0, 0, 0, 0));
+    aim_layer_fill_rect(icon->layers[si], aim_rect_make(6, 6, 34, 34), aim_rgba(255, 220, 40, 255));
+    aim_layer_fill_rect(icon->layers[si], aim_rect_make(12, 12, 22, 22), aim_rgba(0, 0, 0, 255));
+    icon->layers[si]->visible = false;
+
+    AimExportOptions opt;
+    aim_export_options_defaults(&opt);
+    opt.dither_mode = AIM_DITHER_NONE;
+
+    /* 1. AmigaOS 3.5+ GlowIcons (FORM ICON) roundtrip */
+    {
+        const char *p = "/tmp/aim_test_glow.info";
+        opt.icon_style = AIM_ICON_GLOWICON;
+        opt.icon_wb_type = AIM_WB_TOOL;
+        opt.idx_colors = 64;
+        EXPECT(aim_io_save_ex(icon, p, AIM_FMT_INFO, &opt) == AIM_OK, "Saved OS 3.5+ GlowIcon .info");
+        AimDocument *re = aim_io_load(p, NULL);
+        EXPECT(re != NULL && re->width == 46 && re->height == 46 && re->layer_count == 2,
+               "Loaded GlowIcon .info as 46x46 2-state document");
+        if (re && re->layer_count == 2) {
+            EXPECT(strcmp(re->layers[0]->name, "Normal") == 0 &&
+                   strcmp(re->layers[1]->name, "Selected") == 0,
+                   "GlowIcon layers named Normal and Selected");
+            AimPixel t0, c1, s1;
+            aim_layer_get_pixel(re->layers[0], 1, 1, &t0);
+            aim_layer_get_pixel(re->layers[0], 20, 20, &c1);
+            aim_layer_get_pixel(re->layers[1], 8, 8, &s1);
+            EXPECT(t0.a == 0, "GlowIcon preserved transparent border");
+            EXPECT(c1.a == 255 && c1.r > 200 && c1.g < 90, "GlowIcon Normal red center preserved");
+            EXPECT(s1.a == 255 && s1.r > 220 && s1.g > 180 && s1.b < 80, "GlowIcon Selected gold rim preserved");
+        }
+        aim_doc_destroy(re);
+        remove(p);
+    }
+
+    /* 2. NewIcons (IM1=/IM2= ToolTypes) roundtrip */
+    {
+        const char *p = "/tmp/aim_test_newicon.info";
+        opt.icon_style = AIM_ICON_NEWICON;
+        opt.icon_wb_type = AIM_WB_DRAWER;
+        opt.idx_colors = 32;
+        EXPECT(aim_io_save_ex(icon, p, AIM_FMT_INFO, &opt) == AIM_OK, "Saved NewIcons .info");
+        AimDocument *re = aim_io_load(p, NULL);
+        EXPECT(re != NULL && re->width == 46 && re->height == 46 && re->layer_count == 2,
+               "Loaded NewIcons .info as 46x46 2-state document");
+        if (re && re->layer_count == 2) {
+            AimPixel t0, c1, s1;
+            aim_layer_get_pixel(re->layers[0], 1, 1, &t0);
+            aim_layer_get_pixel(re->layers[0], 20, 20, &c1);
+            aim_layer_get_pixel(re->layers[1], 8, 8, &s1);
+            EXPECT(t0.a == 0, "NewIcons preserved transparent border");
+            EXPECT(c1.a == 255 && c1.r > 200 && c1.g < 90, "NewIcons Normal red center preserved");
+            EXPECT(s1.a == 255 && s1.r > 220 && s1.g > 180 && s1.b < 80, "NewIcons Selected gold rim preserved");
+        }
+        aim_doc_destroy(re);
+        remove(p);
+    }
+
+    /* 3. Classic OS3 4-color & MagicWB 8-color Planar roundtrip */
+    {
+        const char *p4 = "/tmp/aim_test_classic4.info";
+        opt.icon_style = AIM_ICON_CLASSIC_4C;
+        opt.icon_wb_type = AIM_WB_PROJECT;
+        EXPECT(aim_io_save_ex(icon, p4, AIM_FMT_INFO, &opt) == AIM_OK, "Saved Classic 4c Planar .info");
+        AimDocument *re4 = aim_io_load(p4, NULL);
+        EXPECT(re4 != NULL && re4->width == 46 && re4->height == 46 && re4->layer_count == 2,
+               "Loaded Classic 4c Planar .info as 46x46 2-state document");
+        if (re4 && re4->layer_count == 2) {
+            AimPixel t0, b0, w0, k1;
+            aim_layer_get_pixel(re4->layers[0], 1, 1, &t0);
+            aim_layer_get_pixel(re4->layers[0], 8, 8, &b0);
+            aim_layer_get_pixel(re4->layers[0], 14, 14, &w0);
+            aim_layer_get_pixel(re4->layers[1], 14, 14, &k1);
+            EXPECT(t0.a == 0, "Classic 4c preserved transparent color 0");
+            EXPECT(b0.r == 59 && b0.g == 103 && b0.b == 162, "Classic 4c preserved WB Blue");
+            EXPECT(w0.r == 255 && w0.g == 255 && w0.b == 255, "Classic 4c preserved WB White");
+            EXPECT(k1.r == 0 && k1.g == 0 && k1.b == 0 && k1.a == 255, "Classic 4c Selected black preserved");
+        }
+        aim_doc_destroy(re4);
+        remove(p4);
+
+        const char *p8 = "/tmp/aim_test_mwb8.info";
+        opt.icon_style = AIM_ICON_CLASSIC_MWB;
+        EXPECT(aim_io_save_ex(icon, p8, AIM_FMT_INFO, &opt) == AIM_OK, "Saved MagicWB 8c Planar .info");
+        AimDocument *re8 = aim_io_load(p8, NULL);
+        EXPECT(re8 != NULL && re8->width == 46 && re8->height == 46 && re8->layer_count == 2,
+               "Loaded MagicWB 8c Planar .info cleanly");
+        aim_doc_destroy(re8);
+        remove(p8);
+    }
+
+    /* 4. Single-layer document with icon_auto_selected generates 2-state GlowIcon */
+    {
+        AimDocument *one = aim_doc_create(32, 32, false);
+        aim_layer_fill_rect(one->layers[0], aim_rect_make(4, 4, 24, 24), aim_rgba(80, 120, 180, 255));
+        const char *pa = "/tmp/aim_test_autosel.info";
+        opt.icon_style = AIM_ICON_GLOWICON;
+        opt.icon_auto_selected = true;
+        EXPECT(aim_io_save_ex(one, pa, AIM_FMT_INFO, &opt) == AIM_OK, "Saved auto-selected 1-layer .info");
+        AimDocument *ra = aim_io_load(pa, NULL);
+        EXPECT(ra != NULL && ra->layer_count == 2, "Auto-selected icon generated Normal + Selected states");
+        aim_doc_destroy(ra);
+        aim_doc_destroy(one);
+        remove(pa);
+    }
+
+    /* 5. Real Workbench .info file in dist/stage/AIM/AIM.info (if present) */
+    {
+        FILE *chk = fopen("dist/stage/AIM/AIM.info", "rb");
+        if (chk) {
+            fclose(chk);
+            AimDocument *real_ic = aim_io_load("dist/stage/AIM/AIM.info", NULL);
+            EXPECT(real_ic != NULL && real_ic->width > 0 && real_ic->height > 0 && real_ic->layer_count >= 1,
+                   "Loaded real Amiga Workbench dist/stage/AIM/AIM.info cleanly");
+            aim_doc_destroy(real_ic);
+        }
+    }
+
+    aim_doc_destroy(icon);
+    printf("  [PASS] Module 5: Amiga .info Icon Codec (GlowIcons, NewIcons, Classic 4c & MagicWB 8c)\n");
+}
+
 int main(void) {
     printf("Running AIM v%s Test Suite...\n", AIM_VERSION_STR);
     aim_math_init(AIM_MATH_AUTO);
@@ -3764,6 +3894,7 @@ int main(void) {
     test_module2_macro_recorder_and_batch_replay();
     test_module3_pixel_art_sprites_anim_and_softproof();
     test_module4_layer_styles_blends_stroke_trim_and_measure();
+    test_module5_amiga_icons_all_formats();
 
     if (g_failures == 0) {
         printf("ALL TESTS PASSED!\n");

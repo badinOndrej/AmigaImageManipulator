@@ -2353,6 +2353,7 @@ void amiga_dialog_resize_image(AmigaApp *app) {
     }
 }
 
+
 /* ==================== Color to Alpha Dialog (GIMP-style) ==================== */
 
 static void draw_c2a_dialog(struct Window *dlg, int32_t lx, int32_t col_y,
@@ -6793,6 +6794,7 @@ void amiga_dialog_stroke_selection(AmigaApp *app) {
     }
 }
 
+
 static void draw_canvas_size_dlg(struct Window *dlg, struct Gadget *glist,
                                  const AimDocument *doc, int32_t anchor_x, int32_t anchor_y,
                                  int32_t lx, int32_t top_off) {
@@ -6953,5 +6955,162 @@ void amiga_dialog_canvas_size(AmigaApp *app) {
             amiga_canvas_redraw_all(app);
         }
         amiga_busy_end(app, NULL);
+    }
+}
+
+/* =========================================================================
+ * Module 5: Export Amiga Workbench Icon (.info) Dialog
+ * ========================================================================= */
+
+static void draw_export_icon_dlg(struct Window *dlg, const AimExportOptions *o,
+                                 const AimDocument *doc, int32_t lx, int32_t top_off) {
+    struct RastPort *rp = dlg->RPort;
+    dlg_fill_bg(dlg);
+    char info[64];
+    int32_t cw = 284;
+
+    snprintf(info, sizeof(info), "Source: %ldx%ld (%ld layer%s)",
+             (long)doc->width, (long)doc->height, (long)doc->layer_count,
+             doc->layer_count == 1 ? "" : "s");
+    dlg_label(rp, lx, top_off + 10, info);
+
+    dlg_label(rp, lx, top_off + 28, "Icon Format");
+    amiga_dropdown_draw(dlg, lx, top_off + 32, cw, 20, aim_icon_style_name(o->icon_style));
+
+    dlg_label(rp, lx, top_off + 66, "Workbench Icon Type");
+    amiga_dropdown_draw(dlg, lx, top_off + 70, cw, 20, aim_icon_wb_type_name(o->icon_wb_type));
+
+    if (o->icon_style == AIM_ICON_GLOWICON || o->icon_style == AIM_ICON_NEWICON) {
+        char clbl[32];
+        snprintf(clbl, sizeof(clbl), "%ld Colors", (long)o->idx_colors);
+        dlg_label(rp, lx,       top_off + 104, "Palette");
+        dlg_label(rp, lx + 136, top_off + 104, "Dithering");
+        amiga_dropdown_draw(dlg, lx,       top_off + 108, 128, 20, clbl);
+        amiga_dropdown_draw(dlg, lx + 136, top_off + 108, 148, 20, aim_dither_mode_name(o->dither_mode));
+    } else {
+        dlg_label(rp, lx, top_off + 112, "Classic OS3 / MagicWB palette");
+    }
+
+    dlg_button(rp, lx, top_off + 138, cw, 20,
+               o->icon_auto_selected ? "Auto Selected State: ON" : "Auto Selected State: OFF",
+               o->icon_auto_selected);
+
+    dlg_button(rp, lx,       top_off + 168, 148, 22, "Export .info...", TRUE);
+    dlg_button(rp, lx + 156, top_off + 168, 128, 22, "Cancel",          FALSE);
+}
+
+void amiga_dialog_export_icon(AmigaApp *app) {
+    AimDocument *doc = app ? app->editor.doc : NULL;
+    if (!doc) return;
+
+    AimExportOptions work = app->export_opts;
+    int32_t top_off = app->screen->WBorTop + app->screen->Font->ta_YSize + 8;
+    int32_t lx = app->screen->WBorLeft + 10;
+    int32_t cw = 284;
+    int32_t win_w = cw + lx * 2;
+    int32_t win_h = top_off + 202;
+
+    struct Window *dlg = OpenWindowTags(NULL,
+        AIM_SCREEN_TAG(app), (ULONG)app->screen,
+        WA_Left,      (app->screen->Width - win_w) / 2,
+        WA_Top,       (app->screen->Height - win_h) / 2,
+        WA_Width,     win_w,
+        WA_Height,    win_h,
+        WA_Title,     (ULONG)"Export Amiga Icon (.info)",
+        WA_Flags,     WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_SMART_REFRESH,
+        WA_IDCMP,     IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_RAWKEY,
+        TAG_DONE);
+    if (!dlg) return;
+
+    draw_export_icon_dlg(dlg, &work, doc, lx, top_off);
+
+    static const char *wb_lbls[5] = { "Disk", "Drawer", "Tool", "Project", "Trashcan" };
+    static const AimIconWbType wb_vals[5] = {
+        AIM_WB_DISK, AIM_WB_DRAWER, AIM_WB_TOOL, AIM_WB_PROJECT, AIM_WB_GARBAGE
+    };
+
+    BOOL ok = FALSE, done = FALSE;
+    while (!done) {
+        WaitPort(dlg->UserPort);
+        struct IntuiMessage *imsg;
+        while ((imsg = (struct IntuiMessage *)GetMsg(dlg->UserPort)) != NULL) {
+            ULONG cl   = imsg->Class;
+            UWORD code = imsg->Code;
+            WORD  mx   = imsg->MouseX;
+            WORD  my   = imsg->MouseY;
+            ReplyMsg((struct Message *)imsg);
+
+            if (cl == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cl == IDCMP_RAWKEY) {
+                if (code == 0x45) done = TRUE;
+                else if (code == 0x44) { ok = TRUE; done = TRUE; }
+            } else if (cl == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(dlg); EndRefresh(dlg, TRUE);
+                draw_export_icon_dlg(dlg, &work, doc, lx, top_off);
+            } else if (cl == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (mx >= lx && mx < lx + cw && my >= top_off + 32 && my < top_off + 52) {
+                    const char *slbls[AIM_ICON_STYLE_COUNT];
+                    for (int i = 0; i < AIM_ICON_STYLE_COUNT; i++) {
+                        slbls[i] = aim_icon_style_name((AimIconStyle)i);
+                    }
+                    int32_t pick = amiga_dropdown_popup(app, dlg, lx, top_off + 52, cw,
+                                                        slbls, AIM_ICON_STYLE_COUNT,
+                                                        (int32_t)work.icon_style);
+                    if (pick >= 0 && pick < AIM_ICON_STYLE_COUNT) {
+                        work.icon_style = (AimIconStyle)pick;
+                        draw_export_icon_dlg(dlg, &work, doc, lx, top_off);
+                    }
+                } else if (mx >= lx && mx < lx + cw && my >= top_off + 70 && my < top_off + 90) {
+                    int32_t cur = 2;
+                    for (int i = 0; i < 5; i++) {
+                        if (wb_vals[i] == work.icon_wb_type) { cur = i; break; }
+                    }
+                    int32_t pick = amiga_dropdown_popup(app, dlg, lx, top_off + 90, cw, wb_lbls, 5, cur);
+                    if (pick >= 0 && pick < 5) {
+                        work.icon_wb_type = wb_vals[pick];
+                        draw_export_icon_dlg(dlg, &work, doc, lx, top_off);
+                    }
+                } else if ((work.icon_style == AIM_ICON_GLOWICON || work.icon_style == AIM_ICON_NEWICON) &&
+                           my >= top_off + 108 && my < top_off + 128) {
+                    if (mx >= lx && mx < lx + 128) {
+                        int32_t cur = pal_count_to_idx(work.idx_colors);
+                        int32_t pick = amiga_dropdown_popup(app, dlg, lx, top_off + 128, 128,
+                                                            g_pal_count_lbls, 8, cur);
+                        if (pick >= 0 && pick < 8) {
+                            work.idx_colors = g_pal_counts[pick];
+                            draw_export_icon_dlg(dlg, &work, doc, lx, top_off);
+                        }
+                    } else if (mx >= lx + 136 && mx < lx + 284) {
+                        int32_t pick = amiga_dropdown_popup(app, dlg, lx + 136, top_off + 128, 148,
+                                                            g_dither_lbls, AIM_DITHER_COUNT,
+                                                            (int32_t)work.dither_mode);
+                        if (pick >= 0 && pick < AIM_DITHER_COUNT) {
+                            work.dither_mode = (AimDitherMode)pick;
+                            draw_export_icon_dlg(dlg, &work, doc, lx, top_off);
+                        }
+                    }
+                } else if (mx >= lx && mx < lx + cw && my >= top_off + 138 && my < top_off + 158) {
+                    work.icon_auto_selected = !work.icon_auto_selected;
+                    draw_export_icon_dlg(dlg, &work, doc, lx, top_off);
+                } else if (my >= top_off + 168 && my < top_off + 190) {
+                    if (mx >= lx && mx < lx + 148) { ok = TRUE; done = TRUE; }
+                    else if (mx >= lx + 156 && mx < lx + 284) { done = TRUE; }
+                }
+            }
+        }
+    }
+
+    CloseWindow(dlg);
+    if (!ok) return;
+    app->export_opts = work;
+
+    char path[256];
+    if (amiga_asl_request_file(app, "Export Amiga Icon (.info)", TRUE, "MyIcon.info", path, sizeof(path))) {
+        amiga_busy_begin(app, NULL, "Exporting Amiga .info icon...");
+        AimError err = aim_save_amiga_icon(doc, path, &app->export_opts);
+        amiga_busy_end(app, NULL);
+        if (err != AIM_OK) {
+            amiga_show_message(app, "Export Failed", "Could not write Amiga .info icon file.");
+        }
     }
 }

@@ -19,8 +19,25 @@ typedef enum AimFileFormat {
     AIM_FMT_ILBM_IDX,   /* Classic Amiga ECS/AGA 2..256-color Indexed IFF-ILBM */
     AIM_FMT_TIFF,       /* TIFF (Uncompressed / PackBits / Deflate, RGB/RGBA, BE/LE) */
     AIM_FMT_GIF,        /* GIF89a (2..256 colors, LZW, transparency, interlaced) */
-    AIM_FMT_PSD         /* Multi-layer Adobe Photoshop PSD */
+    AIM_FMT_PSD,        /* Multi-layer Adobe Photoshop PSD */
+    AIM_FMT_INFO        /* Amiga Workbench Icon (.info: Planar / NewIcons / GlowIcons) */
 } AimFileFormat;
+
+typedef enum AimIconStyle {
+    AIM_ICON_GLOWICON = 0, /* AmigaOS 3.5+ GlowIcons (FORM ICON, up to 256x256, 256c) */
+    AIM_ICON_NEWICON,      /* NewIcons (IM1=/IM2= ToolTypes, up to 93x93, 256c) */
+    AIM_ICON_CLASSIC_4C,   /* Classic OS 2.x/3.x 4-color Planar */
+    AIM_ICON_CLASSIC_MWB,  /* Classic MagicWB 8-color Planar */
+    AIM_ICON_STYLE_COUNT
+} AimIconStyle;
+
+typedef enum AimIconWbType {
+    AIM_WB_DISK    = 1,
+    AIM_WB_DRAWER  = 2,
+    AIM_WB_TOOL    = 3,
+    AIM_WB_PROJECT = 4,
+    AIM_WB_GARBAGE = 5
+} AimIconWbType;
 
 typedef enum AimDitherMode {
     AIM_DITHER_NONE = 0,
@@ -62,10 +79,17 @@ typedef struct AimExportOptions {
     AimDitherMode dither_mode;        /* None / Bayer / Floyd-Steinberg / Atkinson */
     bool          use_custom_palette; /* Use `palette` as-is (with locked colors) */
     AimPalette    palette;
+
+    /* Amiga Workbench Icon (.info) options (Module 5) */
+    AimIconStyle  icon_style;
+    AimIconWbType icon_wb_type;
+    bool          icon_auto_selected; /* Auto-generate highlighted Selected state if 1 layer */
 } AimExportOptions;
 
 void aim_export_options_defaults(AimExportOptions *opt);
 const char *aim_dither_mode_name(AimDitherMode mode);
+const char *aim_icon_style_name(AimIconStyle style);
+const char *aim_icon_wb_type_name(AimIconWbType t);
 
 /* Shared zlib helpers (from aim_png.c, reused by TIFF Deflate) */
 uint8_t *aim_zlib_compress(const uint8_t *src, size_t src_len, int32_t level, size_t *out_len);
@@ -129,6 +153,10 @@ AimError     aim_save_gif_ex(const char *path, const AimPixel *pixels,
                              int32_t w, int32_t h, const AimExportOptions *opt);
 AimDocument *aim_load_psd(const char *path, AimError *err_out);
 AimError     aim_save_psd(AimDocument *doc, const char *path);
+
+/* Amiga Workbench Icon (.info: Classic Planar / NewIcons / GlowIcons) */
+AimDocument *aim_load_amiga_icon(const char *path, AimError *err_out);
+AimError     aim_save_amiga_icon(AimDocument *doc, const char *path, const AimExportOptions *opt);
 
 /* In-memory IFF-ILBM24 encode/decode for AmigaOS clipboard.device */
 uint8_t  *aim_ilbm24_encode_mem(const AimPixel *pixels, int32_t w, int32_t h, size_t *out_len);

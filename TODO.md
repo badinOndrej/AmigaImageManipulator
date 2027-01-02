@@ -79,9 +79,9 @@ Allow ARexx scripts to draw procedural graphics, charts, badges, watermarks, and
 
 ---
 
-## 5. AmigaOS Format & Power-User Additions
-- [ ] **Amiga Icon (`.info`) Editor Support**: Load & save Classic Planar, NewIcons, and AmigaOS 3.5+ GlowIcons directly as two-state (`Normal` / `Selected`) layers.
-- [ ] **Multi-Document Tabs / Window Tile & Cascade**: `Window -> Tile`, `Window -> Cascade`, and quick document switcher menu.
+## 5. AmigaOS Format & Power-User Additions (Completed)
+- [x] **Amiga Icon (`.info`) Editor Support**: Load & save Classic Planar (OS 3.x 4c & MagicWB 8c), NewIcons (`IM1=`/`IM2=`), and AmigaOS 3.5+ GlowIcons (`FORM ICON`) directly as two-state (`Normal` / `Selected`) layers.
+- [x] **Multi-Document Tabs / Window Tile & Cascade**: `Window -> Tile` (Grid / Horizontal / Vertical), `Window -> Cascade`, `F6`/`Shift+F6` cycling, and live quick document switcher menu.
 
 ---
 

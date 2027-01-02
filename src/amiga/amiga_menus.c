@@ -19,8 +19,11 @@ extern struct IntuitionBase *IntuitionBase;
 extern struct Library *GadToolsBase;
 extern struct Library *AslBase;
 
-/* Dynamic label buffers for Project -> Open Recent submenu (up to 6 entries) */
+/* Dynamic label buffers for Project -> Open Recent & Window -> Document Switcher */
 static char g_recent_lbls[AIM_MAX_RECENT][36];
+static char g_win_doc_lbls[AIM_MAX_DOCS][48];
+static int32_t g_win_doc_slots[AIM_MAX_DOCS];
+static int32_t g_win_doc_count = 0;
 
 static struct NewMenu g_new_menus[] = {
     { NM_TITLE, (STRPTR)"Project",        NULL, 0, 0, NULL },
@@ -52,6 +55,7 @@ static struct NewMenu g_new_menus[] = {
     { NM_SUB,   (STRPTR)"Export Amiga IFF-ANIM5...",NULL,0, 0, (APTR)MID_EXPORT_IFF_ANIM5 },
     { NM_SUB,   (STRPTR)"Export Sprite Sheet...",  NULL, 0, 0, (APTR)MID_EXPORT_SPRITESHEET },
     { NM_SUB,   (STRPTR)"Export PSD (Multi-Layer)...",NULL,0,0,(APTR)MID_EXPORT_PSD },
+    { NM_SUB,   (STRPTR)"Export Amiga Icon (.info)...",NULL,0,0,(APTR)MID_EXPORT_INFO },
     { NM_SUB,   NM_BARLABEL,                       NULL, 0, 0, NULL },
     { NM_SUB,   (STRPTR)"Export Indexed ILBM...",  NULL, 0, 0, (APTR)MID_EXPORT_ILBM_IDX },
     { NM_SUB,   (STRPTR)"Export IFF-ILBM 24...",   NULL, 0, 0, (APTR)MID_EXPORT_ILBM },
@@ -258,6 +262,17 @@ static struct NewMenu g_new_menus[] = {
     { NM_SUB,   (STRPTR)"Quad (4-Way)",   NULL, 0, 0, (APTR)MID_SYM_QUAD },
     { NM_SUB,   (STRPTR)"Radial 6-Way",   NULL, 0, 0, (APTR)MID_SYM_RAD6 },
     { NM_SUB,   (STRPTR)"Radial 8-Way",   NULL, 0, 0, (APTR)MID_SYM_RAD8 },
+
+    { NM_TITLE, (STRPTR)"Window",         NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"New Window (MDI)",NULL, 0, 0, (APTR)MID_NEW_WIN },
+    { NM_ITEM,  (STRPTR)"Next Window",    NULL, 0, 0, (APTR)MID_WIN_NEXT },
+    { NM_ITEM,  (STRPTR)"Previous Window",NULL, 0, 0, (APTR)MID_WIN_PREV },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Tile Windows (Grid)", NULL, 0, 0, (APTR)MID_WIN_TILE },
+    { NM_ITEM,  (STRPTR)"Tile Horizontally",   NULL, 0, 0, (APTR)MID_WIN_TILE_H },
+    { NM_ITEM,  (STRPTR)"Tile Vertically",     NULL, 0, 0, (APTR)MID_WIN_TILE_V },
+    { NM_ITEM,  (STRPTR)"Cascade Windows",     NULL, 0, 0, (APTR)MID_WIN_CASCADE },
+    { NM_ITEM,  NM_BARLABEL,              NULL, 0, 0, NULL },
 
     { NM_TITLE, (STRPTR)"ARexx",          NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR)"Run ARexx Script...", NULL, 0, 0, (APTR)MID_AREXX_RUN },
@@ -478,16 +493,16 @@ static void rescan_arexx_scripts(void) {
 static void update_dynamic_menu_entries(AmigaApp *app) {
     /* Update top-level menu titles from locale.library catalog (if loaded) */
     int title_idx = 0;
-    static const ULONG title_ids[8] = {
+    static const ULONG title_ids[9] = {
         MSG_MENU_PROJECT, MSG_MENU_EDIT, MSG_MENU_LAYER, MSG_MENU_TRANSFORM,
-        MSG_MENU_FILTER, MSG_MENU_VIEW, MSG_MENU_AREXX, MSG_MENU_ENGINE
+        MSG_MENU_FILTER, MSG_MENU_VIEW, MSG_MENU_WINDOW, MSG_MENU_AREXX, MSG_MENU_ENGINE
     };
-    static const char *title_defs[8] = {
-        "Project", "Edit", "Layer", "Transform", "Filter", "View", "ARexx", "Engine"
+    static const char *title_defs[9] = {
+        "Project", "Edit", "Layer", "Transform", "Filter", "View", "Window", "ARexx", "Engine"
     };
 
     for (size_t i = 0; g_new_menus[i].nm_Type != NM_END; i++) {
-        if (g_new_menus[i].nm_Type == NM_TITLE && title_idx < 8) {
+        if (g_new_menus[i].nm_Type == NM_TITLE && title_idx < 9) {
             g_new_menus[i].nm_Label = (STRPTR)amiga_loc_str(title_ids[title_idx], title_defs[title_idx]);
             title_idx++;
         } else if (g_new_menus[i].nm_Type == NM_ITEM &&
@@ -517,23 +532,73 @@ static void update_dynamic_menu_entries(AmigaApp *app) {
             }
         }
     }
+
+    /* Rebuild live open MDI document list for the Window menu */
+    g_win_doc_count = 0;
+    if (app) {
+        for (int32_t s = 0; s < AIM_MAX_DOCS; s++) {
+            if (!app->docs[s].used || !app->docs[s].doc) continue;
+            const AimDocument *d = app->docs[s].doc;
+            const char *base = strrchr(d->filename, '/');
+            if (!base) base = strrchr(d->filename, ':');
+            base = base ? base + 1 : d->filename;
+            if (!base[0]) base = "Untitled";
+            snprintf(g_win_doc_lbls[g_win_doc_count], sizeof(g_win_doc_lbls[0]),
+                     "%s%ld. %.20s (%ldx%ld)%s",
+                     (s == app->active_doc_slot) ? "* " : "  ",
+                     (long)(g_win_doc_count + 1), base,
+                     (long)d->width, (long)d->height,
+                     d->modified ? "*" : "");
+            g_win_doc_slots[g_win_doc_count] = s;
+            g_win_doc_count++;
+        }
+    }
     rescan_arexx_scripts();
 }
 
 BOOL amiga_menus_create(AmigaApp *app) {
     update_dynamic_menu_entries(app);
 
-    /* Count base NewMenu entries and allocate merged array with discovered ARexx scripts */
+    /* Count base NewMenu entries and allocate merged array with Window docs + ARexx scripts */
     size_t base_n = 0;
     while (g_new_menus[base_n].nm_Type != NM_END) base_n++;
-    size_t extra = (g_arexx_script_count > 0) ? (size_t)g_arexx_script_count : 1U;
-    struct NewMenu *merged = (struct NewMenu *)malloc((base_n + extra + 1U) * sizeof(struct NewMenu));
+    size_t extra_arexx = (g_arexx_script_count > 0) ? (size_t)g_arexx_script_count : 1U;
+    size_t extra_docs  = (g_win_doc_count > 0) ? (size_t)g_win_doc_count : 1U;
+    struct NewMenu *merged = (struct NewMenu *)malloc((base_n + extra_arexx + extra_docs + 1U) * sizeof(struct NewMenu));
     if (!merged) return FALSE;
 
     size_t out = 0;
     BOOL inserted_arexx = FALSE;
+    BOOL inserted_docs  = FALSE;
     for (size_t i = 0; i < base_n; i++) {
         merged[out++] = g_new_menus[i];
+        /* Insert open MDI document switcher right after separator following Cascade Windows */
+        if (!inserted_docs && i > 0 &&
+            g_new_menus[i].nm_Type == NM_ITEM && g_new_menus[i].nm_Label == NM_BARLABEL &&
+            (ULONG)g_new_menus[i - 1].nm_UserData == MID_WIN_CASCADE) {
+            inserted_docs = TRUE;
+            if (g_win_doc_count > 0) {
+                for (int32_t d = 0; d < g_win_doc_count; d++) {
+                    struct NewMenu nm;
+                    nm.nm_Type          = NM_ITEM;
+                    nm.nm_Label         = (STRPTR)g_win_doc_lbls[d];
+                    nm.nm_CommKey       = NULL;
+                    nm.nm_Flags         = 0;
+                    nm.nm_MutualExclude = 0;
+                    nm.nm_UserData      = (APTR)(ULONG)(MID_WIN_DOC_BASE + g_win_doc_slots[d]);
+                    merged[out++] = nm;
+                }
+            } else {
+                struct NewMenu nm;
+                nm.nm_Type          = NM_ITEM;
+                nm.nm_Label         = (STRPTR)"(No Open Documents)";
+                nm.nm_CommKey       = NULL;
+                nm.nm_Flags         = NM_ITEMDISABLED;
+                nm.nm_MutualExclude = 0;
+                nm.nm_UserData      = NULL;
+                merged[out++] = nm;
+            }
+        }
         /* Insert discovered .rexx scripts right after the separator following Rescan Scripts */
         if (!inserted_arexx && i > 0 &&
             g_new_menus[i].nm_Type == NM_ITEM && g_new_menus[i].nm_Label == NM_BARLABEL &&
@@ -1050,6 +1115,9 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
                     amiga_show_message(app, "Export Failed", "Could not write multi-layer .PSD file.");
                 }
             }
+            break;
+        case MID_EXPORT_INFO:
+            if (doc) amiga_dialog_export_icon(app);
             break;
         case MID_PALETTE_EDITOR:
             if (doc) amiga_dialog_palette_editor(app);
@@ -2069,9 +2137,24 @@ void amiga_menus_handle(AmigaApp *app, UWORD menu_number) {
             amiga_show_message(app, "Math Engine & System Status", msg);
             break;
         }
+        case MID_WIN_NEXT:    amiga_mdi_cycle(app,  1); break;
+        case MID_WIN_PREV:    amiga_mdi_cycle(app, -1); break;
+        case MID_WIN_TILE:    amiga_mdi_tile(app, 0);   break;
+        case MID_WIN_TILE_H:  amiga_mdi_tile(app, 1);   break;
+        case MID_WIN_TILE_V:  amiga_mdi_tile(app, 2);   break;
+        case MID_WIN_CASCADE: amiga_mdi_cascade(app);   break;
+
         default:
-            if (action >= MID_AREXX_SCRIPT_BASE &&
-                action < (ULONG)(MID_AREXX_SCRIPT_BASE + g_arexx_script_count)) {
+            if (action >= MID_WIN_DOC_BASE && action < MID_WIN_DOC_MAX) {
+                int32_t dslot = (int32_t)(action - MID_WIN_DOC_BASE);
+                if (dslot >= 0 && dslot < AIM_MAX_DOCS && app->docs[dslot].used && app->docs[dslot].win) {
+                    amiga_mdi_activate_slot(app, dslot);
+                    WindowToFront(app->docs[dslot].win);
+                    ActivateWindow(app->docs[dslot].win);
+                    amiga_menus_rebuild_recent(app);
+                }
+            } else if (action >= MID_AREXX_SCRIPT_BASE &&
+                       action < (ULONG)(MID_AREXX_SCRIPT_BASE + g_arexx_script_count)) {
                 int32_t sidx = (int32_t)(action - MID_AREXX_SCRIPT_BASE);
                 launch_arexx_script_async(app, g_arexx_scripts[sidx].rel_path, TRUE);
             }

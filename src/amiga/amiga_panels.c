@@ -26,8 +26,8 @@ extern struct Library       *CyberGfxBase;
 /* Panel layout geometry */
 #define ICON_SZ        26
 #define ICON_GAP       5
-#define ICON_COLS      4
-#define ICON_ROWS      6
+#define ICON_COLS      5
+#define ICON_ROWS      5
 #define LAYER_ROW_H    26
 #define LAYER_VIS_ROWS 6
 #define THUMB_W        28
@@ -524,7 +524,7 @@ void amiga_panels_draw_tools(AmigaApp *app) {
                        (UWORD)iw, (UWORD)(oy - win->BorderTop), AIM_UI_BG);
     }
 
-    /* Draw 4x6 grid of custom RTG pixel-art tool icons using the active UI theme */
+    /* Draw 5x5 grid of custom RTG pixel-art tool icons using the active UI theme */
     AimPixel th_ctrl   = aim_rgba((uint8_t)((AIM_UI_CTRL >> 16) & 0xFF),
                                   (uint8_t)((AIM_UI_CTRL >> 8) & 0xFF),
                                   (uint8_t)(AIM_UI_CTRL & 0xFF), 255);
@@ -576,7 +576,7 @@ static BOOL open_tools_window(AmigaApp *app) {
     app->tools_drag_slider = 0;
 
     int32_t ww = 186;
-    int32_t wh = app->screen->WBorTop + app->screen->Font->ta_YSize + 384;
+    int32_t wh = app->screen->WBorTop + app->screen->Font->ta_YSize + 354;
     int32_t max_h = app->screen->Height - app->screen->BarHeight - 2;
     if (wh > max_h && max_h >= 240) wh = max_h;
     int32_t left = app->prefs.win_tools.x;

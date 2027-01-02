@@ -36,6 +36,9 @@ void aim_export_options_defaults(AimExportOptions *opt) {
     opt->dither_mode     = AIM_DITHER_FLOYD;
     opt->use_custom_palette = false;
     aim_palette_init(&opt->palette, 256);
+    opt->icon_style         = AIM_ICON_GLOWICON;
+    opt->icon_wb_type       = AIM_WB_TOOL;
+    opt->icon_auto_selected = true;
 }
 
 void aim_palette_init(AimPalette *pal, int32_t count) {

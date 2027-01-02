@@ -143,6 +143,7 @@ enum {
     MID_EXPORT_SPRITESHEET,
     MID_EXPORT_ILBM_IDX,
     MID_EXPORT_PSD,
+    MID_EXPORT_INFO,
     MID_EXPORT_TGA,
     MID_EXPORT_BMP,
     MID_EXPORT_ILBM,
@@ -315,7 +316,16 @@ enum {
     MID_AREXX_BATCH_PROC,
     MID_AREXX_RESCAN,
     MID_AREXX_SCRIPT_BASE = 1000,
-    MID_AREXX_SCRIPT_MAX  = 1024
+    MID_AREXX_SCRIPT_MAX  = 1024,
+
+    MID_WIN_NEXT = 1040,
+    MID_WIN_PREV,
+    MID_WIN_TILE,
+    MID_WIN_TILE_H,
+    MID_WIN_TILE_V,
+    MID_WIN_CASCADE,
+    MID_WIN_DOC_BASE = 1100,
+    MID_WIN_DOC_MAX  = 1108
 };
 
 /* AmigaOS locale.library Catalog String IDs (matching docs/AIM.cd) */
@@ -328,6 +338,7 @@ enum {
     MSG_MENU_VIEW       = 5,
     MSG_MENU_AREXX      = 6,
     MSG_MENU_ENGINE     = 7,
+    MSG_MENU_WINDOW     = 8,
     MSG_WIN_TOOLS       = 100,
     MSG_WIN_LAYERS      = 101,
     MSG_WIN_COLOR       = 102,
@@ -535,6 +546,9 @@ void amiga_mdi_activate_slot(AmigaApp *app, int32_t slot);
 void amiga_mdi_close_slot(AmigaApp *app, int32_t slot);
 int32_t amiga_mdi_find_window(AmigaApp *app, struct Window *win);
 int32_t amiga_mdi_doc_count(AmigaApp *app);
+void amiga_mdi_tile(AmigaApp *app, int32_t mode);
+void amiga_mdi_cascade(AmigaApp *app);
+void amiga_mdi_cycle(AmigaApp *app, int32_t dir);
 BOOL amiga_mdi_transfer_layer(AmigaApp *app, int32_t src_slot, int32_t dst_slot,
                               int32_t drop_doc_x, int32_t drop_doc_y, BOOL use_drop_pos);
 void amiga_canvas_redraw_slot(AmigaApp *app, int32_t slot);
@@ -679,6 +693,7 @@ void amiga_dialog_flipbook(AmigaApp *app);
 void amiga_dialog_layer_style(AmigaApp *app);
 void amiga_dialog_stroke_selection(AmigaApp *app);
 void amiga_dialog_canvas_size(AmigaApp *app);
+void amiga_dialog_export_icon(AmigaApp *app);
 BOOL amiga_dialog_palette_editor(AmigaApp *app);
 
 /* amiga_text.c */
